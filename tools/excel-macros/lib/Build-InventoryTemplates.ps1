@@ -39,6 +39,23 @@ foreach ($kind in $kinds) {
     $component = $project.VBComponents.Add(1)
     $component.Name = $moduleName
     $component.CodeModule.AddFromString([IO.File]::ReadAllText((Join-Path $PSScriptRoot ($moduleName + '.bas'))))
+    if ($kind -eq 'Sheet') {
+      $reader = $project.VBComponents.Add(1)
+      $reader.Name = 'SheetPackageReader'
+      $reader.CodeModule.AddFromString([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SheetPackageReader.bas')))
+      $scriptModule = $project.VBComponents.Add(1)
+      $scriptModule.Name = 'SheetPackageScript'
+      $code = New-Object Text.StringBuilder
+      [void]$code.AppendLine('Option Explicit')
+      [void]$code.AppendLine('Public Function Source() As String')
+      [void]$code.AppendLine('    Dim script As String')
+      foreach ($line in [IO.File]::ReadAllLines((Join-Path $PSScriptRoot 'Read-SheetPackages.ps1'))) {
+        [void]$code.AppendLine('    script = script & "' + $line.Replace('"', '""') + '" & vbCrLf')
+      }
+      [void]$code.AppendLine('    Source = script')
+      [void]$code.AppendLine('End Function')
+      $scriptModule.CodeModule.AddFromString($code.ToString())
+    }
     $events = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ThisWorkbook.cls')).Replace('FileInventory.StartFileInventory', $moduleName + '.Start' + $moduleName)
     $project.VBComponents.Item($book.CodeName).CodeModule.AddFromString($events)
     $sheet = $book.Worksheets.Item(1)
@@ -85,7 +102,7 @@ foreach ($kind in $kinds) {
   } finally {
     if ($book) { $book.Close($false) }
     if ($excel) { $excel.Quit() }
-    foreach ($item in @($component, $common, $button, $sheet, $project, $book, $excel)) {
+    foreach ($item in @($scriptModule, $reader, $component, $common, $button, $sheet, $project, $book, $excel)) {
       if ($item -and [Runtime.InteropServices.Marshal]::IsComObject($item)) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($item) }
     }
     [GC]::Collect()

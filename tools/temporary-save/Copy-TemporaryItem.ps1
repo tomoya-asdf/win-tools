@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-ファイルやフォルダを、日付付きの名前で一時保存先にコピーします。
+ファイルやフォルダを、日時付きの名前で一時保存先にコピーします。
 .EXAMPLE
 .\tools\temporary-save\Copy-TemporaryItem.ps1 -LiteralPath 'C:\Work\案件.xlsx'
 #>
@@ -17,7 +17,7 @@ $sourcePath = $source.FullName.TrimEnd('\')
 if ($source.PSIsContainer -and ($folder -eq $sourcePath -or $folder.StartsWith($sourcePath + '\', [StringComparison]::OrdinalIgnoreCase))) {
   throw 'コピー元自身やその配下を一時保存先には指定できません。'
 }
-$destination = Join-Path $folder (Get-TemporaryItemName -Name $source.Name)
+$destination = Join-Path $folder (Get-TemporaryItemName -Name $source.Name -FolderPath $folder)
 if (Test-Path -LiteralPath $destination) { throw "保存先に同名の項目が既に存在します: $destination" }
 if ($PSCmdlet.ShouldProcess($destination, "Copy from '$($source.FullName)'")) {
   New-Item -ItemType Directory -Path $folder -Force -ErrorAction Stop | Out-Null

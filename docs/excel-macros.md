@@ -58,7 +58,13 @@ Excel下部のステータスバーに2段階で表示します。
 
 対象形式は `.xlsx`・`.xlsm`・`.xlsb`・`.xls`・`.xltx`・`.xltm`・`.xlt`・`.xlam`・`.xla` です。［シート一覧］にはブック名・相対パス・フルパス・シート順・シート名・種類・表示状態・相対フォルダを出力します。非表示・VeryHiddenのシートと、グラフシートも含めます。セルの内容は取得しません。
 
-対象ブックは読み取り専用で、VBAと起動イベントを無効にし、外部参照リンクを更新せず開きます。マクロ自身が開いたブックだけを保存せず閉じます。既に同じブックが開いている場合は、その現在のシート構成を読み取り、保存・終了しません。Excel 4.0マクロの確認はExcel側の設定に従います。
+`.xlsx`・`.xlsm`・`.xltx`・`.xltm`・`.xlam` は、ZIP内部のブックXMLと関連付け情報を直接読み取ります。対象をExcelで開かず、セル・画像・VBAは読み込まず、外部リンクも更新しません。[Open XMLのシート構造](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/structure-of-a-spreadsheetml-document)に基づき、シート順・種類・表示状態を取得します。Strict Open XMLにも対応します。
+
+Windows PowerShell 5.1と.NETの標準機能を使い、1回の実行で全対象をまとめて読み取ります。読み取り処理はテンプレートに埋め込んでいるため、追加ライブラリのインストールや補助ファイルの配置は不要です。一時作業ファイルは終了時に削除し、待機中もEsc / Ctrl+Breakで中断できます。直接読み取りの途中で中断した場合、読み取り済み件数を残しますが、その段階のシート一覧行は出力されません。PowerShellの実行が組織のポリシーで制限されている環境では利用できません。
+
+直接読み取りは保存済みの内容が対象です。Excelで開いているブックでも読み取れますが、未保存のシート追加・改名などは反映されません。パスワードで暗号化されたファイルや読み取り不能なファイルは［探索エラー］に記録します。
+
+`.xls`・`.xlsb`・`.xlt`・`.xla` は従来どおりExcelで読み取ります。対象ブックは読み取り専用で、VBAと起動イベントを無効にし、外部参照リンクを更新せず開きます。マクロ自身が開いたブックだけを保存せず閉じます。既に同じブックが開いている場合は、その現在のシート構成を読み取り、保存・終了しません。Excel 4.0マクロの確認はExcel側の設定に従います。
 
 パスワード保護・破損・アクセス不可などで取得できなかったブックは［探索エラー］に記録し、残りを処理します。失敗がある場合も［実行情報］の件数を確認してください。
 
@@ -70,7 +76,7 @@ Excel下部のステータスバーに2段階で表示します。
 
 ## ソースと再生成
 
-VBAソースは `lib/FileInventory.bas`・`lib/SheetInventory.bas`、共通処理は `lib/InventoryCommon.bas`、起動・保存防止イベントは `lib/ThisWorkbook.cls` です。
+VBAソースは `lib/FileInventory.bas`・`lib/SheetInventory.bas`、共通処理は `lib/InventoryCommon.bas`、起動・保存防止イベントは `lib/ThisWorkbook.cls` です。直接読み取りは `lib/SheetPackageReader.bas` と `lib/Read-SheetPackages.ps1` に実装し、生成時にPowerShellソースを `SheetPackageScript` VBAモジュールへ埋め込みます。
 
 ```powershell
 # 両方を生成（ExcelとVBAプロジェクトへのプログラムアクセスが必要）

@@ -10,8 +10,15 @@
 }
 
 function Get-TemporaryItemName {
-  param([Parameter(Mandatory=$true)][string]$Name)
-  return ('【一時保存】＜{0}＞{1}' -f (Get-Date -Format yyyyMMdd), $Name)
+  param([Parameter(Mandatory=$true)][string]$Name, [string]$FolderPath)
+  $prefix = '【一時保存】＜{0}＞' -f (Get-Date -Format yyyyMMdd_HHmmss_fff)
+  $candidate = $prefix + $Name
+  $sequence = 1
+  while ($FolderPath -and (Test-Path -LiteralPath (Join-Path $FolderPath $candidate))) {
+    $candidate = '{0}({1}){2}' -f $prefix, $sequence, $Name
+    $sequence++
+  }
+  return $candidate
 }
 
 function Rename-TemporaryItem {
@@ -19,7 +26,7 @@ function Rename-TemporaryItem {
   if (-not (Test-Path -LiteralPath $LiteralPath)) { return }
   $item = Get-Item -LiteralPath $LiteralPath -Force -ErrorAction Stop
   if ($item.Name -match '^(~|\d{3}_|【一時保存】)') { return }
-  $newName = Get-TemporaryItemName -Name $item.Name
+  $newName = Get-TemporaryItemName -Name $item.Name -FolderPath (Split-Path -Parent $item.FullName)
   if (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $item.FullName) $newName) -ErrorAction SilentlyContinue) {
     throw "同名の一時保存項目が既に存在します: $newName"
   }

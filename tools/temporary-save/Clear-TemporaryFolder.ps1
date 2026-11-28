@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-一時保存先の直下にある日付付きのコピー品を、確認して削除します。
+一時保存先の直下にある日付・日時付きのコピー品を、確認して削除します。
 .EXAMPLE
 .\tools\temporary-save\Clear-TemporaryFolder.ps1 -WhatIf
 #>
@@ -21,7 +21,7 @@ function Assert-NoReparsePoint {
 }
 
 foreach ($item in (Get-ChildItem -LiteralPath $folder -Force -ErrorAction Stop)) {
-  if ($item.Name -notmatch '^【一時保存】＜\d{8}＞') { continue }
+  if ($item.Name -notmatch '^【一時保存】＜\d{8}(?:_\d{6}_\d{3})?＞') { continue }
   # Inspect without following junctions before removing a tree.
   Assert-NoReparsePoint -Item $item
   if ($PSCmdlet.ShouldProcess($item.FullName, 'Delete temporary saved item')) {

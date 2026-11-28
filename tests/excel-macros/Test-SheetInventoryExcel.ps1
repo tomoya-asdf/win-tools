@@ -77,9 +77,15 @@ try {
   $module=$tool.VBProject.VBComponents.Item('SheetInventory').CodeModule
   $source=[IO.File]::ReadAllText((Join-Path $repoRoot 'tools\excel-macros\lib\SheetInventory.bas')).Trim()
   Assert-Sheets ($module.Lines(1,$module.CountOfLines).Trim() -eq $source) 'Shipped source is outdated.'
+  $readerModule=$tool.VBProject.VBComponents.Item('SheetPackageReader').CodeModule
+  $readerSource=[IO.File]::ReadAllText((Join-Path $repoRoot 'tools\excel-macros\lib\SheetPackageReader.bas')).Trim()
+  Assert-Sheets ($readerModule.Lines(1,$readerModule.CountOfLines).Trim() -eq $readerSource) 'Shipped reader is outdated.'
+  $embedded=$excel.Run($prefix+'SheetPackageScript.Source')
+  $scriptSource=[IO.File]::ReadAllText((Join-Path $repoRoot 'tools\excel-macros\lib\Read-SheetPackages.ps1'))
+  Assert-Sheets ($embedded.Trim() -eq $scriptSource.Trim()) 'Embedded PowerShell source is outdated.'
   $report=Invoke-SheetCase $main
   $rows=@(Get-SheetRows $report)
-  Assert-Sheets ($rows.Count -eq 5) 'Some sheet types were omitted.'
+  Assert-Sheets ($rows.Count -eq 5) ('Some sheet types were omitted. ' + $excel.Run($prefix+'SheetInventory.LastInventoryError') + ' / ' + $report.Worksheets.Item('探索エラー').Cells.Item(2,2).Value2)
   Assert-Sheets (($rows | Where-Object Name -eq '非表示').Visible -eq '非表示') 'Hidden sheet not identified.'
   Assert-Sheets (($rows | Where-Object Name -eq '強い非表示').Visible -eq 'VeryHidden') 'VeryHidden sheet not identified.'
   Assert-Sheets (($rows | Where-Object Name -eq 'グラフ').Kind -eq 'グラフ') 'Chart sheet type incorrect.'
@@ -106,12 +112,24 @@ try {
   Assert-Sheets ($null -eq $invalid) 'Invalid regex should not create a report.'
   Write-Output 'PASS: invalid regex handled before reading inputs';$passed++
   $userBook=$excel.Workbooks.Open($main,0,$false);$userBook.Worksheets.Item('通常').Range('A1').Value2='unsaved user edit'
+  $unsavedSheet=$userBook.Worksheets.Add();$unsavedSheet.Name='未保存の追加シート'
   $oldSecurity=$excel.AutomationSecurity
   $excel.DisplayStatusBar=$false; $excel.StatusBar='fixture-status'
   $report=Invoke-SheetCase $main
+  Assert-Sheets (@(Get-SheetRows $report).Count -eq 5) 'Direct reader included unsaved sheet changes.'
   Assert-Sheets (-not $userBook.Saved -and $userBook.Worksheets.Item('通常').Range('A1').Value2 -eq 'unsaved user edit') 'An already open workbook was altered or closed.'
   Assert-Sheets ($excel.AutomationSecurity -eq $oldSecurity -and $excel.DisplayStatusBar -eq $false -and $excel.StatusBar -eq 'fixture-status') 'Application state was not restored.'
   Close-SheetReport $report; Write-Output 'PASS: existing unsaved workbook and application state preserved';$passed++
+  foreach($format in @(@('xls',56),@('xlsb',50),@('xlt',17),@('xla',18))){
+    $legacyPath=Join-Path $fixture ('legacy.'+$format[0])
+    $legacy=$excel.Workbooks.Add(-4167);$legacy.Worksheets.Item(1).Name='旧形式'
+    $legacy.SaveAs($legacyPath,$format[1]);$legacy.Close($false)
+    $report=Invoke-SheetCase $legacyPath
+    $rows=@(Get-SheetRows $report)
+    Assert-Sheets ($rows.Count -eq 1 -and $rows[0].Name -eq '旧形式') ('Legacy fallback failed: '+$format[0])
+    Close-SheetReport $report
+  }
+  Write-Output 'PASS: xls, xlsb, xlt and xla compatibility';$passed++
   $report=Invoke-SheetCase (Join-Path $repoRoot 'tools\excel-macros\FileInventory.xltm')
   Assert-Sheets (@(Get-SheetRows $report).Count -eq 1) 'Template metadata could not be read.'
   Close-SheetReport $report; Write-Output 'PASS: macro-enabled template input';$passed++

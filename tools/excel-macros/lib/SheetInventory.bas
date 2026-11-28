@@ -61,7 +61,7 @@ Public Function BuildSheetInventory(ByVal targetPath As String, Optional ByVal f
     Optional ByVal folderPattern As String = "", Optional ByVal excludedPattern As String = "", _
     Optional ByVal sheetPattern As String = "") As Workbook
     Dim fs As Object, extensionRegex As Object, fileRegex As Object, folderRegex As Object, excludedRegex As Object, sheetRegex As Object
-    Dim candidates As Collection, issues As Collection, entry As Variant, issue As Variant, relative As String
+    Dim candidates As Collection, issues As Collection, entry As Variant, issue As Variant, relative As String, packages As Object
     Dim examined As Long, skipped As Long, excluded As Long, status As String, number As Long
     Dim oldEvents As Boolean, oldUpdating As Boolean, oldDisplayStatus As Boolean, oldAlerts As Boolean
     Dim oldSecurity As Long, oldCancel As Long, oldStatus As Variant, savedState As Boolean
@@ -121,9 +121,14 @@ Public Function BuildSheetInventory(ByVal targetPath As String, Optional ByVal f
     End If
     m_Total = candidates.Count
     InventoryCommon.ShowProgress 0, m_Total, "シート一覧作成中"
+    Set packages = SheetPackageReader.ReadPackages(candidates, m_Completed)
     For Each entry In candidates
-        ReadWorkbook CStr(entry(0)), CStr(entry(1)), sheetRegex
-        m_Completed = m_Completed + 1
+        If SheetPackageReader.IsPackage(CStr(entry(0))) Then
+            ReadPackageWorkbook CStr(entry(0)), CStr(entry(1)), sheetRegex, packages(CStr(entry(0)))
+        Else
+            ReadWorkbook CStr(entry(0)), CStr(entry(1)), sheetRegex
+            m_Completed = m_Completed + 1
+        End If
         InventoryCommon.ShowProgress m_Completed, m_Total, "シート一覧作成中: " & CStr(entry(0))
     Next entry
     status = "完了"
@@ -173,6 +178,35 @@ Private Sub InitializeReport()
     Next i
     m_Errors.Cells(1, 1).Value2 = "対象パス": m_Errors.Cells(1, 2).Value2 = "内容"
     m_Info.Cells(1, 1).Value2 = "項目": m_Info.Cells(1, 2).Value2 = "値"
+End Sub
+
+Private Sub ReadPackageWorkbook(ByVal path As String, ByVal relative As String, ByVal sheetRegex As Object, ByVal book As Object)
+    Dim sheet As Object, name As String, bookName As String, relativePath As String
+    Dim data() As Variant, count As Long, row As Long
+    If Not IsNull(book.getAttribute("error")) Then
+        AddError path, CStr(book.getAttribute("error"))
+        Exit Sub
+    End If
+    bookName = Mid$(path, InStrRev(path, "\") + 1)
+    If relative = "." Then relativePath = bookName Else relativePath = relative & "\" & bookName
+    For Each sheet In book.ChildNodes
+        If InventoryCommon.Matches(sheetRegex, CStr(sheet.getAttribute("name"))) Then count = count + 1
+    Next sheet
+    If count = 0 Then Exit Sub
+    If m_Count + count >= m_Sheets.Rows.Count Then Err.Raise vbObjectError + 703, , "Excelの行数上限に達しました。"
+    ReDim data(1 To count, 1 To 9)
+    For Each sheet In book.ChildNodes
+        name = CStr(sheet.getAttribute("name"))
+        If InventoryCommon.Matches(sheetRegex, name) Then
+            row = row + 1
+            data(row, 1) = m_Count + row: data(row, 2) = bookName: data(row, 3) = relativePath
+            data(row, 4) = path: data(row, 5) = CLng(sheet.getAttribute("index")): data(row, 6) = name
+            data(row, 7) = CStr(sheet.getAttribute("kind")): data(row, 8) = CStr(sheet.getAttribute("visible"))
+            data(row, 9) = relative
+        End If
+    Next sheet
+    m_Sheets.Cells(m_Count + 2, 1).Resize(count, 9).Value2 = data
+    m_Count = m_Count + count
 End Sub
 
 Private Sub ReadWorkbook(ByVal path As String, ByVal relative As String, ByVal sheetRegex As Object)
