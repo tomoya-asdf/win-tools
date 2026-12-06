@@ -124,6 +124,16 @@ param($LeftPath, $RightPath, $CompareBy, [switch]$DifferencesOnly)
       $ArgumentList -contains ('"' + $watchInput + '"')
     }
   }
+  It 'uses graphical comparison inputs and returns display text without prompting' {
+    $left = (New-Item -ItemType Directory -Path (Join-Path $fixture 'gui-left')).FullName
+    $right = (New-Item -ItemType Directory -Path (Join-Path $fixture 'gui-right')).FullName
+    [IO.File]::WriteAllText((Join-Path $left 'left-only.txt'), 'fixture')
+    Mock Read-Host { throw 'Graphical tools must not prompt in the console.' } -ModuleName WinToolsMenu
+    $item = Get-WinToolsMenuItem -RepositoryRoot $repoRoot | Where-Object Kind -eq 'FolderCompare'
+    $output = Invoke-WinToolsMenuItem -Item $item -Options @{ LeftPath = $left; RightPath = $right; UseHash = $true }
+    $output | Should Match 'left-only\.txt'
+    Assert-MockCalled Clear-Host -Times 0 -Exactly -Scope It -ModuleName WinToolsMenu
+  }
   It 'keeps built-in entries available if a macro directory cannot be read' {
     $fileFolder = New-Item -ItemType Directory -Path (Join-Path $fixture 'tools\files') -Force
     [IO.File]::WriteAllText((Join-Path $fileFolder.FullName 'Compare-Folders.ps1'), '# fixture')
@@ -136,14 +146,14 @@ param($LeftPath, $RightPath, $CompareBy, [switch]$DifferencesOnly)
   }
   It 'exits when zero is entered' {
     Mock Read-Host { '0' }
-    & (Join-Path $repoRoot 'Start-WinTools.ps1')
+    & (Join-Path $repoRoot 'Start-WinTools.ps1') -Console
     Assert-MockCalled Read-Host -Times 1 -Exactly -Scope It
   }
   It 'returns to the prompt after an invalid number' {
     $script:promptCount = 0
     Mock Read-Host { $script:promptCount++; if ($script:promptCount -eq 1) { '999' } else { '0' } }
     $warnings = @()
-    & (Join-Path $repoRoot 'Start-WinTools.ps1') -WarningVariable warnings -WarningAction SilentlyContinue
+    & (Join-Path $repoRoot 'Start-WinTools.ps1') -Console -WarningVariable warnings -WarningAction SilentlyContinue
     $warnings.Count | Should Be 1
     Assert-MockCalled Read-Host -Times 2 -Exactly -Scope It
     Assert-MockCalled Clear-Host -Times 2 -Exactly -Scope It
@@ -207,7 +217,7 @@ param($LeftPath, $RightPath, $CompareBy, [switch]$DifferencesOnly)
       }
     }
     Mock Read-Host { '' } -ModuleName WinToolsMenu
-    & (Join-Path $repoRoot 'Start-WinTools.ps1')
+    & (Join-Path $repoRoot 'Start-WinTools.ps1') -Console
     $global:WinToolsLauncherFixtureState.Paused | Should Be $true
     Assert-MockCalled Clear-Host -Times 2 -Exactly -Scope It
     Assert-MockCalled Clear-Host -Times 1 -Exactly -Scope It -ModuleName WinToolsMenu

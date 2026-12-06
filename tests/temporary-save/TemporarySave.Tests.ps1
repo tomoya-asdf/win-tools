@@ -26,6 +26,60 @@ Describe 'Temporary save with an independent data directory' {
     Test-Path -LiteralPath (Join-Path $result.FullName 'empty') -PathType Container | Should Be $true
     [IO.File]::ReadAllText((Join-Path $result.FullName 'file.txt')) | Should Be 'content'
   }
+  It 'copies a file to a long destination even when the default application cannot open it' {
+    $fixture = Join-Path $TestDrive 'long-destination'
+    $folder = [IO.Path]::Combine($fixture, ('a' * 115), ('b' * 115))
+    $source = Join-Path $TestDrive 'long-destination.txt'
+    [IO.File]::WriteAllText($source, 'content')
+    Mock Start-Process { throw 'Application cannot open the path.' }
+    try {
+      $warnings = @()
+      $result = & $copyScript -LiteralPath $source -FolderPath $folder -Open -WarningVariable warnings -WarningAction SilentlyContinue
+      ($result.FullName.Length -ge 260) | Should Be $true
+      [IO.File]::ReadAllText(('\\?\' + $result.FullName)) | Should Be 'content'
+      ($warnings -join ' ') | Should Match 'コピーは完了しました'
+      & $clearScript -FolderPath $folder -Confirm:$false
+      [IO.File]::Exists(('\\?\' + $result.FullName)) | Should Be $false
+    } finally {
+      if ([IO.Directory]::Exists($fixture)) { [IO.Directory]::Delete(('\\?\' + $fixture), $true) }
+    }
+  }
+  It 'copies and clears a folder tree containing long descendant paths' {
+    $fixture = Join-Path $TestDrive 'deep-tree'
+    $source = Join-Path $fixture 'source'
+    $folder = Join-Path $fixture 'copies'
+    $child = [IO.Path]::Combine(('a' * 115), ('b' * 115), '資料.txt')
+    $sourceFile = [IO.Path]::Combine($source, $child)
+    [void][IO.Directory]::CreateDirectory(('\\?\' + [IO.Path]::GetDirectoryName($sourceFile)))
+    [IO.File]::WriteAllText(('\\?\' + $sourceFile), 'nested')
+    try {
+      $result = & $copyScript -LiteralPath $source -FolderPath $folder
+      $copiedFile = [IO.Path]::Combine($result.FullName, $child)
+      [IO.File]::ReadAllText(('\\?\' + $copiedFile)) | Should Be 'nested'
+      & $clearScript -FolderPath $folder -Confirm:$false
+      [IO.Directory]::Exists($result.FullName) | Should Be $false
+      [IO.File]::ReadAllText(('\\?\' + $sourceFile)) | Should Be 'nested'
+    } finally {
+      [IO.Directory]::Delete(('\\?\' + $fixture), $true)
+    }
+  }
+  It 'shortens the original name when the timestamp would exceed the name limit' {
+    $fixture = Join-Path $TestDrive 'long-name'
+    [void][IO.Directory]::CreateDirectory($fixture)
+    $source = [IO.Path]::Combine($fixture, ('a' * 246) + '.txt')
+    [IO.File]::WriteAllText(('\\?\' + $source), 'long name')
+    try {
+      $first = & $copyScript -LiteralPath $source -FolderPath $fixture
+      $second = & $copyScript -LiteralPath $source -FolderPath $fixture
+      $first.Name.Length | Should Be 255
+      $second.Name.Length | Should Be 255
+      $first.Extension | Should Be '.txt'
+      $second.FullName | Should Not Be $first.FullName
+      [IO.File]::ReadAllText(('\\?\' + $second.FullName)) | Should Be 'long name'
+    } finally {
+      [IO.Directory]::Delete(('\\?\' + $fixture), $true)
+    }
+  }
   It 'keeps both copies when saving repeatedly on the same date' {
     $source = Join-Path $TestDrive 'collision.txt'
     [IO.File]::WriteAllText($source, 'original')
@@ -182,9 +236,8 @@ Describe 'Temporary save menu registration' {
     & $registerScript -FolderPath $folder
     Assert-MockCalled Set-Item -Times 2 -Exactly -Scope It -ParameterFilter {
       $LiteralPath -like '*\command' -and
-      $Value.Contains('tools\temporary-save\Copy-TemporaryItem.ps1') -and
-      $Value.Contains('-LiteralPath "%1"') -and
-      $Value.Contains('-FolderPath "' + $folder + '"')
+      $Value.Contains('\wscript.exe"') -and
+      $Value.EndsWith('\Start-WinTools.js" "%1" "' + $folder + '"')
     }
   }
   It 'does not write registry entries during WhatIf' {

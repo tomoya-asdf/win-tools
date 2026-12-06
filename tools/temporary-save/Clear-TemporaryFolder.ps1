@@ -8,7 +8,8 @@
 param([string]$FolderPath = (Join-Path $env:USERPROFILE '一時保存フォルダ'))
 Import-Module (Join-Path $PSScriptRoot 'lib\TemporarySave.psm1') -Force
 $folder = Get-TemporaryFolderPath -FolderPath $FolderPath
-if (-not (Test-Path -LiteralPath $folder -PathType Container)) { return }
+$folderPath = ConvertTo-TemporaryExtendedPath $folder
+if (-not (Test-Path -LiteralPath $folderPath -PathType Container)) { return }
 
 function Assert-NoReparsePoint {
   param([IO.FileSystemInfo]$Item)
@@ -20,11 +21,11 @@ function Assert-NoReparsePoint {
   }
 }
 
-foreach ($item in (Get-ChildItem -LiteralPath $folder -Force -ErrorAction Stop)) {
+foreach ($item in (Get-ChildItem -LiteralPath $folderPath -Force -ErrorAction Stop)) {
   if ($item.Name -notmatch '^【一時保存】＜\d{8}(?:_\d{6}_\d{3})?＞') { continue }
   # Inspect without following junctions before removing a tree.
   Assert-NoReparsePoint -Item $item
-  if ($PSCmdlet.ShouldProcess($item.FullName, 'Delete temporary saved item')) {
+  if ($PSCmdlet.ShouldProcess([IO.Path]::Combine($folder, $item.Name), 'Delete temporary saved item')) {
     Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop
   }
 }

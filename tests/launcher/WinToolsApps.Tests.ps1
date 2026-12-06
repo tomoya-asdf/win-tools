@@ -138,7 +138,7 @@ Describe 'Application submenu navigation' {
 
   It 'navigates nested folders, returns to the same submenu after launch, and goes back one level at a time' {
     foreach ($choice in @('1','1','1','','0','0','0')) { $global:WinToolsAppsNavigation.Choices.Enqueue($choice) }
-    & (Join-Path $repoRoot 'Start-WinTools.ps1')
+    & (Join-Path $repoRoot 'Start-WinTools.ps1') -Console
     $global:WinToolsAppsNavigation.Launched.Kind | Should Be 'UserApp'
     $global:WinToolsAppsNavigation.Launched.Path | Should Be (Join-Path $nested 'app.exe')
     Assert-MockCalled Invoke-WinToolsMenuItem -Times 1 -Exactly -Scope It
@@ -148,14 +148,14 @@ Describe 'Application submenu navigation' {
   It 'shows an empty submenu and allows returning without launching anything' {
     Mock Get-WinToolsAppMenuItem {}
     foreach ($choice in @('1','0','0')) { $global:WinToolsAppsNavigation.Choices.Enqueue($choice) }
-    & (Join-Path $repoRoot 'Start-WinTools.ps1')
+    & (Join-Path $repoRoot 'Start-WinTools.ps1') -Console
     Assert-MockCalled Invoke-WinToolsMenuItem -Times 0 -Exactly -Scope It
   }
   It 'returns to the main menu if the current folder disappears' {
     Mock Get-WinToolsAppMenuItem { throw 'Folder no longer exists.' }
     foreach ($choice in @('1','0')) { $global:WinToolsAppsNavigation.Choices.Enqueue($choice) }
     $warnings = @()
-    & (Join-Path $repoRoot 'Start-WinTools.ps1') -WarningVariable warnings -WarningAction SilentlyContinue
+    & (Join-Path $repoRoot 'Start-WinTools.ps1') -Console -WarningVariable warnings -WarningAction SilentlyContinue
     $warnings[0].ToString() | Should Match 'Folder no longer exists'
     Assert-MockCalled Invoke-WinToolsMenuItem -Times 0 -Exactly -Scope It
   }

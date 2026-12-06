@@ -4,16 +4,16 @@ Windows用のツールと起動メニューです。Windows 10/11、PowerShell 5
 
 ## 起動
 
-`Start-WinTools.bat`をダブルクリックするか、リポジトリのルートで実行します。
+`Start-WinTools.js` または `Start-WinTools.bat` をダブルクリックするか、リポジトリのルートで実行します。
 
 ```powershell
 ./Start-WinTools.ps1
 
-# Ctrl + Alt + Wを登録（初回のみ）
-./setup/Register-WinToolsShortcut.ps1
+# PowerShellで番号を選ぶ場合
+./Start-WinTools.ps1 -Console
 ```
 
-番号で選択し、`0`で終了します。機能の入力前に画面をクリアし、結果はEnterを押すまで表示します。
+検索やカテゴリで絞り込み、項目を選んで「開く」を押します。「セットアップ」タブから、起動キー、一時保存先、右クリックメニューを登録・更新できます。
 
 ## アプリを追加
 
@@ -28,7 +28,7 @@ apps/                   # 全体をGit管理から除外
    └─ 手順書.pdf
 ```
 
-追加・削除はメニューの再表示時に反映されます。ファイルは既定のアプリで開き、子メニューの`0`で一つ上へ戻ります。アプリ本体を移動したくない場合は、ショートカットを置いてください。
+追加・削除は「更新」で反映されます。ファイルは既定のアプリで開き、「上の階層へ」で親フォルダへ戻れます。アプリ本体を移動せずに登録するには、ショートカットを置いてください。
 
 ## 機能と使い方
 
@@ -41,7 +41,7 @@ apps/                   # 全体をGit管理から除外
 | 一時保存・コピー品の削除・自動改名 | [一時保存](docs/temporary-save.md) |
 | Windowsイベント・フォルダ変更の履歴 | [ログ表示](docs/logs.md) |
 
-実行履歴は`%LOCALAPPDATA%\WinTools\History`、一時保存先は`%USERPROFILE%\一時保存フォルダ`です。
+実行履歴は `%LOCALAPPDATA%\WinTools\History` に保存されます。一時保存先の既定値は `%USERPROFILE%\一時保存フォルダ` です。
 
 ## 開発・検証
 

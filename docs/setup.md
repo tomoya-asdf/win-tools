@@ -1,6 +1,12 @@
 # セットアップ
 
-[README](../README.md)。以下はリポジトリのルートで実行します。登録は現在のユーザーが対象で、管理者権限は不要です。各ツールは登録せず直接実行できます。
+[README](../README.md)
+
+Win Tools の「セットアップ」タブで、起動キー、一時保存先、Excel の読み取り専用メニューを登録・更新・解除できます。登録は現在のユーザーが対象で、管理者権限は不要です。
+
+以前に登録した右クリックメニューは、「登録・更新」を押すとコンソールを表示しないコマンドに更新されます。一時保存先を変更すると、ランチャー内のコピー・削除・監視でもそのフォルダが初期値になります。右クリックメニューの解除後はプロファイル直下の一時保存フォルダに戻ります。
+
+PowerShell で設定する場合は、以下のコマンドをリポジトリのルートで実行します。
 
 ## 起動ショートカットキー
 
@@ -34,18 +40,13 @@
 
 一時保存先は`%USERPROFILE%\一時保存フォルダ`です。変更する場合は`-TemporaryFolderPath 'D:\一時保存'`を付け、コピー・削除・監視にも同じ保存先を指定します。[一時保存の詳細](temporary-save.md)
 
-Excelの対象は`.xlsx`・`.xlsm`・`.xls`・`.xlsb`・`.csv`で、`EXCEL.EXE /r`を使います。登録先は`HKCU\Software\Classes\SystemFileAssociations\<拡張子>\shell\OpenReadOnly`です。
+Excelの対象は`.xlsx`・`.xlsm`・`.xls`・`.xlsb`・`.csv`です。デスクトップ版 Excel がインストールされている環境で登録でき、`EXCEL.EXE /r` を直接実行します。登録先は `HKCU\Software\Classes\SystemFileAssociations\<拡張子>\shell\OpenReadOnly` です。
 
 ## 右クリックメニューの解除
 
 ```powershell
 ./setup/Unregister-TemporarySaveMenu.ps1
-
-# Excel読み取り専用メニューを解除
-foreach ($extension in '.xlsx', '.xlsm', '.xls', '.xlsb', '.csv') {
-  $key = "HKCU:\Software\Classes\SystemFileAssociations\$extension\shell\OpenReadOnly"
-  if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Recurse -Force }
-}
+./setup/Unregister-ExcelReadOnlyMenu.ps1
 ```
 
 登録・解除は`-WhatIf`に対応します。リポジトリや保存先を移動した場合は、メニューを再登録してください。

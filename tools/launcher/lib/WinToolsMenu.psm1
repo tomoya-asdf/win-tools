@@ -55,6 +55,7 @@
 }
 
 Import-Module (Join-Path $PSScriptRoot 'WinToolsHistory.psm1')
+Import-Module (Join-Path $PSScriptRoot '..\..\..\setup\lib\WinToolsSetup.psm1')
 
 function Get-WinToolsAppPath {
   [CmdletBinding()]
@@ -114,15 +115,17 @@ function Read-WinToolsPath {
 
 function Invoke-WinToolsMenuItem {
   [CmdletBinding()]
-  param([Parameter(Mandatory=$true)]$Item)
+  param([Parameter(Mandatory=$true)]$Item, [hashtable]$Options)
   $started = [DateTimeOffset]::Now
   $timer = [Diagnostics.Stopwatch]::StartNew()
   $outcome = 'Cancelled'
   $message = $null
   try {
-    Clear-Host
-    Write-Host ('=== {0} ===' -f $Item.Name)
-    Invoke-WinToolsMenuAction -Item $Item -Outcome ([ref]$outcome)
+    if ($null -eq $Options) {
+      Clear-Host
+      Write-Host ('=== {0} ===' -f $Item.Name)
+    }
+    Invoke-WinToolsMenuAction -Item $Item -Options $Options -Outcome ([ref]$outcome)
   } catch {
     $outcome = 'Failed'
     $message = $_.Exception.Message
@@ -148,54 +151,58 @@ function Invoke-WinToolsMenuItem {
 
 function Invoke-WinToolsMenuAction {
   [CmdletBinding()]
-  param([Parameter(Mandatory=$true)]$Item, [Parameter(Mandatory=$true)][ref]$Outcome)
+  param([Parameter(Mandatory=$true)]$Item, [hashtable]$Options, [Parameter(Mandatory=$true)][ref]$Outcome)
   $ErrorActionPreference = 'Stop'
+  $graphical = $null -ne $Options
+  $display = if ($graphical) { { $input | Out-String -Width 160 } } else { { $input | Out-Host } }
   switch ($Item.Kind) {
     'FolderCompare' {
-      $left = Read-WinToolsPath '左側（比較元）フォルダ。空欄で戻る'
+      $left = if ($graphical) { $Options.LeftPath } else { Read-WinToolsPath '左側（比較元）フォルダ。空欄で戻る' }
       if (-not $left) { return }
-      $right = Read-WinToolsPath '右側（比較先）フォルダ。空欄で戻る'
+      $right = if ($graphical) { $Options.RightPath } else { Read-WinToolsPath '右側（比較先）フォルダ。空欄で戻る' }
       if (-not $right) { return }
-      $mode = if ((Read-Host 'SHA-256で内容も比較しますか？ [y/N]') -match '^(y|yes|はい)$') { 'Hash' } else { 'Size' }
+      $useHash = if ($graphical) { $Options.UseHash } else { (Read-Host 'SHA-256で内容も比較しますか？ [y/N]') -match '^(y|yes|はい)$' }
+      $mode = if ($useHash) { 'Hash' } else { 'Size' }
       $rows = @(& $Item.Path -LeftPath $left -RightPath $right -CompareBy $mode -DifferencesOnly)
       if ($rows.Count) {
-        $rows | Format-Table Status, RelativePath, LeftLength, RightLength, Note -AutoSize -Wrap | Out-Host
+        $rows | Format-Table Status, RelativePath, LeftLength, RightLength, Note -AutoSize -Wrap | & $display
       } else {
-        Write-Host '指定した比較方法で差分は見つかりませんでした。'
+        '指定した比較方法で差分は見つかりませんでした。' | & $display
       }
-      if ($mode -eq 'Size') { Write-Host '同じサイズのファイルについて、内容の一致は確認していません。' }
+      if ($mode -eq 'Size') { '同じサイズの項目の内容を確認するには、SHA-256 で比較してください。' | & $display }
     }
     'WorkLogs' {
-      $category = Read-Host 'カテゴリ [Errors / Restart / Logon / WindowsUpdate / Defender / All]（空欄: Errors）'
+      $category = if ($graphical) { $Options.Category } else { Read-Host 'カテゴリ [Errors / Restart / Logon / WindowsUpdate / Defender / All]（空欄: Errors）' }
       if (-not $category) { $category = 'Errors' }
-      & $Item.Path -Category $category | Format-Table TimeCreated, Category, Id, Message -Wrap | Out-Host
+      & $Item.Path -Category $category | Format-Table TimeCreated, Category, Id, Message -Wrap | & $display
     }
     'FolderLogs' {
-      & $Item.Path | Format-Table TimeCreated, Operation, Name, PathHint -AutoSize -Wrap | Out-Host
+      & $Item.Path | Format-Table TimeCreated, Operation, Name, PathHint -AutoSize -Wrap | & $display
     }
     'TemporaryCopy' {
-      $source = Read-WinToolsPath 'コピーするファイル・フォルダ。空欄で戻る'
+      $source = if ($graphical) { $Options.LiteralPath } else { Read-WinToolsPath 'コピーするファイル・フォルダ。空欄で戻る' }
       if (-not $source) { return }
-      $folder = Read-WinToolsPath '保存先（空欄: ユーザープロファイルの一時保存フォルダ）'
-      $arguments = @{ LiteralPath = $source; Open = $true }
-      if ($folder) { $arguments.FolderPath = $folder }
-      & $Item.Path @arguments | Format-Table Name, FullName -AutoSize -Wrap | Out-Host
+      $folder = if ($graphical) { $Options.FolderPath } else { Read-WinToolsPath '保存先（空欄: 登録済みの一時保存先）' }
+      if (-not $folder) { $folder = Get-WinToolsCopyFolder }
+      & $Item.Path -LiteralPath $source -FolderPath $folder -Open | Format-Table Name, FullName -AutoSize -Wrap | & $display
     }
     'TemporaryClear' {
-      $folder = Read-WinToolsPath '保存先（空欄: ユーザープロファイルの一時保存フォルダ）'
-      $arguments = @{}
-      if ($folder) { $arguments.FolderPath = $folder }
+      $folder = if ($graphical) { $Options.FolderPath } else { Read-WinToolsPath '保存先（空欄: 登録済みの一時保存先）' }
+      if (-not $folder) { $folder = Get-WinToolsCopyFolder }
+      $arguments = @{ FolderPath = $folder }
+      if ($graphical) { $arguments.Confirm = $false }
       & $Item.Path @arguments
     }
     'TemporaryWatch' {
-      $folder = Read-WinToolsPath '監視先（空欄: ユーザープロファイルの一時保存フォルダ）'
+      $folder = if ($graphical) { $Options.FolderPath } else { Read-WinToolsPath '監視先（空欄: 登録済みの一時保存先）' }
       $helper = Join-Path (Split-Path -Parent $Item.Path) 'lib\TemporarySave.psm1'
       Import-Module $helper -Force
-      $folder = if ($folder) { Get-TemporaryFolderPath -FolderPath $folder } else { Get-TemporaryFolderPath }
+      if (-not $folder) { $folder = Get-WinToolsCopyFolder }
+      $folder = Get-TemporaryFolderPath -FolderPath $folder
       $arguments = @('-NoProfile', '-Sta', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"{0}"' -f $Item.Path), '-FolderPath', ('"{0}"' -f $folder))
       Start-Process -FilePath powershell.exe -ArgumentList $arguments -WindowStyle Hidden -ErrorAction Stop
       $Outcome.Value = 'Launched'
-      Write-Host '自動リネーム監視を起動しました。終了するにはトレイアイコンのExitを選択してください。'
+      '自動リネーム監視を起動しました。終了するにはトレイアイコンの Exit を選択してください。' | & $display
     }
     'ExcelMacro' {
       $file = Get-Item -LiteralPath $Item.Path -Force -ErrorAction Stop
@@ -216,9 +223,9 @@ function Invoke-WinToolsMenuAction {
       $rows = @(& $Item.Path)
       if ($rows.Count) {
         $rows | Select-Object @{ Name = '実行日時'; Expression = { ([DateTimeOffset]::Parse($_.StartTime)).LocalDateTime } },
-          Name, Status, DurationMs, Error | Format-Table -AutoSize -Wrap | Out-Host
+          Name, Status, DurationMs, Error | Format-Table -AutoSize -Wrap | & $display
       } else {
-        Write-Host '実行履歴はまだありません。'
+        '実行履歴はまだありません。' | & $display
       }
     }
     default { throw "未対応のメニュー項目です: $($Item.Kind)" }

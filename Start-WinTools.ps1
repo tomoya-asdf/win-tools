@@ -1,18 +1,32 @@
 ﻿<#
 .SYNOPSIS
-番号を選んでWindows用ツール・追加アプリ・Excelマクロを起動します。
+Windows用ツール・追加アプリ・Excelマクロを起動します。
 .PARAMETER List
 対話せず、現在のメニュー項目をオブジェクトで返します。
+.PARAMETER Console
+PowerShell上で番号を選ぶメニューを表示します。
+.PARAMETER ShowErrorDialog
+起動エラーをダイアログで表示します。
 .EXAMPLE
 .\Start-WinTools.ps1
 .EXAMPLE
 .\Start-WinTools.ps1 -List | Format-Table Number, Name
 #>
 [CmdletBinding()]
-param([switch]$List)
+param([switch]$List, [switch]$Console, [switch]$ShowErrorDialog)
 Import-Module (Join-Path $PSScriptRoot 'tools\launcher\lib\WinToolsMenu.psm1')
 if ($List) {
   Get-WinToolsMenuItem -RepositoryRoot $PSScriptRoot
+  return
+}
+if (-not $Console) {
+  try {
+    & (Join-Path $PSScriptRoot 'tools\launcher\Show-WinTools.ps1') -RepositoryRoot $PSScriptRoot
+  } catch {
+    if (-not $ShowErrorDialog) { throw }
+    Add-Type -AssemblyName System.Windows.Forms
+    [void][Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Win Tools', 'OK', 'Error')
+  }
   return
 }
 $appRoot = Join-Path $PSScriptRoot 'apps'

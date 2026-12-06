@@ -21,9 +21,9 @@ if ($Unregister) {
   return
 }
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$launcher = Join-Path $repoRoot 'Start-WinTools.ps1'
-if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'Start-WinTools.ps1が見つかりません。' }
-$powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$launcher = Join-Path $repoRoot 'Start-WinTools.js'
+if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'Start-WinTools.jsが見つかりません。' }
+$wscript = Join-Path $env:SystemRoot 'System32\wscript.exe'
 if (-not $PSCmdlet.ShouldProcess($shortcutFile, ('Register Win Tools shortcut (' + $HotKey + ')'))) { return }
 $shell = $null
 $shortcut = $null
@@ -31,8 +31,8 @@ try {
   [void][IO.Directory]::CreateDirectory((Split-Path -Parent $shortcutFile))
   $shell = New-Object -ComObject WScript.Shell
   $shortcut = $shell.CreateShortcut($shortcutFile)
-  $shortcut.TargetPath = $powershell
-  $shortcut.Arguments = '-NoProfile -Sta -ExecutionPolicy Bypass -File "' + $launcher + '"'
+  $shortcut.TargetPath = $wscript
+  $shortcut.Arguments = '//NoLogo //E:JScript "' + $launcher + '"'
   $shortcut.WorkingDirectory = $repoRoot
   $shortcut.Description = 'Win Tools 起動メニュー'
   $shortcut.Hotkey = $HotKey.ToUpperInvariant()

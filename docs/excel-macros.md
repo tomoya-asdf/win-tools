@@ -114,7 +114,7 @@ tools/excel-macros/
 
 対応する[Excelの形式](https://support.microsoft.com/en-us/excel/file-formats-that-are-supported-in-excel)は `.xlsm`・`.xlsb`・`.xlam`・`.xltm` です。拡張子の大文字小文字は区別しません。`.bas`・`.cls`・`.frm` はVBAソースとして配置できますが、単体で開いて実行するブックではないためメニューには表示しません。
 
-`Start-WinTools.ps1` または `Start-WinTools.bat` を起動すると、「Excel: 帳票\帳票作成.xlsm」のように相対パスで一覧へ追加されます。メニューを再表示するたびに一覧を作り直すので、追加時の登録作業は不要です。
+Win Tools の「Excel マクロ」カテゴリに、「帳票\帳票作成.xlsm」のような相対パスで表示します。ファイルの追加や名前の変更は「更新」で反映します。
 
 選択するとWindowsのファイル関連付けで開きます。対応するExcelと関連付けが必要です。個別のVBAプロシージャ名は指定せず、開いたブックのボタンや操作画面から利用する形です。ブックの起動時処理やマクロの有効・無効はExcel側の設定に従います。
 

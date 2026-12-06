@@ -4,8 +4,8 @@
 #>
 [CmdletBinding(SupportsShouldProcess=$true)]
 param()
-foreach ($type in @('*', 'Directory')) {
-  $key = "HKCU:\Software\Classes\$type\shell\CopyToSelfFolder"
+Import-Module (Join-Path $PSScriptRoot 'lib\WinToolsSetup.psm1')
+foreach ($key in Get-WinToolsCopyMenuKey) {
   if ((Test-Path -LiteralPath $key) -and $PSCmdlet.ShouldProcess($key, 'Unregister temporary save context menu')) {
     Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction Stop
   }
