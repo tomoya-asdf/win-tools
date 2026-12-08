@@ -8,6 +8,7 @@ $menuModule = Join-Path $PSScriptRoot 'lib\WinToolsMenu.psm1'
 Import-Module (Join-Path $RepositoryRoot 'setup\lib\WinToolsSetup.psm1')
 . (Join-Path $PSScriptRoot 'lib\WinToolsForms.ps1')
 . (Join-Path $PSScriptRoot 'lib\WinToolsPaletteSettings.ps1')
+. (Join-Path $PSScriptRoot 'lib\WinToolsToolRegistry.ps1')
 $paletteSettings = Get-WinToolsPaletteSettings -RepositoryRoot $RepositoryRoot
 
 $appRoot = Join-Path $RepositoryRoot 'apps'
@@ -24,11 +25,25 @@ $form.ShowInTaskbar = $paletteSettings.ShowInTaskbar
 $form.Font = [Drawing.Font]::new('Yu Gothic UI', $paletteSettings.FontSize)
 $form.AutoScaleMode = 'Font'
 $form.StartPosition = 'CenterScreen'
-$workArea = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$form.TopMost = $paletteSettings.AlwaysOnTop
+$workArea = [Windows.Forms.Screen]::FromPoint([Windows.Forms.Cursor]::Position).WorkingArea
 $form.ClientSize = [Drawing.Size]::new(
   [Math]::Min($paletteSettings.WindowWidth, $workArea.Width),
   [Math]::Min($paletteSettings.WindowHeight, $workArea.Height))
-$form.MinimumSize = [Drawing.Size]::new(700, 460)
+$form.MinimumSize = [Drawing.Size]::new([Math]::Min(700,$workArea.Width), [Math]::Min(460,$workArea.Height))
+if ($paletteSettings.StartLocation -ne 'Center') {
+  $point = [Windows.Forms.Cursor]::Position
+  if ($paletteSettings.StartLocation -eq 'Last') {
+    $point = [Drawing.Point]::new(($workArea.Left + [int](($workArea.Width - $form.Width)/2)), ($workArea.Top + [int](($workArea.Height - $form.Height)/2)))
+    try {
+      $saved = Get-Content -LiteralPath (Get-WinToolsWindowStatePath) -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+      if ($null -ne $saved.X -and $null -ne $saved.Y) { $point = [Drawing.Point]::new([int]$saved.X, [int]$saved.Y) }
+    } catch {}
+  }
+  $area = [Windows.Forms.Screen]::FromPoint($point).WorkingArea
+  $form.StartPosition = 'Manual'
+  $form.Location = [Drawing.Point]::new([Math]::Max($area.Left, [Math]::Min($point.X, $area.Right - $form.Width)), [Math]::Max($area.Top, [Math]::Min($point.Y, $area.Bottom - $form.Height)))
+}
 $form.Padding = [Windows.Forms.Padding]::new(16)
 function Get-WinToolsContrastingText {
   param([Drawing.Color]$Color)
@@ -39,10 +54,11 @@ function Get-WinToolsContrastingText {
   $luminance = 0.2126 * $channels[0] + 0.7152 * $channels[1] + 0.0722 * $channels[2]
   if ($luminance -gt 0.179) { [Drawing.Color]::Black } else { [Drawing.Color]::White }
 }
-$background = [Drawing.ColorTranslator]::FromHtml($paletteSettings.BackgroundColor)
-$accent = [Drawing.ColorTranslator]::FromHtml($paletteSettings.AccentColor)
+$theme = Get-WinToolsTheme $paletteSettings.Theme
+$background = [Drawing.ColorTranslator]::FromHtml($theme.Background)
+$accent = [Drawing.ColorTranslator]::FromHtml($theme.Accent)
 $form.BackColor = $background
-$form.ForeColor = Get-WinToolsContrastingText $background
+$form.ForeColor = [Drawing.ColorTranslator]::FromHtml($theme.Foreground)
 $form.Icon = [Drawing.SystemIcons]::Application
 $form.Opacity = $paletteSettings.OpacityPercent / 100.0
 
@@ -93,6 +109,10 @@ $hint.Text = 'Enter で開く  /  Esc で閉じる'
 $windowFooter.Controls.Add($hint)
 $form.Controls.AddRange(@($tabs, $windowFooter))
 $form.CancelButton = $close
+$form.KeyPreview = $true
+$form.add_KeyDown({ param($sender,$e)
+  if ($e.Control -and $e.KeyCode -eq 'F') { $tabs.SelectedTab = $launchPage; [void]$search.Focus(); $e.SuppressKeyPress = $true }
+})
 
 $layout = [Windows.Forms.TableLayoutPanel]::new()
 $layout.Dock = 'Fill'
@@ -106,7 +126,14 @@ $launchPage.Controls.Add($layout)
 
 $toolbar = New-WinToolsFieldPanel
 $search = Add-WinToolsField $toolbar '検索'
-$search.AccessibleName = 'ツール名で検索'
+$search.AccessibleName = '名前・パス・カテゴリ・キーワードで検索'
+$search.add_KeyDown({ param($sender,$e)
+  if ($e.KeyCode -in @('Down','Up') -and $list.Items.Count) {
+    $index = if ($list.SelectedIndices.Count) { $list.SelectedIndices[0] } else { 0 }
+    $index = [Math]::Max(0,[Math]::Min($list.Items.Count-1,$index + $(if ($e.KeyCode -eq 'Down') { 1 } else { -1 })))
+    $list.Items[$index].Selected = $true; $list.Items[$index].EnsureVisible(); $e.SuppressKeyPress = $true
+  }
+})
 $filters = [Windows.Forms.ComboBox]::new()
 $filters.DropDownStyle = 'DropDownList'
 $filters.Width = 154
@@ -164,6 +191,7 @@ function Get-ToolCategory {
   switch -Wildcard ($Kind) {
     'AppFolder' { $categories[3] }
     'UserApp' { $categories[3] }
+    'CustomTool' { $categories[3] }
     'ExcelMacro' { $categories[4] }
     'Temporary*' { $categories[2] }
     default { $categories[1] }
@@ -179,7 +207,7 @@ function Update-ToolList {
     foreach ($tool in $view.Items) {
       $category = Get-ToolCategory $tool.Kind
       if (-not $view.Folder -and $filters.SelectedIndex -gt 0 -and $category -ne $filters.SelectedItem) { continue }
-      if ($query -and $tool.Name.IndexOf($query, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+      if (-not (Test-WinToolsSearchMatch -Item $tool -Category $category -Query $query)) { continue }
       $name = $tool.Name -replace '^(Excel|アプリ): ', ''
       $row = $list.Items.Add($name)
       $row.SubItems.Add($category) | Out-Null
@@ -202,11 +230,11 @@ function Read-ToolList {
     if ($view.Folder) {
       $view.Items = @(Get-WinToolsAppMenuItem -Directory $view.Folder -Root $appRoot)
     } else {
-      $view.Items = @(Get-WinToolsMenuItem -RepositoryRoot $RepositoryRoot -WarningVariable warnings -WarningAction SilentlyContinue)
+      $view.Items = @(Get-WinToolsMenuItem -RepositoryRoot $RepositoryRoot -IncludeGuiTools -IncludeUserTools -WarningVariable warnings -WarningAction SilentlyContinue)
     }
   } catch {
     $view.Folder = $null
-    $view.Items = @(Get-WinToolsMenuItem -RepositoryRoot $RepositoryRoot -WarningAction SilentlyContinue)
+    $view.Items = @(Get-WinToolsMenuItem -RepositoryRoot $RepositoryRoot -IncludeGuiTools -IncludeUserTools -WarningAction SilentlyContinue)
     $warnings += $_.Exception.Message
   }
   $back.Visible = [bool]$view.Folder
@@ -249,7 +277,7 @@ function Start-InitialToolScan {
       try { [void][IO.Directory]::CreateDirectory($Apps) }
       catch { Write-Warning $_.Exception.Message }
       Import-Module -Name $ModulePath
-      Get-WinToolsMenuItem -RepositoryRoot $Root
+      Get-WinToolsMenuItem -RepositoryRoot $Root -IncludeGuiTools -IncludeUserTools
     }).AddArgument($menuModule).AddArgument($RepositoryRoot).AddArgument($appRoot)
     $view.InitialPending = $view.InitialScan.BeginInvoke()
     $scanTimer.Start()
@@ -271,6 +299,22 @@ function Show-PaletteResult {
 function Open-SelectedTool {
   if (-not $list.SelectedItems.Count -or $view.Worker) { return }
   $tool = $list.SelectedItems[0].Tag
+  if ($tool.Kind -in @('ClipboardHistory','FileMonitor','ExecutionHistory')) {
+    $view.DialogDepth++
+    $started = [DateTimeOffset]::Now; $watch = [Diagnostics.Stopwatch]::StartNew(); $failure = $null
+    try { Show-WinToolsExtraTool -Kind $tool.Kind -Owner $form -Theme $theme }
+    catch { $failure = $_.Exception.Message; [void][Windows.Forms.MessageBox]::Show($form, $failure, $tool.Name, 'OK', 'Error') }
+    finally {
+      $view.DialogDepth--; $watch.Stop()
+      if ($tool.Kind -ne 'ExecutionHistory') {
+        try {
+          Import-Module (Join-Path $PSScriptRoot 'lib\WinToolsHistory.psm1')
+          Write-WinToolsHistory -Record ([pscustomobject]@{ SchemaVersion=1; Id=[guid]::NewGuid().ToString('N'); StartTime=$started.ToString('o'); EndTime=[DateTimeOffset]::Now.ToString('o'); Name=$tool.Name; Kind=$tool.Kind; ToolPath=$tool.Path; Status=$(if ($failure) { 'Failed' } else { 'Succeeded' }); DurationMs=$watch.ElapsedMilliseconds; Error=$failure })
+        } catch { $status.Text = '実行履歴を保存できません: ' + $_.Exception.Message }
+      }
+    }
+    return
+  }
   if ($tool.Kind -eq 'AppFolder') {
     $view.Folder = $tool.Path
     $search.Clear()
@@ -327,7 +371,7 @@ $timer.add_Tick({
     return
   }
   $status.Text = "$($tool.Name) が完了しました。"
-  if ($tool.Kind -in 'ExcelMacro', 'UserApp', 'TemporaryWatch') { $status.Text = "$($tool.Name) を起動しました。" }
+  if ($tool.Kind -in 'ExcelMacro', 'UserApp', 'CustomTool', 'TemporaryWatch') { $status.Text = "$($tool.Name) を起動しました。" }
   $details = ($warnings + $result) -join [Environment]::NewLine
   if ($details.Trim()) { Show-PaletteResult $tool.Name $details.TrimEnd() }
   elseif (-not $form.ContainsFocus) { $dismissTimer.Start() }
@@ -367,11 +411,21 @@ $filters.add_DropDownClosed({
 })
 $form.add_FormClosing({
   param($sender, $eventArgs)
-  if ($view.Worker) { $eventArgs.Cancel = $true }
+  if ($view.Worker) { $eventArgs.Cancel = $true; return }
+  try {
+    $path = Get-WinToolsWindowStatePath
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path))
+    [IO.File]::WriteAllText($path, (@{ X = $form.Left; Y = $form.Top } | ConvertTo-Json -Compress))
+  } catch {}
 })
 
 . (Join-Path $PSScriptRoot 'lib\WinToolsSetupView.ps1')
 . (Join-Path $PSScriptRoot 'lib\WinToolsSettingsView.ps1')
+. (Join-Path $PSScriptRoot 'lib\WinToolsExtraViews.ps1')
+$form.Tag = $theme
+Set-WinToolsControlTheme -Control $form -Theme $theme
+$open.BackColor = $accent
+$open.ForeColor = Get-WinToolsContrastingText $accent
 if ($paletteSettings.DragToMove) {
   $drag = @{ Control = $null; Mouse = $null; Window = $null }
   # Bind only passive surfaces. Leave text boxes, buttons, tabs and the list alone.

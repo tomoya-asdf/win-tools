@@ -15,7 +15,7 @@ Describe 'Tool menu and automatic Excel discovery' {
   It 'lists seven built-in tools without requesting interactive input or clearing the screen' {
     Mock Read-Host { throw 'Listing must not prompt.' }
     $items = @(& (Join-Path $repoRoot 'Start-WinTools.ps1') -List)
-    $builtins = @($items | Where-Object Kind -ne 'ExcelMacro')
+    $builtins = @($items | Where-Object { $_.Kind -notin @('ExcelMacro','AppFolder','UserApp','CustomTool') })
     $builtins.Count | Should Be 7
     $builtins[0].Kind | Should Be 'FolderCompare'
     $builtins[-1].Kind | Should Be 'ExecutionHistory'

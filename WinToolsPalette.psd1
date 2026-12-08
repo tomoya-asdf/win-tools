@@ -2,8 +2,10 @@
   CornerRadius = 12
   OpacityPercent = 96
   ShortcutConsole = 'Minimized'
-  BackgroundColor = '#F5F7FA'
-  AccentColor = '#1C5397'
+  SchemaVersion = 2
+  Theme = 'System'
+  StartLocation = 'Center'
+  AlwaysOnTop = $false
   DragToMove = $true
   WindowWidth = 860
   WindowHeight = 560

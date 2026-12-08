@@ -1,29 +1,37 @@
 ﻿$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $repoRoot 'tools\launcher\lib\WinToolsPaletteSettings.ps1')
-Describe 'Palette appearance and dragging configuration' {
-  It 'defaults to the standard colors with dragging enabled' {
+Describe 'Palette themes and migration' {
+  It 'defaults to Windows theme and centered window' {
     $result = Get-WinToolsPaletteSettings -RepositoryRoot $TestDrive -UserPath ''
-    $result.BackgroundColor | Should Be '#F5F7FA'
-    $result.AccentColor | Should Be '#1C5397'
+    $result.Theme | Should Be 'System'
+    $result.StartLocation | Should Be 'Center'
     $result.DragToMove | Should Be $true
+    $result.AlwaysOnTop | Should Be $false
   }
-  It 'accepts RGB colors and a boolean false' {
-    $dir = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'valid')
-    [IO.File]::WriteAllText((Join-Path $dir.FullName 'WinToolsPalette.psd1'),
-      '@{ BackgroundColor = "#20242C"; AccentColor = "#89B4FF"; DragToMove = $false }')
-    $result = Get-WinToolsPaletteSettings -RepositoryRoot $dir.FullName -UserPath ''
-    $result.BackgroundColor | Should Be '#20242C'
-    $result.AccentColor | Should Be '#89B4FF'
+  It 'resolves explicit light and dark themes without registry access' {
+    (Get-WinToolsTheme 'Light').Background | Should Be '#F5F7FA'
+    (Get-WinToolsTheme 'Dark').Background | Should Be '#20242C'
+  }
+  It 'preserves supported legacy values and ignores obsolete colors' {
+    $legacy = Join-Path $TestDrive 'legacy.psd1'
+    [IO.File]::WriteAllText($legacy, '@{ BackgroundColor = "#20242C"; DragToMove = $false; WindowWidth = 920 }')
+    $result = Import-WinToolsPaletteSettings -Path $legacy -RepositoryRoot $TestDrive
+    $result.Theme | Should Be 'System'
     $result.DragToMove | Should Be $false
+    $result.WindowWidth | Should Be 920
+    $result.ContainsKey('BackgroundColor') | Should Be $false
+    Save-WinToolsPaletteSettings -Settings $result -UserPath $legacy
+    (Import-PowerShellDataFile -LiteralPath $legacy).SchemaVersion | Should Be 2
+    (Test-Path -LiteralPath ($legacy + '.v1.bak')) | Should Be $true
   }
-  It 'falls back per value on malformed colors and a non-boolean flag' {
-    $dir = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'invalid')
-    [IO.File]::WriteAllText((Join-Path $dir.FullName 'WinToolsPalette.psd1'),
-      '@{ BackgroundColor = "#123"; AccentColor = "#007ACC"; DragToMove = "false" }')
-    $result = Get-WinToolsPaletteSettings -RepositoryRoot $dir.FullName -UserPath ''
-    $result.BackgroundColor | Should Be '#F5F7FA'
-    $result.AccentColor | Should Be '#007ACC'
-    $result.DragToMove | Should Be $true
+  It 'rejects invalid import values and unknown future schema versions' {
+    $path = Join-Path $TestDrive 'invalid.psd1'
+    [IO.File]::WriteAllText($path, '@{ Theme = "Purple" }')
+    { Import-WinToolsPaletteSettings -Path $path -RepositoryRoot $TestDrive } | Should Throw
+    [IO.File]::WriteAllText($path, '@{ SchemaVersion = 99; Theme = "Dark" }')
+    { Import-WinToolsPaletteSettings -Path $path -RepositoryRoot $TestDrive } | Should Throw
+    $values = Get-WinToolsPaletteSettings -RepositoryRoot $TestDrive -UserPath ''
+    { Save-WinToolsPaletteSettings -Settings $values -UserPath $path } | Should Throw
   }
 }
 

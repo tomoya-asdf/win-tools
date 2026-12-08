@@ -28,10 +28,7 @@ foreach ($key in $paletteSchema.Keys) {
   } elseif ($rule.ContainsKey('Choices')) {
     $field = [Windows.Forms.ComboBox]::new()
     $field.DropDownStyle = 'DropDownList'
-    $field.Items.AddRange([object[]]$rule.Choices)
-  } elseif ($rule.ContainsKey('Color')) {
-    $field = [Windows.Forms.TextBox]::new()
-    $field.MaxLength = 7
+    $field.Items.AddRange([object[]]$(if ($rule.Display) { $rule.Display } else { $rule.Choices }))
   } else {
     $field = [Windows.Forms.CheckBox]::new()
     $field.AutoSize = $true
@@ -39,28 +36,7 @@ foreach ($key in $paletteSchema.Keys) {
   }
   $field.AccessibleName = $rule.Label
   $paletteFields[$key] = $field
-  if ($rule.ContainsKey('Color')) {
-    $colorPanel = [Windows.Forms.FlowLayoutPanel]::new()
-    $colorPanel.AutoSize = $true
-    $colorPanel.WrapContents = $false
-    $pick = New-WinToolsButton '色を選択'
-    $pick.Tag = $field
-    $pick.add_Click({
-      param($sender, $eventArgs)
-      $dialog = [Windows.Forms.ColorDialog]::new()
-      $view.DialogDepth++
-      try {
-        if ($sender.Tag.Text -match '\A#[0-9A-Fa-f]{6}\z') {
-          $dialog.Color = [Drawing.ColorTranslator]::FromHtml($sender.Tag.Text)
-        }
-        if ($dialog.ShowDialog($form) -eq 'OK') {
-          $sender.Tag.Text = '#{0:X2}{1:X2}{2:X2}' -f $dialog.Color.R, $dialog.Color.G, $dialog.Color.B
-        }
-      } finally { $dialog.Dispose(); $view.DialogDepth-- }
-    })
-    $colorPanel.Controls.AddRange(@($field, $pick))
-    Add-PaletteRow $rule.Label $colorPanel
-  } else { Add-PaletteRow $rule.Label $field }
+  Add-PaletteRow $rule.Label $field
 }
 function Set-PaletteFields {
   param([hashtable]$Values)
@@ -68,8 +44,7 @@ function Set-PaletteFields {
     $field = $paletteFields[$key]
     $rule = $paletteSchema[$key]
     if ($rule.ContainsKey('Min')) { $field.Value = $Values[$key] }
-    elseif ($rule.ContainsKey('Choices')) { $field.SelectedItem = $Values[$key] }
-    elseif ($rule.ContainsKey('Color')) { $field.Text = $Values[$key] }
+    elseif ($rule.ContainsKey('Choices')) { $field.SelectedIndex = [array]::IndexOf([object[]]$rule.Choices, $Values[$key]) }
     else { $field.Checked = $Values[$key] }
   }
 }
@@ -79,7 +54,9 @@ $paletteActions.WrapContents = $true
 $paletteSave = New-WinToolsButton '保存'
 $paletteReset = New-WinToolsButton '既定値に戻す'
 $paletteReload = New-WinToolsButton '再読み込み'
-$paletteActions.Controls.AddRange(@($paletteSave, $paletteReset, $paletteReload))
+$paletteImport = New-WinToolsButton '設定を読み込む…'
+$paletteExport = New-WinToolsButton '設定を書き出す…'
+$paletteActions.Controls.AddRange(@($paletteSave, $paletteReset, $paletteReload, $paletteImport, $paletteExport))
 Add-PaletteRow '操作' $paletteActions
 $paletteMessage = [Windows.Forms.Label]::new()
 $paletteMessage.AutoSize = $true
@@ -100,20 +77,42 @@ $paletteReload.add_Click({
   Set-PaletteFields (Get-WinToolsPaletteSettings -RepositoryRoot $RepositoryRoot)
   $paletteMessage.Text = '保存済みの設定を読み込みました。'
 })
+function Get-PaletteFieldValues {
+  $values = @{}
+  foreach ($key in $paletteSchema.Keys) {
+    $field = $paletteFields[$key]; $rule = $paletteSchema[$key]
+    $values[$key] = if ($rule.ContainsKey('Min')) { [int]$field.Value }
+      elseif ($rule.ContainsKey('Choices')) { if ($field.SelectedIndex -lt 0) { throw 'Select a setting.' }; [string]$rule.Choices[$field.SelectedIndex] }
+      else { $field.Checked }
+    if (-not (Test-WinToolsPaletteValue $values[$key] $rule)) { throw ($rule.Label + ': 設定値が無効です。') }
+  }
+  return $values
+}
 $paletteSave.add_Click({
   try {
-    $values = @{}
-    foreach ($key in $paletteSchema.Keys) {
-      $field = $paletteFields[$key]
-      $rule = $paletteSchema[$key]
-      $values[$key] = if ($rule.ContainsKey('Min')) { [int]$field.Value }
-        elseif ($rule.ContainsKey('Choices')) { [string]$field.SelectedItem }
-        elseif ($rule.ContainsKey('Color')) { $field.Text.Trim() }
-        else { $field.Checked }
-      if (-not (Test-WinToolsPaletteValue $values[$key] $rule)) { throw ($rule.Label + ': 設定値が無効です。') }
-    }
-    Save-WinToolsPaletteSettings -Settings $values
+    Save-WinToolsPaletteSettings -Settings (Get-PaletteFieldValues)
     $view.SetupStateRead = $false
     $paletteMessage.Text = '保存しました。次回起動時に反映します。コンソール設定の変更後は起動キーを再登録してください。'
   } catch { $paletteMessage.Text = '保存できませんでした: ' + $_.Exception.Message }
+})
+$paletteImport.add_Click({
+  $dialog = [Windows.Forms.OpenFileDialog]::new()
+  try {
+    $dialog.Filter = '設定ファイル (*.psd1)|*.psd1'
+    if ($dialog.ShowDialog($form) -eq 'OK') {
+      Set-PaletteFields (Import-WinToolsPaletteSettings -Path $dialog.FileName -RepositoryRoot $RepositoryRoot)
+      $paletteMessage.Text = '読み込みました。保存で確定します。'
+    }
+  } catch { $paletteMessage.Text = $_.Exception.Message } finally { $dialog.Dispose() }
+})
+$paletteExport.add_Click({
+  $dialog = [Windows.Forms.SaveFileDialog]::new()
+  try {
+    $dialog.Filter = '設定ファイル (*.psd1)|*.psd1'; $dialog.FileName = 'WinToolsPalette.psd1'
+    if ($dialog.ShowDialog($form) -eq 'OK') {
+      if ([IO.Path]::GetFullPath($dialog.FileName).StartsWith([IO.Path]::GetFullPath($RepositoryRoot).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'リポジトリ外に保存してください。' }
+      Save-WinToolsPaletteSettings -Settings (Get-PaletteFieldValues) -UserPath $dialog.FileName
+      $paletteMessage.Text = '書き出しました。'
+    }
+  } catch { $paletteMessage.Text = $_.Exception.Message } finally { $dialog.Dispose() }
 })

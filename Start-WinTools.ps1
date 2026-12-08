@@ -27,7 +27,7 @@ if (-not $Console -and -not $List) {
 }
 Import-Module (Join-Path $PSScriptRoot 'tools\launcher\lib\WinToolsMenu.psm1')
 if ($List) {
-  Get-WinToolsMenuItem -RepositoryRoot $PSScriptRoot
+  Get-WinToolsMenuItem -RepositoryRoot $PSScriptRoot -IncludeUserTools
   return
 }
 $appRoot = Join-Path $PSScriptRoot 'apps'
@@ -48,7 +48,7 @@ while ($true) {
     Write-Host ("`n=== Win Tools / アプリ / {0} ===" -f $relative)
     if (-not $items.Count) { Write-Host 'このフォルダには項目がありません。' }
   } else {
-    $items = @(Get-WinToolsMenuItem -RepositoryRoot $PSScriptRoot)
+    $items = @(Get-WinToolsMenuItem -RepositoryRoot $PSScriptRoot -IncludeUserTools)
     Write-Host "`n=== Win Tools ==="
   }
   foreach ($item in $items) { Write-Host ('{0,3}: {1}' -f $item.Number, $item.Name) }

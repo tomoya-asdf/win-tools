@@ -123,6 +123,7 @@ function Get-WinToolsToolOptions {
     $dialog.AcceptButton = $run
     $dialog.CancelButton = $cancel
 
+    if ($Owner.Tag -is [hashtable] -and (Get-Command Set-WinToolsControlTheme -ErrorAction SilentlyContinue)) { Set-WinToolsControlTheme $dialog $Owner.Tag }
     while ($dialog.ShowDialog($Owner) -eq 'OK') {
       $values = @{}
       foreach ($key in $options.Keys) {
@@ -171,6 +172,7 @@ function Show-WinToolsResult {
     $result.Controls.AddRange(@($content, $close))
     $result.CancelButton = $close
     $result.Add_Shown({ $close.Focus() | Out-Null })
+    if ($Owner.Tag -is [hashtable] -and (Get-Command Set-WinToolsControlTheme -ErrorAction SilentlyContinue)) { Set-WinToolsControlTheme $result $Owner.Tag }
     [void]$result.ShowDialog($Owner)
   } finally { $result.Dispose() }
 }

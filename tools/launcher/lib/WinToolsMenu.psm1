@@ -1,20 +1,19 @@
 ﻿function Get-WinToolsMenuItem {
   [CmdletBinding()]
-  param([Parameter(Mandatory=$true)][string]$RepositoryRoot)
-  $definitions = @(
-    @{ Name = 'フォルダ比較'; Kind = 'FolderCompare'; Path = 'tools\files\Compare-Folders.ps1' },
-    @{ Name = '業務イベントログ'; Kind = 'WorkLogs'; Path = 'tools\logs\Get-WorkEventLog.ps1' },
-    @{ Name = 'フォルダ操作履歴（管理者）'; Kind = 'FolderLogs'; Path = 'tools\logs\Get-RecentFolderActivity.ps1' },
-    @{ Name = '一時保存へコピー'; Kind = 'TemporaryCopy'; Path = 'tools\temporary-save\Copy-TemporaryItem.ps1' },
-    @{ Name = '一時保存のコピー品を削除'; Kind = 'TemporaryClear'; Path = 'tools\temporary-save\Clear-TemporaryFolder.ps1' },
-    @{ Name = '一時保存の自動リネーム監視を起動'; Kind = 'TemporaryWatch'; Path = 'tools\temporary-save\Start-TemporaryFolderWatcher.ps1' },
-    @{ Name = 'Win Toolsの実行履歴'; Kind = 'ExecutionHistory'; Path = 'tools\launcher\Get-WinToolsHistory.ps1' }
-  )
+  param([Parameter(Mandatory=$true)][string]$RepositoryRoot, [switch]$IncludeGuiTools, [switch]$IncludeUserTools)
+  $definitions = (Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot 'WinToolsBuiltins.psd1')).Tools
   $number = 1
   foreach ($definition in $definitions) {
+    if ($definition.GuiOnly) {
+      if ($IncludeGuiTools) {
+        [pscustomobject]@{ Number = $number; Name = $definition.Name; Kind = $definition.Kind; Path = $definition.Kind; Keywords = $definition.Keywords }
+        $number++
+      }
+      continue
+    }
     $path = Join-Path $RepositoryRoot $definition.Path
     if (Test-Path -LiteralPath $path -PathType Leaf) {
-      [pscustomobject]@{ Number = $number; Name = $definition.Name; Kind = $definition.Kind; Path = $path }
+      [pscustomobject]@{ Number = $number; Name = $definition.Name; Kind = $definition.Kind; Path = $path; Keywords = $definition.Keywords }
       $number++
     }
   }
@@ -27,6 +26,14 @@
         $number++
       }
     } catch { Write-Warning ('追加アプリの一覧を取得できません: ' + $_.Exception.Message) }
+  }
+  if ($IncludeUserTools) {
+    try {
+      foreach ($custom in @(Get-WinToolsCustomTools)) {
+        $custom | Add-Member -NotePropertyName Number -NotePropertyValue $number
+        $custom; $number++
+      }
+    } catch { Write-Warning ('独自ツールを読み込めません: ' + $_.Exception.Message) }
   }
   $macroRoot = Join-Path $RepositoryRoot 'tools\excel-macros'
   if (-not (Test-Path -LiteralPath $macroRoot -PathType Container)) { return }
@@ -54,6 +61,7 @@
   }
 }
 
+. (Join-Path $PSScriptRoot 'WinToolsToolRegistry.ps1')
 Import-Module (Join-Path $PSScriptRoot 'WinToolsHistory.psm1')
 Import-Module (Join-Path $PSScriptRoot '..\..\..\setup\lib\WinToolsSetup.psm1')
 
@@ -212,6 +220,17 @@ function Invoke-WinToolsMenuAction {
       } else {
         Start-Process -FilePath $file.FullName -ErrorAction Stop
       }
+    }
+    'CustomTool' {
+      $custom = ConvertTo-WinToolsCustomTool $Item
+      if ($custom.Path -match '^https?://') { Start-Process -FilePath $custom.Path -ErrorAction Stop }
+      else {
+        $target = Get-Item -LiteralPath $custom.Path -ErrorAction Stop
+        if ($target.Extension -eq '.ps1' -and -not $target.PSIsContainer) {
+          Start-Process -FilePath powershell.exe -ArgumentList @('-NoProfile','-File', ('"{0}"' -f $target.FullName)) -WorkingDirectory $target.DirectoryName -ErrorAction Stop
+        } else { Start-Process -FilePath $target.FullName -ErrorAction Stop }
+      }
+      $Outcome.Value = 'Launched'
     }
     'UserApp' {
       $file = Get-WinToolsAppPath -Path $Item.Path -Root $Item.AppRoot
