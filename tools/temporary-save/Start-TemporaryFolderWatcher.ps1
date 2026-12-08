@@ -68,6 +68,8 @@ try {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $context = New-Object Windows.Forms.ApplicationContext
     $menu = New-Object Windows.Forms.ContextMenuStrip
+    $folderItem = $menu.Items.Add('監視先: ' + $folder.Replace('&', '&&'))
+    $folderItem.Enabled = $false
     $exitItem = $menu.Items.Add('Exit')
     $exitItem.add_Click({ $context.ExitThread() })
     $icon = New-Object Windows.Forms.NotifyIcon

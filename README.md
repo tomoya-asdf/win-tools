@@ -4,7 +4,7 @@ Windows用のツールと起動メニューです。Windows 10/11、PowerShell 5
 
 ## 起動
 
-`Start-WinTools.js` または `Start-WinTools.bat` をダブルクリックするか、リポジトリのルートで実行します。
+`Start-WinTools.bat` をダブルクリックするか、リポジトリのルートで実行します。
 
 ```powershell
 ./Start-WinTools.ps1

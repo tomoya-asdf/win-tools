@@ -18,10 +18,21 @@ Describe 'Optional menu registration without home deployment' {
     Mock Start-Process { throw 'Elevation is unnecessary.' }
     & $registerScript -RegisterContextMenu -TemporaryFolderPath (Join-Path $TestDrive 'saved')
     Assert-MockCalled Set-Item -Times 2 -Exactly -Scope It -ParameterFilter {
-      $LiteralPath -like '*\command' -and $Value -like '*\wscript.exe"*Start-WinTools.js" "%1"*'
+        $LiteralPath -like '*\command' -and $Value -like '*\powershell.exe" -NoProfile -Sta -ExecutionPolicy Bypass -File "*\Copy-TemporaryItem.ps1" -LiteralPath "%1" -FolderPath "*" -Open'
     }
     Assert-MockCalled New-Item -Times 2 -Exactly -Scope It -ParameterFilter { $Path -like 'HKCU:*' }
     Assert-MockCalled Start-Process -Times 0 -Exactly -Scope It
+  }
+  It 'preserves an existing copy destination when updating without an explicit path' {
+    Import-Module (Join-Path $repoRoot 'setup\lib\WinToolsSetup.psm1')
+    Mock Get-WinToolsRegisteredCommand { '"wscript.exe" //NoLogo //E:JScript "Start-WinTools.js" "%1" "D:\旧 & 保存先"' } -ModuleName WinToolsSetup
+    Mock New-Item {}
+    Mock Set-Item {}
+    Mock Test-Path { $false } -ParameterFilter { $LiteralPath -like 'HKCU:*' }
+    & $registerScript -RegisterContextMenu
+    Assert-MockCalled Set-Item -Times 2 -Exactly -Scope It -ParameterFilter {
+      $LiteralPath -like '*\command' -and $Value.EndsWith(' -FolderPath "D:\旧 & 保存先" -Open')
+    }
   }
   It 'still registers Excel read-only entries without creating data directories' {
     Mock New-Item {}
@@ -71,6 +82,8 @@ Describe 'Temporary save settings shared with the launcher' {
   It 'reuses destinations from both legacy and updated registrations' {
     Import-Module (Join-Path $repoRoot 'setup\lib\WinToolsSetup.psm1')
     Mock Get-WinToolsRegisteredCommand { '"powershell.exe" -File "Copy-TemporaryItem.ps1" -LiteralPath "%1" -FolderPath "D:\旧 保存先" -Open' } -ModuleName WinToolsSetup
+    Get-WinToolsCopyFolder | Should Be 'D:\旧 保存先'
+    Mock Get-WinToolsRegisteredCommand { '"powershell.exe" -NoProfile -Sta -ExecutionPolicy Bypass -File "Copy-TemporaryItem.ps1" -LiteralPath "%1" -FolderPath "D:\旧 保存先" -Open' } -ModuleName WinToolsSetup
     Get-WinToolsCopyFolder | Should Be 'D:\旧 保存先'
     Mock Get-WinToolsRegisteredCommand { '"wscript.exe" //NoLogo //E:JScript "Start-WinTools.js" "%1" "D:\新 保存先"' } -ModuleName WinToolsSetup
     Get-WinToolsCopyFolder | Should Be 'D:\新 保存先'

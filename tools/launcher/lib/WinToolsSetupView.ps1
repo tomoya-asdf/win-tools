@@ -61,6 +61,36 @@ $setupStatus.AutoSize = $true
 $setupStatus.Margin = [Windows.Forms.Padding]::new(0, 4, 0, 0)
 $settings.Controls.Add($setupStatus, 0, $settings.RowCount++)
 
+. (Join-Path $setupDirectory 'lib\WinToolsLaunchCommand.ps1')
+function Test-WinToolsCurrentShortcut {
+  $path = Join-Path ([Environment]::GetFolderPath('Programs')) 'Win Tools.lnk'
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+  $shell = $null
+  $shortcut = $null
+  try {
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($path)
+    $expected = Get-WinToolsShortcutArguments -LauncherPath (Join-Path $RepositoryRoot 'Start-WinTools.ps1')
+    return ($shortcut.TargetPath -eq (Get-WinToolsPowerShellPath) -and
+      $shortcut.Arguments -ceq $expected -and $shortcut.WorkingDirectory -eq $RepositoryRoot)
+  } finally {
+    foreach ($item in @($shortcut, $shell)) {
+      if ($item -and [Runtime.InteropServices.Marshal]::IsComObject($item)) {
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($item)
+      }
+    }
+  }
+}
+function Test-WinToolsCurrentCopyMenu {
+  param([string]$FolderPath)
+  $copyScript = Join-Path $RepositoryRoot 'tools\temporary-save\Copy-TemporaryItem.ps1'
+  $expected = Get-WinToolsCopyCommand -ScriptPath $copyScript -FolderPath $FolderPath
+  foreach ($key in Get-WinToolsCopyMenuKey) {
+    $entry = Get-Item -LiteralPath ($key + '\command') -ErrorAction SilentlyContinue
+    if (-not $entry -or $entry.GetValue('') -cne $expected) { return $false }
+  }
+  return $true
+}
 function Read-SetupState {
   param([string]$ChangedKind)
   try {
@@ -68,7 +98,11 @@ function Read-SetupState {
     foreach ($kind in $sections.Keys) {
       $section = $sections[$kind]
       $present = $state.($kind + 'Present')
-      $current = $state.($kind + 'Current')
+      $current = switch ($kind) {
+        'Shortcut' { if ($present) { Test-WinToolsCurrentShortcut } else { $false } }
+        'Copy' { if ($present) { Test-WinToolsCurrentCopyMenu -FolderPath $state.CopyFolder } else { $false } }
+        default { $state.($kind + 'Current') }
+      }
       $section.Status.Text = if ($current) { '登録済み' } elseif ($present) { '要更新' } else { '未登録' }
       $section.Remove.Enabled = $present
       $section.Register.Enabled = $true
@@ -80,6 +114,7 @@ function Read-SetupState {
 
 function Invoke-SetupChange {
   param([hashtable]$Action)
+  $view.DialogDepth++
   try {
     if ($Action.Remove) {
       switch ($Action.Kind) {
@@ -111,10 +146,14 @@ function Invoke-SetupChange {
     Read-SetupState -ChangedKind 'Error'
     $setupStatus.Text = $_.Exception.Message
     [void][Windows.Forms.MessageBox]::Show($form, $_.Exception.Message, $Action.Title, 'OK', 'Error')
-  }
+  } finally { $view.DialogDepth-- }
 }
 
+$view.SetupStateRead = $false
 $tabs.add_SelectedIndexChanged({
   $form.AcceptButton = if ($tabs.SelectedTab -eq $launchPage) { $open } else { $null }
+  if ($tabs.SelectedTab -eq $setupPage -and -not $view.SetupStateRead) {
+    $view.SetupStateRead = $true
+    Read-SetupState
+  }
 })
-Read-SetupState

@@ -14,19 +14,20 @@ PowerShell上で番号を選ぶメニューを表示します。
 #>
 [CmdletBinding()]
 param([switch]$List, [switch]$Console, [switch]$ShowErrorDialog)
-Import-Module (Join-Path $PSScriptRoot 'tools\launcher\lib\WinToolsMenu.psm1')
-if ($List) {
-  Get-WinToolsMenuItem -RepositoryRoot $PSScriptRoot
-  return
-}
-if (-not $Console) {
+if (-not $Console -and -not $List) {
   try {
     & (Join-Path $PSScriptRoot 'tools\launcher\Show-WinTools.ps1') -RepositoryRoot $PSScriptRoot
   } catch {
     if (-not $ShowErrorDialog) { throw }
     Add-Type -AssemblyName System.Windows.Forms
     [void][Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Win Tools', 'OK', 'Error')
+    throw
   }
+  return
+}
+Import-Module (Join-Path $PSScriptRoot 'tools\launcher\lib\WinToolsMenu.psm1')
+if ($List) {
+  Get-WinToolsMenuItem -RepositoryRoot $PSScriptRoot
   return
 }
 $appRoot = Join-Path $PSScriptRoot 'apps'

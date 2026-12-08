@@ -9,12 +9,12 @@ Import-Module (Join-Path $toolRoot 'lib\TemporarySave.psm1') -Force
 
 Describe 'Temporary save with an independent data directory' {
   It 'copies literal Japanese paths containing brackets into the requested folder' {
-    $source = Join-Path $TestDrive '案件 [1].txt'
+    $source = Join-Path $TestDrive '案件 [1] & sample.txt'
     [IO.File]::WriteAllText($source, 'sample')
     $folder = Join-Path $TestDrive 'saved files'
     $result = & $copyScript -LiteralPath $source -FolderPath $folder
     $result.DirectoryName | Should Be $folder
-    $result.Name | Should Match '^【一時保存】＜\d{8}_\d{6}_\d{3}＞案件 \[1\]\.txt$'
+    $result.Name | Should Match '^【一時保存】＜\d{8}_\d{6}_\d{3}＞案件 \[1\] & sample\.txt$'
     [IO.File]::ReadAllText($result.FullName) | Should Be 'sample'
     Test-Path -LiteralPath $source | Should Be $true
   }
@@ -232,12 +232,12 @@ Describe 'Temporary save menu registration' {
   It 'registers the relocated tool with a quoted explicit destination for files and folders' {
     Mock New-Item {}
     Mock Set-Item {}
-    $folder = Join-Path $TestDrive '保存先 with spaces'
+    $folder = Join-Path $TestDrive '保存先 & with spaces'
     & $registerScript -FolderPath $folder
     Assert-MockCalled Set-Item -Times 2 -Exactly -Scope It -ParameterFilter {
       $LiteralPath -like '*\command' -and
-      $Value.Contains('\wscript.exe"') -and
-      $Value.EndsWith('\Start-WinTools.js" "%1" "' + $folder + '"')
+        $Value.Contains('\powershell.exe" -NoProfile -Sta -ExecutionPolicy Bypass -File "') -and
+        $Value.EndsWith('\Copy-TemporaryItem.ps1" -LiteralPath "%1" -FolderPath "' + $folder + '" -Open')
     }
   }
   It 'does not write registry entries during WhatIf' {

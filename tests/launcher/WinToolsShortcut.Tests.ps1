@@ -16,8 +16,12 @@ Describe 'Keyboard shortcut registration' {
     $shortcut = $null
     try {
       $shortcut = $shell.CreateShortcut($path)
-      $shortcut.TargetPath | Should Match 'wscript.exe$'
-      $shortcut.Arguments | Should Be ('//NoLogo //E:JScript "' + (Join-Path $repoRoot 'Start-WinTools.js') + '"')
+        $shortcut.TargetPath | Should Be (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
+      $launcher = Join-Path $repoRoot 'Start-WinTools.ps1'
+      . (Join-Path $repoRoot 'tools\launcher\lib\WinToolsPaletteSettings.ps1')
+      $mode = (Get-WinToolsPaletteSettings -RepositoryRoot $repoRoot).ShortcutConsole
+      $shortcut.Arguments | Should Be ('-NoProfile -Sta -ExecutionPolicy Bypass -WindowStyle {0} -File "{1}" -ShowErrorDialog' -f $mode, $launcher)
+      $shortcut.WindowStyle | Should Be $(if ($mode -eq 'Normal') { 1 } else { 7 })
       $shortcut.WorkingDirectory | Should Be $repoRoot
       (($shortcut.Hotkey.ToUpperInvariant().Split('+') | Sort-Object) -join '+') | Should Be 'ALT+CTRL+W'
     } finally {

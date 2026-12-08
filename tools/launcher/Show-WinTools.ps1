@@ -4,27 +4,65 @@ param([Parameter(Mandatory=$true)][string]$RepositoryRoot)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
-Import-Module (Join-Path $PSScriptRoot 'lib\WinToolsMenu.psm1')
+$menuModule = Join-Path $PSScriptRoot 'lib\WinToolsMenu.psm1'
 Import-Module (Join-Path $RepositoryRoot 'setup\lib\WinToolsSetup.psm1')
 . (Join-Path $PSScriptRoot 'lib\WinToolsForms.ps1')
+. (Join-Path $PSScriptRoot 'lib\WinToolsPaletteSettings.ps1')
+$paletteSettings = Get-WinToolsPaletteSettings -RepositoryRoot $RepositoryRoot
 
 $appRoot = Join-Path $RepositoryRoot 'apps'
-$startupMessage = $null
-try { [void][IO.Directory]::CreateDirectory($appRoot) }
-catch { $startupMessage = $_.Exception.Message }
-$view = @{ Folder = $null; Items = @(); Worker = $null; Pending = $null; Tool = $null }
+$view = @{
+  Folder = $null; Items = @(); Worker = $null; Pending = $null; Tool = $null
+  InitialScan = $null; InitialPending = $null; DialogDepth = 0
+}
 $categories = @('すべて', 'Windows ツール', '一時保存', 'アプリ', 'Excel マクロ')
 
 $form = [Windows.Forms.Form]::new()
 $form.Text = 'Win Tools'
+$form.FormBorderStyle = 'None'
+$form.ShowInTaskbar = $false
 $form.Font = [Drawing.Font]::new('Yu Gothic UI', 10)
 $form.AutoScaleMode = 'Font'
 $form.StartPosition = 'CenterScreen'
 $form.ClientSize = [Drawing.Size]::new(860, 560)
 $form.MinimumSize = [Drawing.Size]::new(700, 460)
 $form.Padding = [Windows.Forms.Padding]::new(16)
-$form.BackColor = [Drawing.Color]::FromArgb(245, 247, 250)
+function Get-WinToolsContrastingText {
+  param([Drawing.Color]$Color)
+  $channels = foreach ($component in @($Color.R, $Color.G, $Color.B)) {
+    $v = $component / 255.0
+    if ($v -le 0.04045) { $v / 12.92 } else { [Math]::Pow(($v + 0.055) / 1.055, 2.4) }
+  }
+  $luminance = 0.2126 * $channels[0] + 0.7152 * $channels[1] + 0.0722 * $channels[2]
+  if ($luminance -gt 0.179) { [Drawing.Color]::Black } else { [Drawing.Color]::White }
+}
+$background = [Drawing.ColorTranslator]::FromHtml($paletteSettings.BackgroundColor)
+$accent = [Drawing.ColorTranslator]::FromHtml($paletteSettings.AccentColor)
+$form.BackColor = $background
+$form.ForeColor = Get-WinToolsContrastingText $background
 $form.Icon = [Drawing.SystemIcons]::Application
+$form.Opacity = $paletteSettings.OpacityPercent / 100.0
+
+function Set-WinToolsPaletteRegion {
+  $size = $form.ClientSize
+  $d = [int][Math]::Min(2 * $paletteSettings.CornerRadius, [Math]::Min($size.Width, $size.Height))
+  if ($d -le 0) { return }
+  $path = [Drawing.Drawing2D.GraphicsPath]::new()
+  try {
+    $right = $size.Width - $d
+    $bottom = $size.Height - $d
+    $path.AddArc(0, 0, $d, $d, 180, 90)
+    $path.AddArc($right, 0, $d, $d, 270, 90)
+    $path.AddArc($right, $bottom, $d, $d, 0, 90)
+    $path.AddArc(0, $bottom, $d, $d, 90, 90)
+    $path.CloseFigure()
+    $form.Region = [Drawing.Region]::new($path)
+  } finally { $path.Dispose() }
+}
+if ($paletteSettings.CornerRadius -gt 0) {
+  $form.add_SizeChanged({ Set-WinToolsPaletteRegion })
+  Set-WinToolsPaletteRegion
+}
 
 $tabs = [Windows.Forms.TabControl]::new()
 $tabs.Dock = 'Fill'
@@ -32,7 +70,8 @@ $launchPage = [Windows.Forms.TabPage]::new('ツールを開く')
 $setupPage = [Windows.Forms.TabPage]::new('セットアップ')
 $tabs.TabPages.AddRange(@($launchPage, $setupPage))
 foreach ($page in $launchPage, $setupPage) {
-  $page.BackColor = [Drawing.SystemColors]::Window
+  $page.BackColor = $background
+  $page.ForeColor = $form.ForeColor
   $page.Padding = [Windows.Forms.Padding]::new(16)
 }
 $windowFooter = [Windows.Forms.FlowLayoutPanel]::new()
@@ -43,6 +82,11 @@ $windowFooter.Padding = [Windows.Forms.Padding]::new(0, 6, 0, 0)
 $close = New-WinToolsButton '閉じる'
 $close.add_Click({ $form.Close() })
 $windowFooter.Controls.Add($close)
+$hint = [Windows.Forms.Label]::new()
+$hint.AutoSize = $true
+$hint.Margin = [Windows.Forms.Padding]::new(0, 9, 8, 0)
+$hint.Text = 'Enter で開く  /  Esc で閉じる'
+$windowFooter.Controls.Add($hint)
 $form.Controls.AddRange(@($tabs, $windowFooter))
 $form.CancelButton = $close
 
@@ -101,8 +145,9 @@ $status.Dock = 'Fill'
 $status.TextAlign = 'MiddleLeft'
 $open = New-WinToolsButton '開く'
 $open.Enabled = $false
-$open.BackColor = [Drawing.Color]::FromArgb(28, 83, 151)
-$open.ForeColor = [Drawing.Color]::White
+$open.UseVisualStyleBackColor = $false
+$open.BackColor = $accent
+$open.ForeColor = Get-WinToolsContrastingText $accent
 $open.FlatStyle = 'Flat'
 $footer.Controls.Add($refresh, 0, 0)
 $footer.Controls.Add($status, 1, 0)
@@ -140,10 +185,14 @@ function Update-ToolList {
     if ($list.Items.Count -and -not $list.SelectedItems.Count) { $list.Items[0].Selected = $true }
   } finally { $list.EndUpdate() }
   $open.Enabled = $list.SelectedItems.Count -eq 1
+  if ($view.InitialScan) { return }
   $status.Text = if ($list.Items.Count) { "$($list.Items.Count) 件" } else { '表示できる項目がありません。' }
 }
 
 function Read-ToolList {
+  if ($view.InitialScan) { return }
+  try { Import-Module -Name $menuModule -ErrorAction Stop }
+  catch { $status.Text = $_.Exception.Message; return }
   $warnings = @()
   try {
     if ($view.Folder) {
@@ -164,6 +213,57 @@ function Read-ToolList {
   if ($warnings.Count) { $status.Text = $warnings -join ' / ' }
 }
 
+# Enumerate the initial list off the UI thread after the window is shown.
+$scanTimer = [Windows.Forms.Timer]::new()
+$scanTimer.Interval = 60
+$scanTimer.add_Tick({
+  if (-not $view.InitialPending.IsCompleted) { return }
+  $scanTimer.Stop()
+  $notes = @()
+  try {
+    $view.Items = @($view.InitialScan.EndInvoke($view.InitialPending))
+    $notes = @($view.InitialScan.Streams.Warning | ForEach-Object Message)
+  } catch { $notes = @('読み込みに失敗しました: ' + $_.Exception.GetBaseException().Message) }
+  finally {
+    $view.InitialScan.Dispose()
+    $view.InitialScan = $null
+    $view.InitialPending = $null
+    $refresh.Enabled = $true
+  }
+  Update-ToolList
+  if ($notes.Count) { $status.Text = $notes -join ' / ' }
+})
+
+function Start-InitialToolScan {
+  $refresh.Enabled = $false
+  try {
+    $view.InitialScan = [PowerShell]::Create()
+    $null = $view.InitialScan.AddScript({
+      param($ModulePath, $Root, $Apps)
+      $ErrorActionPreference = 'Stop'
+      Set-Location -LiteralPath $Root
+      try { [void][IO.Directory]::CreateDirectory($Apps) }
+      catch { Write-Warning $_.Exception.Message }
+      Import-Module -Name $ModulePath
+      Get-WinToolsMenuItem -RepositoryRoot $Root
+    }).AddArgument($menuModule).AddArgument($RepositoryRoot).AddArgument($appRoot)
+    $view.InitialPending = $view.InitialScan.BeginInvoke()
+    $scanTimer.Start()
+  } catch {
+    if ($view.InitialScan) { $view.InitialScan.Dispose(); $view.InitialScan = $null }
+    $view.InitialPending = $null
+    $refresh.Enabled = $true
+    $status.Text = '読み込みに失敗しました: ' + $_.Exception.GetBaseException().Message
+  }
+}
+
+function Show-PaletteResult {
+  param([string]$Title, [string]$Text)
+  $view.DialogDepth++
+  try { Show-WinToolsResult $form $Title $Text }
+  finally { $view.DialogDepth-- }
+}
+
 function Open-SelectedTool {
   if (-not $list.SelectedItems.Count -or $view.Worker) { return }
   $tool = $list.SelectedItems[0].Tag
@@ -173,18 +273,18 @@ function Open-SelectedTool {
     Read-ToolList
     return
   }
+  $view.DialogDepth++
   try {
     $options = Get-WinToolsToolOptions -Item $tool -Owner $form
     if ($null -eq $options) { return }
     $view.Worker = [PowerShell]::Create()
-    $module = Join-Path $PSScriptRoot 'lib\WinToolsMenu.psm1'
     $null = $view.Worker.AddScript({
       param($ModulePath, $Tool, $Options, $WorkingDirectory)
       $ErrorActionPreference = 'Stop'
       Set-Location -LiteralPath $WorkingDirectory
       Import-Module $ModulePath
       Invoke-WinToolsMenuItem -Item $Tool -Options $Options
-    }).AddArgument($module).AddArgument($tool).AddArgument($options).AddArgument((Get-Location).Path)
+    }).AddArgument($menuModule).AddArgument($tool).AddArgument($options).AddArgument((Get-Location).Path)
     $view.Tool = $tool
     $view.Pending = $view.Worker.BeginInvoke()
     $tabs.Enabled = $false
@@ -194,7 +294,7 @@ function Open-SelectedTool {
   } catch {
     if ($view.Worker) { $view.Worker.Dispose(); $view.Worker = $null }
     [void][Windows.Forms.MessageBox]::Show($form, $_.Exception.Message, $tool.Name, 'OK', 'Error')
-  }
+  } finally { $view.DialogDepth-- }
 }
 
 $timer = [Windows.Forms.Timer]::new()
@@ -219,13 +319,14 @@ $timer.add_Tick({
   if ($failure -or $failures.Count) {
     $status.Text = "$($tool.Name) の実行に失敗しました。"
     $errors = @($failure) + $failures + $warnings | Where-Object { $_ } | Select-Object -Unique
-    Show-WinToolsResult $form $status.Text ($errors -join [Environment]::NewLine)
+    Show-PaletteResult $status.Text ($errors -join [Environment]::NewLine)
     return
   }
   $status.Text = "$($tool.Name) が完了しました。"
   if ($tool.Kind -in 'ExcelMacro', 'UserApp', 'TemporaryWatch') { $status.Text = "$($tool.Name) を起動しました。" }
   $details = ($warnings + $result) -join [Environment]::NewLine
-  if ($details.Trim()) { Show-WinToolsResult $form $tool.Name $details.TrimEnd() }
+  if ($details.Trim()) { Show-PaletteResult $tool.Name $details.TrimEnd() }
+  elseif (-not $form.ContainsFocus) { $dismissTimer.Start() }
 })
 
 $search.add_TextChanged({ Update-ToolList })
@@ -242,19 +343,75 @@ $back.add_Click({
   Read-ToolList
   $list.Focus() | Out-Null
 })
+$dismissTimer = [Windows.Forms.Timer]::new()
+$dismissTimer.Interval = 80
+$dismissTimer.add_Tick({
+  $dismissTimer.Stop()
+  if ($form.Visible -and -not $form.ContainsFocus -and
+      [Windows.Forms.Form]::ActiveForm -ne $form -and
+      -not $filters.DroppedDown -and -not $view.DialogDepth -and -not $view.Worker) {
+    $form.Close()
+  }
+})
+$form.add_Deactivate({
+  if (-not $view.DialogDepth -and -not $view.Worker) { $dismissTimer.Start() }
+})
+$form.add_Activated({ $dismissTimer.Stop() })
+$filters.add_DropDownClosed({
+  if (-not $form.ContainsFocus) { $dismissTimer.Start() }
+})
 $form.add_FormClosing({
   param($sender, $eventArgs)
   if ($view.Worker) { $eventArgs.Cancel = $true }
 })
 
 . (Join-Path $PSScriptRoot 'lib\WinToolsSetupView.ps1')
+if ($paletteSettings.DragToMove) {
+  $drag = @{ Control = $null; Mouse = $null; Window = $null }
+  # Bind only passive surfaces. Leave text boxes, buttons, tabs and the list alone.
+  foreach ($surface in @($form, $launchPage, $setupPage, $layout, $toolbar, $locationBar, $location, $footer, $status, $windowFooter, $hint)) {
+    $surface.add_MouseDown({
+      param($sender, $eventArgs)
+      if ($eventArgs.Button -ne [Windows.Forms.MouseButtons]::Left) { return }
+      $drag.Mouse = [Windows.Forms.Cursor]::Position
+      $drag.Window = $form.Location
+      $drag.Control = $sender
+      $sender.Capture = $true
+    })
+    $surface.add_MouseMove({
+      param($sender, $eventArgs)
+      if ($drag.Control -ne $sender -or -not $sender.Capture -or
+          $eventArgs.Button -ne [Windows.Forms.MouseButtons]::Left) { return }
+      $point = [Windows.Forms.Cursor]::Position
+      $form.Location = [Drawing.Point]::new(
+        ($drag.Window.X + $point.X - $drag.Mouse.X),
+        ($drag.Window.Y + $point.Y - $drag.Mouse.Y))
+    })
+    $surface.add_MouseUp({
+      param($sender, $eventArgs)
+      if ($drag.Control -eq $sender -and $eventArgs.Button -eq [Windows.Forms.MouseButtons]::Left) {
+        $drag.Control = $null
+        $sender.Capture = $false
+      }
+    })
+    $surface.add_MouseCaptureChanged({
+      param($sender, $eventArgs)
+      if ($drag.Control -eq $sender -and -not $sender.Capture) { $drag.Control = $null }
+    })
+  }
+}
 try {
-  Read-ToolList
-  if ($startupMessage) { $status.Text = $startupMessage }
-  $form.add_Shown({ $search.Focus() | Out-Null })
+  $status.Text = 'ツール一覧を読み込み中…'
+  $form.add_Shown({
+    $search.Focus() | Out-Null
+    Start-InitialToolScan
+  })
   [void]$form.ShowDialog()
 } finally {
-  if ($view.Worker) { $view.Worker.Dispose() }
+  $dismissTimer.Dispose()
+  $scanTimer.Dispose()
   $timer.Dispose()
   $form.Dispose()
+  if ($view.InitialScan) { $view.InitialScan.Dispose() }
+  if ($view.Worker) { $view.Worker.Dispose() }
 }

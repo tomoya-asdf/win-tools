@@ -11,7 +11,7 @@ param(
   [switch]$RegisterShortcut,
   [ValidatePattern('^(CTRL\+ALT|CTRL\+SHIFT|ALT\+SHIFT)\+[A-Z0-9]$')]
   [string]$HotKey = 'CTRL+ALT+W',
-  [string]$TemporaryFolderPath = (Join-Path $env:USERPROFILE '一時保存フォルダ')
+  [string]$TemporaryFolderPath
 )
 
 if (-not $RegisterContextMenu -and -not $RegisterExcelReadOnly -and -not $RegisterShortcut) {
@@ -26,7 +26,9 @@ if ($RegisterShortcut) {
   & (Join-Path $PSScriptRoot 'Register-WinToolsShortcut.ps1') -HotKey $HotKey @common
 }
 if ($RegisterContextMenu) {
-  & (Join-Path $PSScriptRoot 'Register-TemporarySaveMenu.ps1') -FolderPath $TemporaryFolderPath @common
+  $copyOptions = @{}
+  if ($PSBoundParameters.ContainsKey('TemporaryFolderPath')) { $copyOptions.FolderPath = $TemporaryFolderPath }
+  & (Join-Path $PSScriptRoot 'Register-TemporarySaveMenu.ps1') @copyOptions @common
 }
 if (-not $RegisterExcelReadOnly) { return }
 
