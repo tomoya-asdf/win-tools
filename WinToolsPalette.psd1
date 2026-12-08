@@ -1,8 +1,13 @@
 ﻿@{
-CornerRadius = 32 # 0..32 px; 0 = square
-OpacityPercent = 85 # 50..100; 100 = opaque
-ShortcutConsole = 'Minimized' # Normal / Minimized / Hidden; re-register shortcut
-　BackgroundColor = '#20242C' # ウィンドウとタブ内の背景色
-　AccentColor = '#89B4FF' # 「開く」ボタンの色
-　DragToMove = true # false にするとドラッグ移動を無効化
+  CornerRadius = 12
+  OpacityPercent = 96
+  ShortcutConsole = 'Minimized'
+  BackgroundColor = '#F5F7FA'
+  AccentColor = '#1C5397'
+  DragToMove = $true
+  WindowWidth = 860
+  WindowHeight = 560
+  FontSize = 10
+  CloseOnDeactivate = $true
+  ShowInTaskbar = $false
 }

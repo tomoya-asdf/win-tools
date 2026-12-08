@@ -20,11 +20,14 @@ $categories = @('すべて', 'Windows ツール', '一時保存', 'アプリ', '
 $form = [Windows.Forms.Form]::new()
 $form.Text = 'Win Tools'
 $form.FormBorderStyle = 'None'
-$form.ShowInTaskbar = $false
-$form.Font = [Drawing.Font]::new('Yu Gothic UI', 10)
+$form.ShowInTaskbar = $paletteSettings.ShowInTaskbar
+$form.Font = [Drawing.Font]::new('Yu Gothic UI', $paletteSettings.FontSize)
 $form.AutoScaleMode = 'Font'
 $form.StartPosition = 'CenterScreen'
-$form.ClientSize = [Drawing.Size]::new(860, 560)
+$workArea = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$form.ClientSize = [Drawing.Size]::new(
+  [Math]::Min($paletteSettings.WindowWidth, $workArea.Width),
+  [Math]::Min($paletteSettings.WindowHeight, $workArea.Height))
 $form.MinimumSize = [Drawing.Size]::new(700, 460)
 $form.Padding = [Windows.Forms.Padding]::new(16)
 function Get-WinToolsContrastingText {
@@ -68,8 +71,9 @@ $tabs = [Windows.Forms.TabControl]::new()
 $tabs.Dock = 'Fill'
 $launchPage = [Windows.Forms.TabPage]::new('ツールを開く')
 $setupPage = [Windows.Forms.TabPage]::new('セットアップ')
-$tabs.TabPages.AddRange(@($launchPage, $setupPage))
-foreach ($page in $launchPage, $setupPage) {
+$settingsPage = [Windows.Forms.TabPage]::new('設定')
+$tabs.TabPages.AddRange(@($launchPage, $setupPage, $settingsPage))
+foreach ($page in $launchPage, $setupPage, $settingsPage) {
   $page.BackColor = $background
   $page.ForeColor = $form.ForeColor
   $page.Padding = [Windows.Forms.Padding]::new(16)
@@ -347,7 +351,8 @@ $dismissTimer = [Windows.Forms.Timer]::new()
 $dismissTimer.Interval = 80
 $dismissTimer.add_Tick({
   $dismissTimer.Stop()
-  if ($form.Visible -and -not $form.ContainsFocus -and
+  if ($paletteSettings.CloseOnDeactivate -and $tabs.SelectedTab -ne $settingsPage -and
+      $form.Visible -and -not $form.ContainsFocus -and
       [Windows.Forms.Form]::ActiveForm -ne $form -and
       -not $filters.DroppedDown -and -not $view.DialogDepth -and -not $view.Worker) {
     $form.Close()
@@ -366,10 +371,11 @@ $form.add_FormClosing({
 })
 
 . (Join-Path $PSScriptRoot 'lib\WinToolsSetupView.ps1')
+. (Join-Path $PSScriptRoot 'lib\WinToolsSettingsView.ps1')
 if ($paletteSettings.DragToMove) {
   $drag = @{ Control = $null; Mouse = $null; Window = $null }
   # Bind only passive surfaces. Leave text boxes, buttons, tabs and the list alone.
-  foreach ($surface in @($form, $launchPage, $setupPage, $layout, $toolbar, $locationBar, $location, $footer, $status, $windowFooter, $hint)) {
+  foreach ($surface in @($form, $launchPage, $setupPage, $settingsPage, $layout, $toolbar, $locationBar, $location, $footer, $status, $windowFooter, $hint)) {
     $surface.add_MouseDown({
       param($sender, $eventArgs)
       if ($eventArgs.Button -ne [Windows.Forms.MouseButtons]::Left) { return }
