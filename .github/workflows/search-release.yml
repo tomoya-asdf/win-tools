@@ -1,0 +1,58 @@
+name: Build Win Tools distribution
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+  pull_request:
+    paths: ['tools/search/**', '.github/workflows/search-release.yml', 'tests/search/**']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish self-contained search engine
+        shell: pwsh
+        run: |
+          dotnet publish tools/search/engine/WinTools.Search.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o "$env:RUNNER_TEMP/search-bin"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Search smoke test
+        shell: pwsh
+        run: ./tests/search/Smoke-Test.ps1 -Engine "$env:RUNNER_TEMP/search-bin/WinTools.Search.exe"
+      - name: Package tracked files and engine
+        shell: pwsh
+        run: |
+          git archive --format=zip --output="$env:RUNNER_TEMP/source.zip" HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive "$env:RUNNER_TEMP/source.zip" "$env:RUNNER_TEMP/dist"
+          New-Item -ItemType Directory "$env:RUNNER_TEMP/dist/bin" -Force | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/search-bin/*" "$env:RUNNER_TEMP/dist/bin" -Recurse
+          Compress-Archive -Path "$env:RUNNER_TEMP/dist/*" -DestinationPath WinTools-win-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WinTools-win-x64
+          path: WinTools-win-x64.zip
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: WinTools-win-x64
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" WinTools-win-x64.zip --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" WinTools-win-x64.zip --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          fi

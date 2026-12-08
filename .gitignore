@@ -103,3 +103,8 @@ coverage*.xml
 /.codex/
 /.agents/
 
+
+# Search engine build outputs
+/bin/
+/tools/search/engine/bin/
+/tools/search/engine/obj/

@@ -22,7 +22,7 @@ function Assert-NoReparsePoint {
 }
 
 foreach ($item in (Get-ChildItem -LiteralPath $folderPath -Force -ErrorAction Stop)) {
-  if ($item.Name -notmatch '^【一時保存】＜\d{8}(?:_\d{6}_\d{3})?＞') { continue }
+  if ($item.Name -notmatch '^【一時保存】＜\d{8}(?:\d{6}|_\d{6}_\d{3})?＞') { continue }
   # Inspect without following junctions before removing a tree.
   Assert-NoReparsePoint -Item $item
   if ($PSCmdlet.ShouldProcess([IO.Path]::Combine($folder, $item.Name), 'Delete temporary saved item')) {

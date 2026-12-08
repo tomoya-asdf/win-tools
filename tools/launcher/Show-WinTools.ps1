@@ -2,6 +2,13 @@
 param([Parameter(Mandatory=$true)][string]$RepositoryRoot)
 
 $ErrorActionPreference = 'Stop'
+$startupWatch = [Diagnostics.Stopwatch]::StartNew()
+function Write-WinToolsStartupTime {
+  param([string]$Stage)
+  if ($env:WINTOOLS_STARTUP_TRACE -eq '1') {
+    Write-Host ('[WinTools startup] {0}: {1} ms' -f $Stage, $startupWatch.ElapsedMilliseconds)
+  }
+}
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
 $menuModule = Join-Path $PSScriptRoot 'lib\WinToolsMenu.psm1'
@@ -18,7 +25,9 @@ $view = @{
 }
 $categories = @('すべて', 'Windows ツール', '一時保存', 'アプリ', 'Excel マクロ')
 
+Write-WinToolsStartupTime 'Settings and assemblies'
 $form = [Windows.Forms.Form]::new()
+$form.SuspendLayout()
 $form.Text = 'Win Tools'
 $form.FormBorderStyle = 'None'
 $form.ShowInTaskbar = $paletteSettings.ShowInTaskbar
@@ -85,11 +94,15 @@ if ($paletteSettings.CornerRadius -gt 0) {
 
 $tabs = [Windows.Forms.TabControl]::new()
 $tabs.Dock = 'Fill'
-$launchPage = [Windows.Forms.TabPage]::new('ツールを開く')
+$tabs.SuspendLayout()
+$launchPage = [Windows.Forms.TabPage]::new('ツール検索')
+$fileSearchPage = [Windows.Forms.TabPage]::new('ファイル検索')
+$grepSearchPage = [Windows.Forms.TabPage]::new('Grep検索')
 $setupPage = [Windows.Forms.TabPage]::new('セットアップ')
 $settingsPage = [Windows.Forms.TabPage]::new('設定')
-$tabs.TabPages.AddRange(@($launchPage, $setupPage, $settingsPage))
-foreach ($page in $launchPage, $setupPage, $settingsPage) {
+$tabs.TabPages.AddRange(@($launchPage, $fileSearchPage, $grepSearchPage, $setupPage, $settingsPage))
+foreach ($page in $launchPage, $fileSearchPage, $grepSearchPage, $setupPage, $settingsPage) {
+  $page.SuspendLayout()
   $page.BackColor = $background
   $page.ForeColor = $form.ForeColor
   $page.Padding = [Windows.Forms.Padding]::new(16)
@@ -111,7 +124,11 @@ $form.Controls.AddRange(@($tabs, $windowFooter))
 $form.CancelButton = $close
 $form.KeyPreview = $true
 $form.add_KeyDown({ param($sender,$e)
-  if ($e.Control -and $e.KeyCode -eq 'F') { $tabs.SelectedTab = $launchPage; [void]$search.Focus(); $e.SuppressKeyPress = $true }
+  if ($e.Control -and $e.KeyCode -eq 'F') {
+    if ($tabs.SelectedTab -eq $fileSearchPage) { [void]$searchViews.files.Input.Focus() }
+    elseif ($tabs.SelectedTab -eq $grepSearchPage) { [void]$searchViews.grep.Input.Focus() }
+    else { $tabs.SelectedTab = $launchPage; [void]$search.Focus() }; $e.SuppressKeyPress = $true
+  }
 })
 
 $layout = [Windows.Forms.TableLayoutPanel]::new()
@@ -263,6 +280,7 @@ $scanTimer.add_Tick({
     $refresh.Enabled = $true
   }
   Update-ToolList
+  Write-WinToolsStartupTime 'Tool list ready'
   if ($notes.Count) { $status.Text = $notes -join ' / ' }
 })
 
@@ -395,7 +413,7 @@ $dismissTimer = [Windows.Forms.Timer]::new()
 $dismissTimer.Interval = 80
 $dismissTimer.add_Tick({
   $dismissTimer.Stop()
-  if ($paletteSettings.CloseOnDeactivate -and $tabs.SelectedTab -ne $settingsPage -and
+  if ($paletteSettings.CloseOnDeactivate -and $tabs.SelectedTab -notin @($settingsPage, $fileSearchPage, $grepSearchPage) -and
       $form.Visible -and -not $form.ContainsFocus -and
       [Windows.Forms.Form]::ActiveForm -ne $form -and
       -not $filters.DroppedDown -and -not $view.DialogDepth -and -not $view.Worker) {
@@ -419,9 +437,12 @@ $form.add_FormClosing({
   } catch {}
 })
 
+Write-WinToolsStartupTime 'Tool tab constructed'
 . (Join-Path $PSScriptRoot 'lib\WinToolsSetupView.ps1')
 . (Join-Path $PSScriptRoot 'lib\WinToolsSettingsView.ps1')
 . (Join-Path $PSScriptRoot 'lib\WinToolsExtraViews.ps1')
+. (Join-Path $RepositoryRoot 'tools\search\SearchView.ps1')
+Write-WinToolsStartupTime 'Other views loaded'
 $form.Tag = $theme
 Set-WinToolsControlTheme -Control $form -Theme $theme
 $open.BackColor = $accent
@@ -429,7 +450,7 @@ $open.ForeColor = Get-WinToolsContrastingText $accent
 if ($paletteSettings.DragToMove) {
   $drag = @{ Control = $null; Mouse = $null; Window = $null }
   # Bind only passive surfaces. Leave text boxes, buttons, tabs and the list alone.
-  foreach ($surface in @($form, $launchPage, $setupPage, $settingsPage, $layout, $toolbar, $locationBar, $location, $footer, $status, $windowFooter, $hint)) {
+  foreach ($surface in @($form, $launchPage, $fileSearchPage, $grepSearchPage, $setupPage, $settingsPage, $layout, $toolbar, $locationBar, $location, $footer, $status, $windowFooter, $hint)) {
     $surface.add_MouseDown({
       param($sender, $eventArgs)
       if ($eventArgs.Button -ne [Windows.Forms.MouseButtons]::Left) { return }
@@ -460,10 +481,15 @@ if ($paletteSettings.DragToMove) {
     })
   }
 }
+foreach ($page in $tabs.TabPages) { $page.ResumeLayout($false) }
+$tabs.ResumeLayout($false)
+$form.ResumeLayout($true)
+Write-WinToolsStartupTime 'Layout completed'
 try {
   $status.Text = 'ツール一覧を読み込み中…'
   $form.add_Shown({
     $search.Focus() | Out-Null
+    Write-WinToolsStartupTime 'Window shown'
     Start-InitialToolScan
   })
   [void]$form.ShowDialog()

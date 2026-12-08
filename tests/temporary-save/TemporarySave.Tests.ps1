@@ -14,7 +14,7 @@ Describe 'Temporary save with an independent data directory' {
     $folder = Join-Path $TestDrive 'saved files'
     $result = & $copyScript -LiteralPath $source -FolderPath $folder
     $result.DirectoryName | Should Be $folder
-    $result.Name | Should Match '^【一時保存】＜\d{8}_\d{6}_\d{3}＞案件 \[1\] & sample\.txt$'
+    $result.Name | Should Match '^【一時保存】＜\d{14}＞案件 \[1\] & sample\.txt$'
     [IO.File]::ReadAllText($result.FullName) | Should Be 'sample'
     Test-Path -LiteralPath $source | Should Be $true
   }
@@ -92,15 +92,15 @@ Describe 'Temporary save with an independent data directory' {
     [IO.File]::ReadAllText($first.FullName) | Should Be 'original'
   }
   It 'adds a sequence when timestamps coincide for files and directories' {
-    Mock Get-Date { '20261129_123456_789' } -ModuleName TemporarySave
+    Mock Get-Date { '20261129123456' } -ModuleName TemporarySave
     $folder = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'timestamp-collision')
     foreach ($name in @('file.txt', 'directory')) {
       $first = Get-TemporaryItemName -Name $name -FolderPath $folder.FullName
       New-Item -ItemType Directory -Path (Join-Path $folder.FullName $first) | Out-Null
       $second = Get-TemporaryItemName -Name $name -FolderPath $folder.FullName
-      $second | Should Be ('【一時保存】＜20261129_123456_789＞(1)' + $name)
+      $second | Should Be ('【一時保存】＜20261129123456＞(1)' + $name)
       New-Item -ItemType Directory -Path (Join-Path $folder.FullName $second) | Out-Null
-      Get-TemporaryItemName -Name $name -FolderPath $folder.FullName | Should Be ('【一時保存】＜20261129_123456_789＞(2)' + $name)
+      Get-TemporaryItemName -Name $name -FolderPath $folder.FullName | Should Be ('【一時保存】＜20261129123456＞(2)' + $name)
     }
   }
   It 'rejects a recursive copy into the source directory' {
@@ -144,7 +144,9 @@ Describe 'Temporary save with an independent data directory' {
     $folder = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'clear')
     $marked = Join-Path $folder.FullName '【一時保存】＜20261104＞copy [1].txt'
     [IO.File]::WriteAllText($marked, 'remove')
-    $timestamped = Join-Path $folder.FullName '【一時保存】＜20261129_123456_789＞(1)copy.txt'
+    $oldTimestamped = Join-Path $folder.FullName '【一時保存】＜20261129_123456_789＞legacy.txt'
+    [IO.File]::WriteAllText($oldTimestamped, 'remove')
+    $timestamped = Join-Path $folder.FullName '【一時保存】＜20261129123456＞(1)copy.txt'
     [IO.File]::WriteAllText($timestamped, 'remove')
     $ordinary = New-Item -ItemType Directory -Path (Join-Path $folder.FullName 'ordinary')
     $nested = Join-Path $ordinary.FullName '【一時保存】＜20261104＞keep.txt'
@@ -154,6 +156,7 @@ Describe 'Temporary save with an independent data directory' {
     & $clearScript -FolderPath $folder.FullName -Confirm:$false
     Test-Path -LiteralPath $marked | Should Be $false
     Test-Path -LiteralPath $timestamped | Should Be $false
+    Test-Path -LiteralPath $oldTimestamped | Should Be $false
     Test-Path -LiteralPath $nested | Should Be $true
     Test-Path -LiteralPath $malformed | Should Be $true
   }
@@ -188,7 +191,7 @@ Describe 'Temporary save with an independent data directory' {
     $directory = New-Item -ItemType Directory -Path (Join-Path $folder.FullName '新規フォルダ')
     Rename-TemporaryItem -LiteralPath $file
     Rename-TemporaryItem -LiteralPath $directory.FullName
-    @(Get-ChildItem -LiteralPath $folder.FullName | Where-Object { $_.Name -match '^【一時保存】＜\d{8}_\d{6}_\d{3}＞' }).Count | Should Be 2
+    @(Get-ChildItem -LiteralPath $folder.FullName | Where-Object { $_.Name -match '^【一時保存】＜\d{14}＞' }).Count | Should Be 2
   }
   It 'skips temporary, numbered and already prefixed names' {
     $folder = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'skipped')
@@ -217,8 +220,8 @@ Describe 'Temporary save with an independent data directory' {
       $writer | Wait-Job -Timeout 10 | Out-Null
       $writer.State | Should Be 'Completed'
       $writer | Receive-Job -ErrorAction Stop
-      @(Get-ChildItem -LiteralPath $folder.FullName | Where-Object { $_.Name -match '^【一時保存】＜\d{8}_\d{6}_\d{3}＞new \[1\]\.txt$' }).Count | Should Be 1
-      @(Get-ChildItem -LiteralPath $folder.FullName -Directory | Where-Object { $_.Name -match '^【一時保存】＜\d{8}_\d{6}_\d{3}＞new-directory$' }).Count | Should Be 1
+      @(Get-ChildItem -LiteralPath $folder.FullName | Where-Object { $_.Name -match '^【一時保存】＜\d{14}＞new \[1\]\.txt$' }).Count | Should Be 1
+      @(Get-ChildItem -LiteralPath $folder.FullName -Directory | Where-Object { $_.Name -match '^【一時保存】＜\d{14}＞new-directory$' }).Count | Should Be 1
       Test-Path -LiteralPath $existing | Should Be $true
       Test-Path -LiteralPath (Join-Path $child.FullName 'nested.txt') | Should Be $true
       @(Get-EventSubscriber -ErrorAction SilentlyContinue).Count | Should Be $before

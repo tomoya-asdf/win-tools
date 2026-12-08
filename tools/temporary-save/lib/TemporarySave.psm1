@@ -28,7 +28,7 @@ function ConvertTo-TemporaryExtendedPath {
 
 function Get-TemporaryItemName {
   param([Parameter(Mandatory=$true)][string]$Name, [string]$FolderPath, [switch]$Directory)
-  $prefix = '【一時保存】＜{0}＞' -f (Get-Date -Format yyyyMMdd_HHmmss_fff)
+  $prefix = '【一時保存】＜{0}＞' -f (Get-Date -Format yyyyMMddHHmmss)
   $extension = if ($Directory) { '' } else { [IO.Path]::GetExtension($Name) }
   $sequence = 0
   while ($true) {

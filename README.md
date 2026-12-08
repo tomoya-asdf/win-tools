@@ -53,3 +53,7 @@ Invoke-Pester ./tests
 ```
 
 [開発ルール](docs/development.md)に命名・文字コード・Git管理の方針をまとめています。
+
+## ファイル検索・Grep検索
+
+ローカル・ファイルサーバーの検索元を登録し、ユーザー別のSQLiteキャッシュで検索できます。利用者は GitHub Releases の配布 ZIP を使用してください（Python・SDK 不要）。導入方法と機密情報の注意事項は[検索インデックス](docs/search.md)を参照してください。
