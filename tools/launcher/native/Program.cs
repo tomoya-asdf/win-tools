@@ -61,19 +61,24 @@ static class Catalog
         return items;
     }
 }
-sealed class Launcher : Form
+sealed class Launcher : Form, IMessageFilter
 {
-    readonly Palette palette=new(); readonly TabControl tabs=new(){Dock=DockStyle.Fill,DrawMode=TabDrawMode.OwnerDrawFixed,SizeMode=TabSizeMode.Fixed,ItemSize=new Size(120,36)}; readonly TextBox input=new(){Dock=DockStyle.Fill}; readonly ListView list=new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly ComboBox category=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=145}; readonly Label status=new(){AutoSize=true}; readonly Button back=new(){Text="上の階層へ",AutoSize=true};
+    readonly Palette palette=new(); readonly TabControl tabs=new(){Dock=DockStyle.Fill,DrawMode=TabDrawMode.OwnerDrawFixed,SizeMode=TabSizeMode.Fixed,Multiline=true}; readonly TextBox input=new(){Dock=DockStyle.Fill}; readonly ListView list=new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly ComboBox category=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=145}; readonly Label status=new(){AutoSize=true}; readonly Button back=new(){Text="上の階層へ",AutoSize=true};
     readonly int configuredWidth, configuredHeight;
     Rectangle? restoredBounds;
     bool expanded;
     List<Tool> items=[]; string? folder; int revision; bool busy; readonly bool dark; readonly Color bg,fg,surface; readonly System.Windows.Forms.Timer dismiss=new(){Interval=220};
     bool shown;
+    readonly bool dragEnabled;
+    bool dragFilterRegistered;
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint processId);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd,uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam);
     public Launcher()
     {
+        dragEnabled=palette.Bool("DragToMove",true);
         dark=palette.Dark; bg=ColorTranslator.FromHtml(dark?"#20242C":"#F5F7FA"); fg=ColorTranslator.FromHtml(dark?"#F1F3F5":"#20242C"); surface=ColorTranslator.FromHtml(dark?"#2C323D":"#FFFFFF");
         Text="Win Tools"; Font=new Font("Yu Gothic UI",palette.Int("FontSize",10,9,18)); AutoScaleMode=AutoScaleMode.Font; FormBorderStyle=FormBorderStyle.None; ControlBox=false; MinimizeBox=false; MaximizeBox=false; ShowInTaskbar=palette.Bool("ShowInTaskbar",false); TopMost=palette.Bool("AlwaysOnTop",false); Opacity=palette.Int("OpacityPercent",96,50,100)/100d; Padding=new Padding(12); KeyPreview=true; DoubleBuffered=true; SuspendLayout();
         var area=Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -91,19 +96,25 @@ sealed class Launcher : Form
         var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(12)};grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.Controls.Add(grid);
         var top=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3};top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));input.PlaceholderText="ツール名・キーワードで検索";input.Margin=new Padding(0,8,8,12);top.Controls.Add(input,0,0);top.Controls.Add(category,1,0);top.Controls.Add(back,2,0);grid.Controls.Add(top,0,0);category.Items.AddRange(new object[]{"すべて","Windows ツール","一時保存","アプリ","Excel マクロ"});category.SelectedIndex=0;
         list.Columns.Add("名前",490);list.Columns.Add("カテゴリ",145);grid.Controls.Add(list,0,1);var footer=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};footer.Controls.Add(Button("更新",()=>_ = LoadTools()));footer.Controls.Add(Button("開く",OpenTool));footer.Controls.Add(status);grid.Controls.Add(footer,0,2);
-        var header=new TableLayoutPanel{Dock=DockStyle.Top,Height=40,ColumnCount=1,RowCount=1,Padding=new Padding(4,0,4,4)};
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        var heading=new Label{Text="Win Tools",Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,Font=new Font(Font.FontFamily,15,FontStyle.Bold)};header.Controls.Add(heading,0,0);
-        Controls.Add(tabs);Controls.Add(header);heading.DoubleClick+=(_,_)=>ToggleExpanded();
+        // Auto-sized outer rows reserve enough height for the heading and the close button at any font size.
+        var shell=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Margin=new Padding(0)};
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));shell.RowStyles.Add(new RowStyle(SizeType.Percent,100));shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var heading=new Label{Text="Win Tools",AutoSize=true,Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,Font=new Font(Font.FontFamily,Math.Max(15,Font.Size+3),FontStyle.Bold),Padding=new Padding(4,5,4,5),Margin=new Padding(0,0,0,4)};
+        var windowFooter=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Margin=new Padding(0)};
+        windowFooter.Controls.Add(Button("閉じる",Close));
+        shell.Controls.Add(heading,0,0);shell.Controls.Add(tabs,0,1);shell.Controls.Add(windowFooter,0,2);Controls.Add(shell);
+        heading.DoubleClick+=(_,_)=>ToggleExpanded();
+        tabs.HandleCreated+=(_,_)=>FitTabMetrics();tabs.FontChanged+=(_,_)=>FitTabMetrics();tabs.DpiChangedAfterParent+=(_,_)=>FitTabMetrics();
         input.TextChanged+=(_,_)=>Filter();category.SelectedIndexChanged+=(_,_)=>Filter();list.ItemActivate+=(_,_)=>OpenTool();back.Click+=(_,_)=>{var parent=folder==null?null:Path.GetDirectoryName(folder);folder=string.Equals(parent,Path.Combine(Program.Root,"apps"),StringComparison.OrdinalIgnoreCase)?null:parent;items=[];input.Clear();_=LoadTools();};
         input.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){OpenTool();e.SuppressKeyPress=true;}else if((e.KeyCode is Keys.Up or Keys.Down) && list.Items.Count>0){int i=list.SelectedIndices.Count>0?list.SelectedIndices[0]:0;i=Math.Clamp(i+(e.KeyCode==Keys.Down?1:-1),0,list.Items.Count-1);list.Items[i].Selected=true;list.Items[i].EnsureVisible();e.SuppressKeyPress=true;}};
         tabs.SelectedIndexChanged+=(_,_)=>InitTab();KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Escape){Close();e.SuppressKeyPress=true;}if(e.Control&&e.KeyCode==Keys.F){if(tabs.SelectedIndex==0)input.Focus();else tabs.SelectedTab?.Controls.OfType<SearchPanel>().FirstOrDefault()?.FocusSearch();e.SuppressKeyPress=true;}};
-        Shown+=(_,_)=>{shown=true;input.Focus();if(Environment.GetEnvironmentVariable("WINTOOLS_STARTUP_TRACE")=="1")Debug.WriteLine($"[WinTools startup] Window shown: {Program.Startup.ElapsedMilliseconds} ms");_=LoadTools();};
+        Shown+=(_,_)=>{shown=true;if(dragEnabled){Application.AddMessageFilter(this);dragFilterRegistered=true;}FitTabMetrics();input.Focus();if(Environment.GetEnvironmentVariable("WINTOOLS_STARTUP_TRACE")=="1")Debug.WriteLine($"[WinTools startup] Window shown: {Program.Startup.ElapsedMilliseconds} ms");_=LoadTools();};
         dismiss.Tick+=(_,_)=>CheckDismiss();
         Deactivate+=(_,_)=>{if(shown&&palette.Bool("CloseOnDeactivate",true))dismiss.Start();};
         Activated+=(_,_)=>dismiss.Stop();
-        FormClosed+=(_,_)=>{dismiss.Dispose();try{Directory.CreateDirectory(Program.UserDir);File.WriteAllText(Path.Combine(Program.UserDir,"WindowState.json"),JsonSerializer.Serialize(new{X=(restoredBounds??Bounds).X,Y=(restoredBounds??Bounds).Y,Width=(restoredBounds??Bounds).Width,Height=(restoredBounds??Bounds).Height,ConfiguredWidth=configuredWidth,ConfiguredHeight=configuredHeight}));}catch{}};
-        SizeChanged+=(_,_)=>Round();list.ClientSizeChanged+=(_,_)=>FitToolColumns();FitToolColumns();Round();Theme(this);if(palette.Bool("DragToMove",true)){Drag(this);Drag(header);Drag(heading);}ResumeLayout(true);
+        FormClosed+=(_,_)=>{RemoveDragFilter();dismiss.Dispose();try{Directory.CreateDirectory(Program.UserDir);File.WriteAllText(Path.Combine(Program.UserDir,"WindowState.json"),JsonSerializer.Serialize(new{X=(restoredBounds??Bounds).X,Y=(restoredBounds??Bounds).Y,Width=(restoredBounds??Bounds).Width,Height=(restoredBounds??Bounds).Height,ConfiguredWidth=configuredWidth,ConfiguredHeight=configuredHeight}));}catch{}};
+        SizeChanged+=(_,_)=>Round();list.ClientSizeChanged+=(_,_)=>FitToolColumns();FitToolColumns();Round();Theme(this);if(dragEnabled)AttachDragTree(this);ResumeLayout(true);
     }
     internal static Button Button(string text,Action action){var b=new Button{Text=text,AutoSize=true,Padding=new Padding(9,4,9,4),MinimumSize=new Size(0,30),Margin=new Padding(3,4,3,4)};b.Click+=(_,_)=>action();return b;}
     // A deactivation can be temporary (owned dialog, native file picker or UAC).
@@ -133,7 +144,43 @@ sealed class Launcher : Form
     }
     protected override CreateParams CreateParams { get { var cp=base.CreateParams; cp.Style|=0x00040000; return cp; } }
     void Round(){if(expanded||palette.Int("CornerRadius",12,0,32)==0){var previous=Region;Region=null;previous?.Dispose();return;}int d=Math.Min(palette.Int("CornerRadius",12,0,32)*2,Math.Min(ClientSize.Width,ClientSize.Height));if(d<=0)return;using var path=new GraphicsPath();path.AddArc(0,0,d,d,180,90);path.AddArc(Width-d,0,d,d,270,90);path.AddArc(Width-d,Height-d,d,d,0,90);path.AddArc(0,Height-d,d,d,90,90);path.CloseFigure();var old=Region;Region=new Region(path);old?.Dispose();}
-    void Drag(Control c){Point? anchor=null;Point start=default;c.MouseDown+=(_,e)=>{if(!expanded&&e.Button==MouseButtons.Left){anchor=Cursor.Position;start=Location;c.Capture=true;}};c.MouseMove+=(_,e)=>{if(anchor is Point p && c.Capture)Location=new(start.X+Cursor.Position.X-p.X,start.Y+Cursor.Position.Y-p.Y);};c.MouseUp+=(_,_)=>{anchor=null;c.Capture=false;};}
+    void FitTabMetrics()
+    {
+        if(!tabs.IsHandleCreated||tabs.TabCount==0)return;
+        using var graphics=tabs.CreateGraphics();
+        var sizes=tabs.TabPages.Cast<TabPage>().Select(p=>TextRenderer.MeasureText(graphics,p.Text,tabs.Font,new Size(int.MaxValue,int.MaxValue),TextFormatFlags.SingleLine|TextFormatFlags.NoPadding)).ToArray();
+        int padding=Math.Max(16,24*tabs.DeviceDpi/96);
+        var size=new Size(sizes.Max(s=>s.Width)+padding,sizes.Max(s=>s.Height)+padding/2);
+        if(tabs.ItemSize!=size)tabs.ItemSize=size;
+    }
+    // Ordinary left-drag works on non-interactive surfaces, including lazily created tabs.
+    // Keep text selection, list selection, tab clicks, splitters and scrollbars functional.
+    void AttachDragTree(Control c)
+    {
+        if(c is Form or Panel or Label or GroupBox or UserControl)Drag(c);
+        c.ControlAdded+=(_,e)=>AttachDragTree(e.Control!);
+        foreach(Control child in c.Controls)AttachDragTree(child);
+    }
+    void Drag(Control c)
+    {
+        Point? anchor=null;Point start=default;
+        c.MouseDown+=(_,e)=>{if(!expanded&&e.Button==MouseButtons.Left){anchor=Cursor.Position;start=Location;c.Capture=true;}};
+        c.MouseMove+=(_,_)=>{if(anchor is Point p&&c.Capture)Location=new(start.X+Cursor.Position.X-p.X,start.Y+Cursor.Position.Y-p.Y);};
+        c.MouseUp+=(_,_)=>{if(anchor!=null){anchor=null;c.Capture=false;}};
+        c.MouseCaptureChanged+=(_,_)=>{if(!c.Capture)anchor=null;};
+    }
+    // Alt+left-drag can start on any client control without stealing normal click/selection gestures.
+    public bool PreFilterMessage(ref Message m)
+    {
+        if(m.Msg!=0x0201||expanded||IsDisposed||!Enabled||(ModifierKeys&Keys.Alt)==0)return false;
+        var target=Control.FromChildHandle(m.HWnd);
+        if(target==null||target.FindForm()!=this)return false;
+        var p=Cursor.Position;ReleaseCapture();
+        SendMessage(Handle,0x00A1,(IntPtr)2,(IntPtr)(((int)(ushort)p.Y<<16)|(ushort)p.X));
+        return true;
+    }
+    void RemoveDragFilter(){if(dragFilterRegistered){Application.RemoveMessageFilter(this);dragFilterRegistered=false;}}
+    protected override void Dispose(bool disposing){if(disposing)RemoveDragFilter();base.Dispose(disposing);}
     internal void Theme(Control c)=>NativeUi.Apply(c,dark);
     async Task LoadTools(){int version=++revision;var target=folder;status.Text="読み込み中…";try{var result=await Task.Run(()=>Catalog.Read(target));if(IsDisposed||version!=revision)return;items=result;Filter();}catch(Exception e){if(!IsDisposed&&version==revision)status.Text=e.Message;} }
     void Filter(){if(category.SelectedIndex<0)return;var words=input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);list.BeginUpdate();try{list.Items.Clear();foreach(var t in items){if(folder==null&&category.SelectedIndex!=0&&t.Category!=(string?)category.SelectedItem)continue;if(!words.All(w=>($"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}").Contains(w,StringComparison.OrdinalIgnoreCase)))continue;var row=new ListViewItem(t.Name){Tag=t};row.SubItems.Add(t.Category);list.Items.Add(row);}if(list.Items.Count>0)list.Items[0].Selected=true;}finally{list.EndUpdate();}back.Visible=folder!=null;category.Enabled=folder==null;status.Text=$"{list.Items.Count} 件";}

@@ -36,7 +36,7 @@ static class NativeUi
         if(e.Index<0||e.Index>=tabs.TabCount)return;
         var r=e.Bounds;bool selected=e.Index==tabs.SelectedIndex;
         using var brush=new SolidBrush(selected?Surface(dark):Background(dark));e.Graphics.FillRectangle(brush,r);
-        TextRenderer.DrawText(e.Graphics,tabs.TabPages[e.Index].Text,tabs.Font,r,selected?Accent(dark):Text(dark),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(e.Graphics,tabs.TabPages[e.Index].Text,tabs.Font,r,selected?Accent(dark):Text(dark),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding);
         if(selected){using var pen=new Pen(Accent(dark),3);e.Graphics.DrawLine(pen,r.Left+4,r.Bottom-3,r.Right-4,r.Bottom-3);}
         if((e.State&DrawItemState.Focus)!=0)ControlPaint.DrawFocusRectangle(e.Graphics,Rectangle.Inflate(r,-4,-4));
     }
