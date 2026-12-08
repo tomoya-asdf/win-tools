@@ -7,4 +7,8 @@
     <Nullable>enable</Nullable>
     <AssemblyName>WinTools.Launcher</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../logs/lib/UsnJournal.cs" Link="UsnJournal.cs" />
+    <PackageReference Include="System.Diagnostics.EventLog" Version="10.0.0" />
+  </ItemGroup>
 </Project>

@@ -57,3 +57,7 @@ Invoke-Pester ./tests
 ## ファイル検索・Grep検索
 
 ローカル・ファイルサーバーの検索元を登録し、ユーザー別のSQLiteキャッシュで検索できます。利用者は GitHub Releases の配布 ZIP を使用してください（Python・SDK 不要）。導入方法と機密情報の注意事項は[検索インデックス](docs/search.md)を参照してください。
+
+### Native launcher
+
+Use the compiled distribution ZIP from Releases; the native GUI and built-in tools do not require PowerShell. See [native migration](docs/native-migration.md) for compatibility and command changes.
