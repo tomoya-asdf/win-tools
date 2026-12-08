@@ -1,0 +1,102 @@
+using System.Diagnostics;
+using System.Drawing.Drawing2D;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
+
+namespace WinTools;
+static class Program
+{
+    internal static readonly Stopwatch Startup = Stopwatch.StartNew();
+    internal static readonly string Root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
+    internal static readonly string UserDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinTools");
+    internal static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+    [STAThread] static int Main(string[] args)
+    {
+        ApplicationConfiguration.Initialize();
+        try { if(args.Contains("--self-test")) { _ = new Palette(); var tools = Catalog.Read(null); return tools.Any(t=>t.Kind=="FolderCompare") ? 0 : 2; } using var form = new Launcher(); Application.Run(form); return 0; }
+        catch (Exception e) { if(!args.Contains("--self-test")) MessageBox.Show(e.Message, "Win Tools", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
+    }
+    internal static Process StartScript(string path, params string[] args)
+    {
+        var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Root };
+        foreach (var a in new[] { "-NoProfile", "-Sta", "-ExecutionPolicy", "Bypass", "-File", path }.Concat(args)) info.ArgumentList.Add(a);
+        return Process.Start(info) ?? throw new InvalidOperationException("PowerShell の起動に失敗しました。");
+    }
+    internal static void Open(string path) { using var p = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
+}
+// Read only the scalar subset produced by the existing palette writer; never execute PSD1.
+sealed class Palette
+{
+    readonly Dictionary<string,string> values = new(StringComparer.OrdinalIgnoreCase);
+    public Palette()
+    {
+        foreach (var path in new[] { Path.Combine(Program.Root,"WinToolsPalette.psd1"), Path.Combine(Program.UserDir,"WinToolsPalette.psd1") })
+        try {
+            var entries = File.ReadLines(path).Select(l => Regex.Match(l, @"^\s*(\w+)\s*=\s*(?:'([A-Za-z]+)'|(\$true|\$false|\d+))\s*;?\s*(?:#.*)?$", RegexOptions.IgnoreCase)).Where(m=>m.Success).ToArray();
+            var version = entries.LastOrDefault(m=>m.Groups[1].Value.Equals("SchemaVersion",StringComparison.OrdinalIgnoreCase));
+            if(version != null && version.Groups[3].Value is not ("1" or "2")) continue;
+            foreach(var m in entries) values[m.Groups[1].Value] = m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value;
+        } catch (IOException) {} catch (UnauthorizedAccessException) {}
+    }
+    public int Int(string key,int fallback,int min,int max) => values.TryGetValue(key,out var s)&&int.TryParse(s,out var n)&&n>=min&&n<=max?n:fallback;
+    public bool Bool(string key,bool fallback) => values.TryGetValue(key,out var s) ? s.ToLowerInvariant() switch { "$true"=>true,"$false"=>false,_=>fallback } : fallback;
+    public string Choice(string key,string fallback,params string[] choices) => values.TryGetValue(key,out var s)&&choices.Contains(s)?s:fallback;
+    public bool Dark => Choice("Theme","System","System","Light","Dark") switch { "Dark"=>true,"Light"=>false,_=> Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1) is int i && i==0 };
+}
+record Tool(string Name,string Kind,string Path,string? Keywords=null,string? Id=null)
+{
+    public string Category => Kind switch { "AppFolder" or "UserApp" or "CustomTool" => "アプリ", "ExcelMacro"=>"Excel マクロ", _ when Kind.StartsWith("Temporary")=>"一時保存", _=>"Windows ツール" };
+}
+record Builtin(string Name,string Kind,string? Path,string? Keywords,bool GuiOnly=false);
+static class Catalog
+{
+    static bool Visible(FileSystemInfo f) => (f.Attributes & (FileAttributes.ReparsePoint|FileAttributes.Hidden|FileAttributes.System))==0 && !f.Name.StartsWith('.') && !f.Name.StartsWith("~$");
+    public static List<Tool> Read(string? folder)
+    {
+        var items=new List<Tool>();
+        void Apps(string dir) { if (!Directory.Exists(dir)) return; foreach(var f in new DirectoryInfo(dir).EnumerateFileSystemInfos().Where(Visible).OrderBy(f=>f is not DirectoryInfo).ThenBy(f=>f.Name,StringComparer.OrdinalIgnoreCase)) items.Add(new(f.Name,f is DirectoryInfo?"AppFolder":"UserApp",f.FullName)); }
+        if(folder!=null) { Apps(folder); return items; }
+        var definitions=JsonSerializer.Deserialize<Builtin[]>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"WinTools.Builtins.json")),Program.Json)??[];
+        foreach(var b in definitions) { var path=b.GuiOnly?b.Kind:Path.Combine(Program.Root,b.Path??""); if(b.GuiOnly||File.Exists(path)) items.Add(new(b.Name,b.Kind,path,b.Keywords)); }
+        Apps(Path.Combine(Program.Root,"apps"));
+        var custom=Path.Combine(Program.UserDir,"Tools.json");
+        if(File.Exists(custom)) { using var doc=JsonDocument.Parse(File.ReadAllText(custom)); if(doc.RootElement.GetProperty("SchemaVersion").GetInt32()==1) foreach(var t in doc.RootElement.GetProperty("Tools").EnumerateArray()) { var entry=t.Deserialize<Tool>(Program.Json); if(entry!=null && Guid.TryParse(entry.Id,out _) && !string.IsNullOrWhiteSpace(entry.Name) && !string.IsNullOrWhiteSpace(entry.Path)) items.Add(entry with {Kind="CustomTool"}); } }
+        var pending=new Stack<string>(); var macro=Path.Combine(Program.Root,"tools","excel-macros"); if(Directory.Exists(macro))pending.Push(macro);
+        while(pending.TryPop(out var dir)) { foreach(var f in new DirectoryInfo(dir).EnumerateFileSystemInfos().Where(Visible)) { if(f.Name.Contains(".local.",StringComparison.OrdinalIgnoreCase)||f.Name.Contains(".secrets.",StringComparison.OrdinalIgnoreCase)||f.Name.Contains(".credentials.",StringComparison.OrdinalIgnoreCase))continue; if(f is DirectoryInfo) { if(!new[]{"data","input","output","local"}.Contains(f.Name,StringComparer.OrdinalIgnoreCase))pending.Push(f.FullName); } else if(new[]{".xlsm",".xlsb",".xlam",".xltm"}.Contains(f.Extension,StringComparer.OrdinalIgnoreCase))items.Add(new(Path.GetRelativePath(macro,f.FullName),"ExcelMacro",f.FullName)); } }
+        return items;
+    }
+}
+sealed class Launcher : Form
+{
+    readonly Palette palette=new(); readonly TabControl tabs=new(){Dock=DockStyle.Fill}; readonly TextBox input=new(){Dock=DockStyle.Fill}; readonly ListView list=new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly ComboBox category=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=145}; readonly Label status=new(){AutoSize=true}; readonly Button back=new(){Text="上の階層へ",AutoSize=true};
+    List<Tool> items=[]; string? folder; int revision; bool busy; readonly bool dark; readonly Color bg,fg,surface; readonly System.Windows.Forms.Timer dismiss=new(){Interval=100};
+    public Launcher()
+    {
+        dark=palette.Dark; bg=ColorTranslator.FromHtml(dark?"#20242C":"#F5F7FA"); fg=ColorTranslator.FromHtml(dark?"#F1F3F5":"#20242C"); surface=ColorTranslator.FromHtml(dark?"#2C323D":"#FFFFFF");
+        Text="Win Tools"; Font=new Font("Yu Gothic UI",palette.Int("FontSize",10,9,18)); AutoScaleMode=AutoScaleMode.Font; FormBorderStyle=FormBorderStyle.None; ShowInTaskbar=palette.Bool("ShowInTaskbar",false); TopMost=palette.Bool("AlwaysOnTop",false); Opacity=palette.Int("OpacityPercent",96,50,100)/100d; Padding=new Padding(12); KeyPreview=true;
+        var area=Screen.FromPoint(Cursor.Position).WorkingArea; ClientSize=new Size(Math.Min(area.Width,palette.Int("WindowWidth",860,700,2400)),Math.Min(area.Height,palette.Int("WindowHeight",560,460,1600))); StartPosition=FormStartPosition.CenterScreen;
+        var location=palette.Choice("StartLocation","Center","Center","Cursor","Last"); if(location!="Center") { var point=Cursor.Position; if(location=="Last")try{using var j=JsonDocument.Parse(File.ReadAllText(Path.Combine(Program.UserDir,"WindowState.json")));point=new(j.RootElement.GetProperty("X").GetInt32(),j.RootElement.GetProperty("Y").GetInt32());}catch{point=new(area.Left+(area.Width-Width)/2,area.Top+(area.Height-Height)/2);} area=Screen.FromPoint(point).WorkingArea;StartPosition=FormStartPosition.Manual;Location=new(Math.Max(area.Left,Math.Min(point.X,area.Right-Width)),Math.Max(area.Top,Math.Min(point.Y,area.Bottom-Height))); }
+        var page=new TabPage("ツール検索"); tabs.TabPages.Add(page); tabs.TabPages.Add(new TabPage("ファイル検索"));tabs.TabPages.Add(new TabPage("Grep検索"));tabs.TabPages.Add(new TabPage("セットアップ"));tabs.TabPages.Add(new TabPage("設定"));
+        var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(8)};grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.Controls.Add(grid);
+        var top=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3};top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.Controls.Add(input,0,0);top.Controls.Add(category,1,0);top.Controls.Add(back,2,0);grid.Controls.Add(top,0,0);category.Items.AddRange(new object[]{"すべて","Windows ツール","一時保存","アプリ","Excel マクロ"});category.SelectedIndex=0;
+        list.Columns.Add("名前",490);list.Columns.Add("カテゴリ",145);grid.Controls.Add(list,0,1);var footer=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};footer.Controls.Add(Button("更新",()=>_ = LoadTools()));footer.Controls.Add(Button("開く",OpenTool));footer.Controls.Add(status);grid.Controls.Add(footer,0,2);
+        var bottom=new FlowLayoutPanel{Dock=DockStyle.Bottom,AutoSize=true,FlowDirection=FlowDirection.RightToLeft};bottom.Controls.Add(Button("閉じる",Close));bottom.Controls.Add(Button("従来版",()=>Legacy("tools")));Controls.Add(tabs);Controls.Add(bottom);
+        input.TextChanged+=(_,_)=>Filter();category.SelectedIndexChanged+=(_,_)=>Filter();list.ItemActivate+=(_,_)=>OpenTool();back.Click+=(_,_)=>{var parent=folder==null?null:Path.GetDirectoryName(folder);folder=string.Equals(parent,Path.Combine(Program.Root,"apps"),StringComparison.OrdinalIgnoreCase)?null:parent;items=[];input.Clear();_=LoadTools();};
+        input.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){OpenTool();e.SuppressKeyPress=true;}else if((e.KeyCode is Keys.Up or Keys.Down) && list.Items.Count>0){int i=list.SelectedIndices.Count>0?list.SelectedIndices[0]:0;i=Math.Clamp(i+(e.KeyCode==Keys.Down?1:-1),0,list.Items.Count-1);list.Items[i].Selected=true;list.Items[i].EnsureVisible();e.SuppressKeyPress=true;}};
+        tabs.SelectedIndexChanged+=(_,_)=>InitTab();KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Escape){Close();e.SuppressKeyPress=true;}if(e.Control&&e.KeyCode==Keys.F){if(tabs.SelectedIndex==0)input.Focus();else tabs.SelectedTab?.Controls.OfType<SearchPanel>().FirstOrDefault()?.FocusSearch();e.SuppressKeyPress=true;}};
+        Shown+=(_,_)=>{input.Focus();if(Environment.GetEnvironmentVariable("WINTOOLS_STARTUP_TRACE")=="1")Debug.WriteLine($"[WinTools startup] Window shown: {Program.Startup.ElapsedMilliseconds} ms");_=LoadTools();};
+        dismiss.Tick+=(_,_)=>{dismiss.Stop();if(!busy&&!ContainsFocus&&tabs.SelectedIndex==0&&!category.DroppedDown)Close();};Deactivate+=(_,_)=>{if(palette.Bool("CloseOnDeactivate",true))dismiss.Start();};Activated+=(_,_)=>dismiss.Stop();
+        FormClosed+=(_,_)=>{dismiss.Dispose();try{Directory.CreateDirectory(Program.UserDir);File.WriteAllText(Path.Combine(Program.UserDir,"WindowState.json"),JsonSerializer.Serialize(new{X=Left,Y=Top}));}catch{}};
+        SizeChanged+=(_,_)=>Round();Round();Theme(this);if(palette.Bool("DragToMove",true)){Drag(this);Drag(bottom);}
+    }
+    internal static Button Button(string text,Action action){var b=new Button{Text=text,AutoSize=true};b.Click+=(_,_)=>action();return b;}
+    void Round(){int d=Math.Min(palette.Int("CornerRadius",12,0,32)*2,Math.Min(ClientSize.Width,ClientSize.Height));if(d<=0)return;using var path=new GraphicsPath();path.AddArc(0,0,d,d,180,90);path.AddArc(Width-d,0,d,d,270,90);path.AddArc(Width-d,Height-d,d,d,0,90);path.AddArc(0,Height-d,d,d,90,90);path.CloseFigure();var old=Region;Region=new Region(path);old?.Dispose();}
+    void Drag(Control c){Point? anchor=null;Point start=default;c.MouseDown+=(_,e)=>{if(e.Button==MouseButtons.Left){anchor=Cursor.Position;start=Location;c.Capture=true;}};c.MouseMove+=(_,e)=>{if(anchor is Point p && c.Capture)Location=new(start.X+Cursor.Position.X-p.X,start.Y+Cursor.Position.Y-p.Y);};c.MouseUp+=(_,_)=>{anchor=null;c.Capture=false;};}
+    internal void Theme(Control c){c.ForeColor=fg;c.BackColor=c is TextBoxBase or ListView or ComboBox?surface:bg;if(c is Button b){b.FlatStyle=FlatStyle.Flat;b.UseVisualStyleBackColor=false;}foreach(Control child in c.Controls)Theme(child);}
+    async Task LoadTools(){int version=++revision;var target=folder;status.Text="読み込み中…";try{var result=await Task.Run(()=>Catalog.Read(target));if(IsDisposed||version!=revision)return;items=result;Filter();}catch(Exception e){if(!IsDisposed&&version==revision)status.Text=e.Message;} }
+    void Filter(){if(category.SelectedIndex<0)return;var words=input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);list.BeginUpdate();try{list.Items.Clear();foreach(var t in items){if(folder==null&&category.SelectedIndex!=0&&t.Category!=(string?)category.SelectedItem)continue;if(!words.All(w=>($"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}").Contains(w,StringComparison.OrdinalIgnoreCase)))continue;var row=new ListViewItem(t.Name){Tag=t};row.SubItems.Add(t.Category);list.Items.Add(row);}if(list.Items.Count>0)list.Items[0].Selected=true;}finally{list.EndUpdate();}back.Visible=folder!=null;category.Enabled=folder==null;status.Text=$"{list.Items.Count} 件";}
+    void OpenTool(){if(busy||list.SelectedItems.Count==0||list.SelectedItems[0].Tag is not Tool t)return;if(t.Kind=="AppFolder"){folder=t.Path;items=[];input.Clear();_=LoadTools();return;}Legacy("tools",t);}
+    async void Legacy(string tab,Tool? tool=null){if(busy)return;busy=true;try{var args=new List<string>{"-RepositoryRoot",Program.Root,"-InitialTab",tab};if(tool!=null)args.AddRange(new[]{"-InitialToolKind",tool.Kind,"-InitialToolPath",tool.Path});using var p=Program.StartScript(Path.Combine(Program.Root,"tools","launcher","Show-WinTools.ps1"),args.ToArray());Hide();await p.WaitForExitAsync();if(IsDisposed)return;Show();Activate();if(tab=="settings"||tab=="setup")status.Text="設定変更は次回起動時に反映されます。";_=LoadTools();}catch(Exception e){if(!IsDisposed)MessageBox.Show(this,e.Message,"Win Tools");}finally{busy=false;}}
+    void InitTab(){var page=tabs.SelectedTab;if(page==null||tabs.SelectedIndex==0||page.Controls.Count>0)return;if(tabs.SelectedIndex is 1 or 2){page.Controls.Add(new SearchPanel(this,tabs.SelectedIndex==1?"files":"grep"));}else{var button=Button(tabs.SelectedIndex==3?"セットアップを開く":"設定を開く",()=>Legacy(page.Text=="設定"?"settings":"setup"));button.Dock=DockStyle.Top;page.Controls.Add(button);}Theme(page);}
+}

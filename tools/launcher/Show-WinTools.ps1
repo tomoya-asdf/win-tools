@@ -1,5 +1,7 @@
 ﻿[CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$RepositoryRoot)
+param([Parameter(Mandatory=$true)][string]$RepositoryRoot,
+  [ValidateSet('tools','files','grep','setup','settings')][string]$InitialTab = 'tools',
+  [string]$InitialToolKind, [string]$InitialToolPath)
 
 $ErrorActionPreference = 'Stop'
 $startupWatch = [Diagnostics.Stopwatch]::StartNew()
@@ -280,6 +282,17 @@ $scanTimer.add_Tick({
     $refresh.Enabled = $true
   }
   Update-ToolList
+  if ($InitialToolKind) {
+    $target = $view.Items | Where-Object { $_.Kind -eq $InitialToolKind -and $_.Path -eq $InitialToolPath } | Select-Object -First 1
+    if (-not $target -and $InitialToolKind -eq 'UserApp') {
+      try { $view.Folder = Split-Path -Parent $InitialToolPath; Read-ToolList } catch {}
+    }
+    foreach ($row in $list.Items) {
+      if ($row.Tag.Kind -eq $InitialToolKind -and $row.Tag.Path -eq $InitialToolPath) {
+        $row.Selected = $true; $row.EnsureVisible(); Open-SelectedTool; break
+      }
+    }
+  }
   Write-WinToolsStartupTime 'Tool list ready'
   if ($notes.Count) { $status.Text = $notes -join ' / ' }
 })
@@ -488,7 +501,13 @@ Write-WinToolsStartupTime 'Layout completed'
 try {
   $status.Text = 'ツール一覧を読み込み中…'
   $form.add_Shown({
-    $search.Focus() | Out-Null
+    switch ($InitialTab) {
+      'files' { $tabs.SelectedTab = $fileSearchPage }
+      'grep' { $tabs.SelectedTab = $grepSearchPage }
+      'setup' { $tabs.SelectedTab = $setupPage }
+      'settings' { $tabs.SelectedTab = $settingsPage }
+      default { $search.Focus() | Out-Null }
+    }
     Write-WinToolsStartupTime 'Window shown'
     Start-InitialToolScan
   })

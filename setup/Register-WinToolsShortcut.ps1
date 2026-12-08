@@ -38,6 +38,12 @@ try {
   $shortcut.Description = 'Win Tools 起動メニュー'
   $shortcut.Hotkey = $HotKey.ToUpperInvariant()
   $shortcut.WindowStyle = if ($consoleMode -eq 'Normal') { 1 } else { 7 }
+  $native = Join-Path $repoRoot 'bin\WinTools.Launcher.exe'
+  if (Test-Path -LiteralPath $native -PathType Leaf) {
+    $shortcut.TargetPath = $native
+    $shortcut.Arguments = ''
+    $shortcut.WindowStyle = 1
+  }
   $shortcut.Save()
 } finally {
   foreach ($item in @($shortcut, $shell)) {

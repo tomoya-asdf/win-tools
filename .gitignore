@@ -108,3 +108,6 @@ coverage*.xml
 /bin/
 /tools/search/engine/bin/
 /tools/search/engine/obj/
+
+/tools/launcher/native/bin/
+/tools/launcher/native/obj/

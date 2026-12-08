@@ -4,7 +4,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
   pull_request:
-    paths: ['tools/search/**', '.github/workflows/search-release.yml', 'tests/search/**']
+    paths: ['tools/search/**', '.github/workflows/search-release.yml', 'tests/search/**', 'tools/launcher/**', 'tests/launcher/**', 'Start-WinTools.bat', 'Start-WinTools.ps1']
 permissions:
   contents: read
 jobs:
@@ -20,6 +20,13 @@ jobs:
         run: |
           dotnet publish tools/search/engine/WinTools.Search.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o "$env:RUNNER_TEMP/search-bin"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Publish native launcher
+        shell: pwsh
+        run: |
+          dotnet publish tools/launcher/native/WinTools.Launcher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o "$env:RUNNER_TEMP/launcher-bin"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $defs = (Import-PowerShellDataFile tools/launcher/lib/WinToolsBuiltins.psd1).Tools
+          ConvertTo-Json -InputObject @($defs) -Depth 5 | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/launcher-bin/WinTools.Builtins.json"
       - name: Search smoke test
         shell: pwsh
         run: ./tests/search/Smoke-Test.ps1 -Engine "$env:RUNNER_TEMP/search-bin/WinTools.Search.exe"
@@ -31,6 +38,9 @@ jobs:
           Expand-Archive "$env:RUNNER_TEMP/source.zip" "$env:RUNNER_TEMP/dist"
           New-Item -ItemType Directory "$env:RUNNER_TEMP/dist/bin" -Force | Out-Null
           Copy-Item "$env:RUNNER_TEMP/search-bin/*" "$env:RUNNER_TEMP/dist/bin" -Recurse
+          Copy-Item "$env:RUNNER_TEMP/launcher-bin/*" "$env:RUNNER_TEMP/dist/bin" -Recurse
+          $smoke = Start-Process -FilePath "$env:RUNNER_TEMP/dist/bin/WinTools.Launcher.exe" -ArgumentList '--self-test' -PassThru -Wait
+          if ($smoke.ExitCode -ne 0) { throw "Launcher catalog smoke test failed: $($smoke.ExitCode)" }
           Compress-Archive -Path "$env:RUNNER_TEMP/dist/*" -DestinationPath WinTools-win-x64.zip
       - uses: actions/upload-artifact@v4
         with:

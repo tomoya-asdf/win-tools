@@ -16,12 +16,19 @@ Describe 'Keyboard shortcut registration' {
     $shortcut = $null
     try {
       $shortcut = $shell.CreateShortcut($path)
+      $native = Join-Path $repoRoot 'bin\WinTools.Launcher.exe'
+      if (Test-Path -LiteralPath $native -PathType Leaf) {
+        $shortcut.TargetPath | Should Be $native
+        $shortcut.Arguments | Should Be ''
+        $shortcut.WindowStyle | Should Be 1
+      } else {
         $shortcut.TargetPath | Should Be (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
-      $launcher = Join-Path $repoRoot 'Start-WinTools.ps1'
-      . (Join-Path $repoRoot 'tools\launcher\lib\WinToolsPaletteSettings.ps1')
-      $mode = (Get-WinToolsPaletteSettings -RepositoryRoot $repoRoot).ShortcutConsole
-      $shortcut.Arguments | Should Be ('-NoProfile -Sta -ExecutionPolicy Bypass -WindowStyle {0} -File "{1}" -ShowErrorDialog' -f $mode, $launcher)
-      $shortcut.WindowStyle | Should Be $(if ($mode -eq 'Normal') { 1 } else { 7 })
+        $launcher = Join-Path $repoRoot 'Start-WinTools.ps1'
+        . (Join-Path $repoRoot 'tools\launcher\lib\WinToolsPaletteSettings.ps1')
+        $mode = (Get-WinToolsPaletteSettings -RepositoryRoot $repoRoot).ShortcutConsole
+        $shortcut.Arguments | Should Be ('-NoProfile -Sta -ExecutionPolicy Bypass -WindowStyle {0} -File "{1}" -ShowErrorDialog' -f $mode, $launcher)
+        $shortcut.WindowStyle | Should Be $(if ($mode -eq 'Normal') { 1 } else { 7 })
+      }
       $shortcut.WorkingDirectory | Should Be $repoRoot
       (($shortcut.Hotkey.ToUpperInvariant().Split('+') | Sort-Object) -join '+') | Should Be 'ALT+CTRL+W'
     } finally {

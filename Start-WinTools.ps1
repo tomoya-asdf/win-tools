@@ -15,6 +15,8 @@ PowerShell上で番号を選ぶメニューを表示します。
 [CmdletBinding()]
 param([switch]$List, [switch]$Console, [switch]$ShowErrorDialog)
 if (-not $Console -and -not $List) {
+  $native = Join-Path $PSScriptRoot 'bin\WinTools.Launcher.exe'
+  if (Test-Path -LiteralPath $native -PathType Leaf) { Start-Process -FilePath $native; return }
   try {
     & (Join-Path $PSScriptRoot 'tools\launcher\Show-WinTools.ps1') -RepositoryRoot $PSScriptRoot
   } catch {
