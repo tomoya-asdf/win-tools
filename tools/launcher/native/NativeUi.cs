@@ -41,6 +41,17 @@ static class NativeUi
         if((e.State&DrawItemState.Focus)!=0)ControlPaint.DrawFocusRectangle(e.Graphics,Rectangle.Inflate(r,-4,-4));
     }
     internal static Label Heading(string text)=>new(){Text=text,Tag="section",AutoSize=true,Font=new Font("Yu Gothic UI",11,FontStyle.Bold),Margin=new Padding(3,12,3,5)};
+    // A horizontal action group wraps only when the available width is too small.
+    internal static FlowLayoutPanel ActionRow(FlowLayoutPanel parent)
+    {
+        var row=new FlowLayoutPanel{FlowDirection=FlowDirection.LeftToRight,WrapContents=true,
+            AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=new Padding(0,2,0,10)};
+        parent.Controls.Add(row);
+        void Fit(){int width=Math.Max(120,parent.ClientSize.Width-parent.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-12);
+            if(row.MaximumSize.Width!=width){row.MaximumSize=new Size(width,0);row.PerformLayout();}}
+        parent.ClientSizeChanged+=(_,_)=>Fit();Fit();return row;
+    }
+    internal static Label Description(string text)=>new(){Text=text,AutoSize=true,Margin=new Padding(3,0,3,5)};
     internal static void ResponsiveFields(FlowLayoutPanel panel){
         void Fit(){int width=Math.Max(120,panel.ClientSize.Width-panel.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-12);foreach(Control c in panel.Controls){if(c is TextBox or ListBox)c.Width=width;if(c is Label l)l.MaximumSize=new Size(width,0);}}
         panel.ClientSizeChanged+=(_,_)=>Fit();panel.ControlAdded+=(_,_)=>Fit();Fit();
