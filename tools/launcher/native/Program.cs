@@ -70,29 +70,54 @@ static class Catalog
 sealed class Launcher : Form
 {
     readonly Palette palette=new(); readonly TabControl tabs=new(){Dock=DockStyle.Fill}; readonly TextBox input=new(){Dock=DockStyle.Fill}; readonly ListView list=new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly ComboBox category=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=145}; readonly Label status=new(){AutoSize=true}; readonly Button back=new(){Text="上の階層へ",AutoSize=true};
+    readonly int configuredWidth, configuredHeight;
+    Rectangle? restoredBounds;
+    bool expanded;
     List<Tool> items=[]; string? folder; int revision; bool busy; readonly bool dark; readonly Color bg,fg,surface; readonly System.Windows.Forms.Timer dismiss=new(){Interval=100};
     public Launcher()
     {
         dark=palette.Dark; bg=ColorTranslator.FromHtml(dark?"#20242C":"#F5F7FA"); fg=ColorTranslator.FromHtml(dark?"#F1F3F5":"#20242C"); surface=ColorTranslator.FromHtml(dark?"#2C323D":"#FFFFFF");
         Text="Win Tools"; Font=new Font("Yu Gothic UI",palette.Int("FontSize",10,9,18)); AutoScaleMode=AutoScaleMode.Font; FormBorderStyle=FormBorderStyle.None; ShowInTaskbar=palette.Bool("ShowInTaskbar",false); TopMost=palette.Bool("AlwaysOnTop",false); Opacity=palette.Int("OpacityPercent",96,50,100)/100d; Padding=new Padding(12); KeyPreview=true;
-        var area=Screen.FromPoint(Cursor.Position).WorkingArea; ClientSize=new Size(Math.Min(area.Width,palette.Int("WindowWidth",860,700,2400)),Math.Min(area.Height,palette.Int("WindowHeight",560,460,1600))); StartPosition=FormStartPosition.CenterScreen;
+        var area=Screen.FromPoint(Cursor.Position).WorkingArea;
+        configuredWidth=palette.Int("WindowWidth",860,700,2400); configuredHeight=palette.Int("WindowHeight",560,460,1600);
+        MinimumSize=new Size(Math.Min(700,area.Width),Math.Min(460,area.Height));
+        var initial=new Size(configuredWidth,configuredHeight);
+        try { using var state=JsonDocument.Parse(File.ReadAllText(Path.Combine(Program.UserDir,"WindowState.json"))); var j=state.RootElement;
+            if(j.GetProperty("ConfiguredWidth").GetInt32()==configuredWidth && j.GetProperty("ConfiguredHeight").GetInt32()==configuredHeight)
+                initial=new Size(Math.Max(MinimumSize.Width,j.GetProperty("Width").GetInt32()),Math.Max(MinimumSize.Height,j.GetProperty("Height").GetInt32()));
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException) {}
+        ClientSize=new Size(Math.Min(area.Width,initial.Width),Math.Min(area.Height,initial.Height)); StartPosition=FormStartPosition.CenterScreen;
         var location=palette.Choice("StartLocation","Center","Center","Cursor","Last"); if(location!="Center") { var point=Cursor.Position; if(location=="Last")try{using var j=JsonDocument.Parse(File.ReadAllText(Path.Combine(Program.UserDir,"WindowState.json")));point=new(j.RootElement.GetProperty("X").GetInt32(),j.RootElement.GetProperty("Y").GetInt32());}catch{point=new(area.Left+(area.Width-Width)/2,area.Top+(area.Height-Height)/2);} area=Screen.FromPoint(point).WorkingArea;StartPosition=FormStartPosition.Manual;Location=new(Math.Max(area.Left,Math.Min(point.X,area.Right-Width)),Math.Max(area.Top,Math.Min(point.Y,area.Bottom-Height))); }
         var page=new TabPage("ツール検索"); tabs.TabPages.Add(page); tabs.TabPages.Add(new TabPage("ファイル検索"));tabs.TabPages.Add(new TabPage("Grep検索"));tabs.TabPages.Add(new TabPage("セットアップ"));tabs.TabPages.Add(new TabPage("設定"));
         var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(8)};grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.Controls.Add(grid);
         var top=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3};top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.Controls.Add(input,0,0);top.Controls.Add(category,1,0);top.Controls.Add(back,2,0);grid.Controls.Add(top,0,0);category.Items.AddRange(new object[]{"すべて","Windows ツール","一時保存","アプリ","Excel マクロ"});category.SelectedIndex=0;
         list.Columns.Add("名前",490);list.Columns.Add("カテゴリ",145);grid.Controls.Add(list,0,1);var footer=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};footer.Controls.Add(Button("更新",()=>_ = LoadTools()));footer.Controls.Add(Button("開く",OpenTool));footer.Controls.Add(status);grid.Controls.Add(footer,0,2);
-        var bottom=new FlowLayoutPanel{Dock=DockStyle.Bottom,AutoSize=true,FlowDirection=FlowDirection.RightToLeft};bottom.Controls.Add(Button("閉じる",Close));bottom.Controls.Add(Button("従来版",()=>Legacy("tools")));Controls.Add(tabs);Controls.Add(bottom);
+        var bottom=new FlowLayoutPanel{Dock=DockStyle.Bottom,AutoSize=true,FlowDirection=FlowDirection.RightToLeft};bottom.Controls.Add(Button("閉じる",Close));bottom.Controls.Add(Button("最大化 / 元に戻す",ToggleExpanded));bottom.Controls.Add(Button("従来版",()=>Legacy("tools")));Controls.Add(tabs);Controls.Add(bottom);
         input.TextChanged+=(_,_)=>Filter();category.SelectedIndexChanged+=(_,_)=>Filter();list.ItemActivate+=(_,_)=>OpenTool();back.Click+=(_,_)=>{var parent=folder==null?null:Path.GetDirectoryName(folder);folder=string.Equals(parent,Path.Combine(Program.Root,"apps"),StringComparison.OrdinalIgnoreCase)?null:parent;items=[];input.Clear();_=LoadTools();};
         input.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){OpenTool();e.SuppressKeyPress=true;}else if((e.KeyCode is Keys.Up or Keys.Down) && list.Items.Count>0){int i=list.SelectedIndices.Count>0?list.SelectedIndices[0]:0;i=Math.Clamp(i+(e.KeyCode==Keys.Down?1:-1),0,list.Items.Count-1);list.Items[i].Selected=true;list.Items[i].EnsureVisible();e.SuppressKeyPress=true;}};
         tabs.SelectedIndexChanged+=(_,_)=>InitTab();KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Escape){Close();e.SuppressKeyPress=true;}if(e.Control&&e.KeyCode==Keys.F){if(tabs.SelectedIndex==0)input.Focus();else tabs.SelectedTab?.Controls.OfType<SearchPanel>().FirstOrDefault()?.FocusSearch();e.SuppressKeyPress=true;}};
         Shown+=(_,_)=>{input.Focus();if(Environment.GetEnvironmentVariable("WINTOOLS_STARTUP_TRACE")=="1")Debug.WriteLine($"[WinTools startup] Window shown: {Program.Startup.ElapsedMilliseconds} ms");_=LoadTools();};
         dismiss.Tick+=(_,_)=>{dismiss.Stop();if(!busy&&!ContainsFocus&&tabs.SelectedIndex==0&&!category.DroppedDown)Close();};Deactivate+=(_,_)=>{if(palette.Bool("CloseOnDeactivate",true))dismiss.Start();};Activated+=(_,_)=>dismiss.Stop();
-        FormClosed+=(_,_)=>{dismiss.Dispose();try{Directory.CreateDirectory(Program.UserDir);File.WriteAllText(Path.Combine(Program.UserDir,"WindowState.json"),JsonSerializer.Serialize(new{X=Left,Y=Top}));}catch{}};
-        SizeChanged+=(_,_)=>Round();Round();Theme(this);if(palette.Bool("DragToMove",true)){Drag(this);Drag(bottom);}
+        FormClosed+=(_,_)=>{dismiss.Dispose();try{Directory.CreateDirectory(Program.UserDir);File.WriteAllText(Path.Combine(Program.UserDir,"WindowState.json"),JsonSerializer.Serialize(new{X=(restoredBounds??Bounds).X,Y=(restoredBounds??Bounds).Y,Width=(restoredBounds??Bounds).Width,Height=(restoredBounds??Bounds).Height,ConfiguredWidth=configuredWidth,ConfiguredHeight=configuredHeight}));}catch{}};
+        SizeChanged+=(_,_)=>Round();list.ClientSizeChanged+=(_,_)=>FitToolColumns();FitToolColumns();Round();Theme(this);if(palette.Bool("DragToMove",true)){Drag(this);Drag(bottom);}
     }
     internal static Button Button(string text,Action action){var b=new Button{Text=text,AutoSize=true};b.Click+=(_,_)=>action();return b;}
-    void Round(){int d=Math.Min(palette.Int("CornerRadius",12,0,32)*2,Math.Min(ClientSize.Width,ClientSize.Height));if(d<=0)return;using var path=new GraphicsPath();path.AddArc(0,0,d,d,180,90);path.AddArc(Width-d,0,d,d,270,90);path.AddArc(Width-d,Height-d,d,d,0,90);path.AddArc(0,Height-d,d,d,90,90);path.CloseFigure();var old=Region;Region=new Region(path);old?.Dispose();}
-    void Drag(Control c){Point? anchor=null;Point start=default;c.MouseDown+=(_,e)=>{if(e.Button==MouseButtons.Left){anchor=Cursor.Position;start=Location;c.Capture=true;}};c.MouseMove+=(_,e)=>{if(anchor is Point p && c.Capture)Location=new(start.X+Cursor.Position.X-p.X,start.Y+Cursor.Position.Y-p.Y);};c.MouseUp+=(_,_)=>{anchor=null;c.Capture=false;};}
+    void FitToolColumns(){if(list.Columns.Count!=2)return;int available=Math.Max(0,list.ClientSize.Width-SystemInformation.VerticalScrollBarWidth-4);list.Columns[1].Width=Math.Max(110,available/4);list.Columns[0].Width=Math.Max(160,available-list.Columns[1].Width);}
+    void ToggleExpanded(){if(expanded){expanded=false;if(restoredBounds is Rectangle r)Bounds=r;restoredBounds=null;}else{restoredBounds=Bounds;expanded=true;Bounds=Screen.FromControl(this).WorkingArea;}Round();}
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_NCHITTEST=0x84;
+        base.WndProc(ref m);
+        if(m.Msg!=WM_NCHITTEST || m.Result!=(IntPtr)1 || expanded)return;
+        long packed=m.LParam.ToInt64();var p=PointToClient(new Point(unchecked((short)(packed&0xffff)),unchecked((short)((packed>>16)&0xffff))));
+        int edge=Math.Max(6,DeviceDpi*8/96);
+        bool l=p.X<edge,r=p.X>=ClientSize.Width-edge,t=p.Y<edge,b=p.Y>=ClientSize.Height-edge;
+        int hit=t?(l?13:r?14:12):b?(l?16:r?17:15):l?10:r?11:1;
+        m.Result=(IntPtr)hit;
+    }
+    protected override CreateParams CreateParams { get { var cp=base.CreateParams; cp.Style|=0x00040000; return cp; } }
+    void Round(){if(expanded||palette.Int("CornerRadius",12,0,32)==0){var previous=Region;Region=null;previous?.Dispose();return;}int d=Math.Min(palette.Int("CornerRadius",12,0,32)*2,Math.Min(ClientSize.Width,ClientSize.Height));if(d<=0)return;using var path=new GraphicsPath();path.AddArc(0,0,d,d,180,90);path.AddArc(Width-d,0,d,d,270,90);path.AddArc(Width-d,Height-d,d,d,0,90);path.AddArc(0,Height-d,d,d,90,90);path.CloseFigure();var old=Region;Region=new Region(path);old?.Dispose();}
+    void Drag(Control c){Point? anchor=null;Point start=default;c.MouseDown+=(_,e)=>{if(!expanded&&e.Button==MouseButtons.Left){anchor=Cursor.Position;start=Location;c.Capture=true;}};c.MouseMove+=(_,e)=>{if(anchor is Point p && c.Capture)Location=new(start.X+Cursor.Position.X-p.X,start.Y+Cursor.Position.Y-p.Y);};c.MouseUp+=(_,_)=>{anchor=null;c.Capture=false;};}
     internal void Theme(Control c){c.ForeColor=fg;c.BackColor=c is TextBoxBase or ListView or ComboBox?surface:bg;if(c is Button b){b.FlatStyle=FlatStyle.Flat;b.UseVisualStyleBackColor=false;}foreach(Control child in c.Controls)Theme(child);}
     async Task LoadTools(){int version=++revision;var target=folder;status.Text="読み込み中…";try{var result=await Task.Run(()=>Catalog.Read(target));if(IsDisposed||version!=revision)return;items=result;Filter();}catch(Exception e){if(!IsDisposed&&version==revision)status.Text=e.Message;} }
     void Filter(){if(category.SelectedIndex<0)return;var words=input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);list.BeginUpdate();try{list.Items.Clear();foreach(var t in items){if(folder==null&&category.SelectedIndex!=0&&t.Category!=(string?)category.SelectedItem)continue;if(!words.All(w=>($"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}").Contains(w,StringComparison.OrdinalIgnoreCase)))continue;var row=new ListViewItem(t.Name){Tag=t};row.SubItems.Add(t.Category);list.Items.Add(row);}if(list.Items.Count>0)list.Items[0].Selected=true;}finally{list.EndUpdate();}back.Visible=folder!=null;category.Enabled=folder==null;status.Text=$"{list.Items.Count} 件";}
