@@ -38,13 +38,7 @@ Describe 'Distributable inventory templates' {
       $workbook.SelectNodes('//*[local-name()="absPath"]').Count | Should Be 0
     }
   }
-  It 'automatically lists both templates in the launcher and removes the old workbook' {
-    $items = @(& (Join-Path $repoRoot 'Start-WinTools.ps1') -List)
-    foreach ($path in $templatePaths) {
-      $macro = @($items | Where-Object { $_.Kind -eq 'ExcelMacro' -and $_.Path -eq $path })
-      $macro.Count | Should Be 1
-      $macro[0].Name | Should Be ('Excel: ' + (Split-Path -Leaf $path))
-    }
+  It 'removes the old workbook (native catalog discovery is tested by --self-test)' {
     Test-Path -LiteralPath (Join-Path $repoRoot 'tools\excel-macros\FileInventory.xlsm') | Should Be $false
   }
   It 'does not contain user paths, machine names or email addresses in package parts' {

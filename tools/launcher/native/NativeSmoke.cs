@@ -5,6 +5,7 @@ static class NativeSmoke
     {
         string[] kinds=["FolderCompare","WorkLogs","FolderLogs","TemporaryCopy","TemporaryClear","TemporaryWatch","ExecutionHistory","ClipboardHistory","FileMonitor"];
         if(!kinds.All(k=>tools.Any(t=>t.Kind==k)))return false;
+        if(!new[]{"FileInventory.xltm","SheetInventory.xltm"}.All(n=>tools.Any(t=>t.Kind=="ExcelMacro"&&Path.GetFileName(t.Path)==n)))return false;
         var root=Path.Combine(Path.GetTempPath(),"WinToolsNativeSmoke-"+Guid.NewGuid().ToString("N"));
         try{
             var left=Directory.CreateDirectory(Path.Combine(root,"left")).FullName;

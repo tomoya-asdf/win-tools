@@ -1,23 +1,18 @@
 # win-tools
 
-Windows用のツールと起動メニューです。Windows 10/11、PowerShell 5.1/7+が対象です。Excel機能にはデスクトップ版Excelが必要です。
+Windows用のツールと起動メニューです。Windows 10/11 x64 向けの C# アプリケーションです。Excel機能にはデスクトップ版Excelが必要です。
 
 ## 起動
 
 `Start-WinTools.bat` をダブルクリックするか、リポジトリのルートで実行します。
 
-```powershell
-./Start-WinTools.ps1
-
-# PowerShellで番号を選ぶ場合
-./Start-WinTools.ps1 -Console
-```
+GitHub Releases の配布 ZIP を展開して使用します。ソース ZIP には実行ファイルがありません。通常のランチャーと標準ツールに PowerShell は不要です。Excel シート一覧の直接読み取りモードには別途 Windows PowerShell が必要です。
 
 検索やカテゴリで絞り込み、項目を選んで「開く」を押します。「セットアップ」タブから、起動キー、一時保存先、右クリックメニューを登録・更新できます。
 
 ## アプリを追加
 
-初回起動時に作成される`apps/`に、ショートカット・exe・URLリンク・文書を置きます。フォルダは子メニューになります。
+必要に応じて作成する`apps/`に、ショートカット・exe・URLリンク・文書を置きます。フォルダは子メニューになります。
 
 ```text
 apps/                   # 全体をGit管理から除外
@@ -45,11 +40,12 @@ apps/                   # 全体をGit管理から除外
 
 ## 開発・検証
 
-実装は`tools/`、環境への登録は`setup/`、検証コードは`tests/`に配置します。
+実装は`tools/`、環境への登録は `NativeSetup.cs`、検証コードは`tests/`に配置します。
 
 ```powershell
-# Pester 3.4で動作確認
-Invoke-Pester ./tests
+./tests/search/Smoke-Test.ps1 -Engine ./bin/WinTools.Search.exe
+# ランチャーのスモークテスト
+Start-Process ./bin/WinTools.Launcher.exe -ArgumentList --self-test -Wait -PassThru
 ```
 
 [開発ルール](docs/development.md)に命名・文字コード・Git管理の方針をまとめています。

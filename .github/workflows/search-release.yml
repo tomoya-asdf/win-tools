@@ -4,7 +4,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
   pull_request:
-    paths: ['tools/search/**', '.github/workflows/search-release.yml', 'tests/search/**', 'tools/launcher/**', 'tests/launcher/**', 'Start-WinTools.bat', 'Start-WinTools.ps1']
+    paths: ['tools/search/**', '.github/workflows/search-release.yml', 'tests/search/**', 'tools/launcher/**', 'tests/launcher/**', 'Start-WinTools.bat']
 permissions:
   contents: read
 jobs:
@@ -25,8 +25,7 @@ jobs:
         run: |
           dotnet publish tools/launcher/native/WinTools.Launcher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o "$env:RUNNER_TEMP/launcher-bin"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $defs = (Import-PowerShellDataFile tools/launcher/lib/WinToolsBuiltins.psd1).Tools
-          ConvertTo-Json -InputObject @($defs) -Depth 5 | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/launcher-bin/WinTools.Builtins.json"
+          Copy-Item tools/launcher/native/WinTools.Builtins.json "$env:RUNNER_TEMP/launcher-bin/WinTools.Builtins.json"
       - name: Search smoke test
         shell: pwsh
         run: ./tests/search/Smoke-Test.ps1 -Engine "$env:RUNNER_TEMP/search-bin/WinTools.Search.exe"

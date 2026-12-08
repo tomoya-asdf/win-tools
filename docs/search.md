@@ -4,7 +4,7 @@ Win Tools の「ツール検索」は従来どおり登録ツール専用です�
 
 ## 準備
 
-GitHub Releases の `WinTools-win-x64.zip` を展開し、`Start-WinTools.bat` を実行してください。検索エンジンは `bin/WinTools.Search.exe` に同梱されます。Python、.NET SDK、別途の .NET ランタイム、Office は不要です。ソース ZIP には EXE が含まれませんが従来機能は利用できます。Windows x64 向けです。自己完結型 EXE は実行時に必要なネイティブライブラリをユーザーの一時領域へ展開することがあります。
+GitHub Releases の `WinTools-win-x64.zip` を展開し、`Start-WinTools.bat` を実行してください。検索エンジンは `bin/WinTools.Search.exe` に同梱されます。Python、.NET SDK、別途の .NET ランタイム、Office は不要です。ソース ZIP には EXE が含まれないため起動できません。Windows x64 向けです。自己完結型 EXE は実行時に必要なネイティブライブラリをユーザーの一時領域へ展開することがあります。
 
 開発者は GitHub Actions の **Build Win Tools distribution** を手動実行すると Artifacts から配布 ZIP を取得できます。`v*` タグを push するとテスト成功後に Releases に公開します。ローカルビルドを行う場合のみ .NET 10 SDK が必要です。
 
@@ -16,7 +16,7 @@ GitHub Releases の `WinTools-win-x64.zip` を展開し、`Start-WinTools.bat` �
 4. ファイル検索/Grep検索タブに入力すると350msの待機後に非同期検索します。Enterまたは検索ボタンで即座に検索要求します。検索結果を選択するとパス・本文抜粋が表示されます。ダブルクリックで開くほか、親フォルダ、パスコピー、一時保存して開く操作を提供します。
 5. 状態に処理済み件数と `Scanning` / `Ready` / `Incomplete` と最後の状態更新日時が表示されます。空検索でも状態を取得できます。未登録または初回走査前は空です。
 
-詳細フィルターでは拡張子、パス、検索元、サイズ範囲、更新日範囲、ファイル/フォルダを指定できます。名前・パス・更新日時・サイズの昇順/降順はDB側で上限適用前に処理します。一致語を選択行のプレビューで黄色に強調します。
+詳細フィルターでは拡張子、パス、検索元、サイズ範囲、更新日範囲、ファイル/フォルダを指定できます。名前・パス・更新日時・サイズの昇順/降順はDB側で上限適用前に処理します。一致語を選択行のプレビューで黄色に強調します。結果とプレビューの境界をドラッグして高さを調整できます。「条件解除」で詳細フィルターを初期化します。
 
 検索例: `ECU`、`ECU 評価`（AND）、`ECU ext:xlsx`、Grepで `トルク制御 ext:pdf`。ファイル名・パスを部分一致検索し、Grepは抽出単位内の部分一致を検索します。3文字以上はFTS5のtrigram、短い文字列は通常の部分一致で検索します。短い文字列や大量一致は遅くなる場合があります。結果件数には上限があります（既定1000、表示は総ヒット件数ではありません）。
 
@@ -51,5 +51,5 @@ GitHub Releases の `WinTools-win-x64.zip` を展開し、`Start-WinTools.bat` �
 
 ```powershell
 ./tests/search/Smoke-Test.ps1 -Engine ./bin/WinTools.Search.exe
-Invoke-Pester tests/temporary-save/TemporarySave.Tests.ps1
+Start-Process ./bin/WinTools.Launcher.exe -ArgumentList --self-test -Wait -PassThru
 ```

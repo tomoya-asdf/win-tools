@@ -1,0 +1,52 @@
+[
+  {
+    "Name": "フォルダ比較",
+    "Kind": "FolderCompare",
+    "Keywords": "diff compare 差分",
+    "GuiOnly": true
+  },
+  {
+    "Name": "業務イベントログ",
+    "Kind": "WorkLogs",
+    "Keywords": "event log イベント",
+    "GuiOnly": true
+  },
+  {
+    "Name": "フォルダ操作履歴（管理者）",
+    "Kind": "FolderLogs",
+    "GuiOnly": true
+  },
+  {
+    "Name": "一時保存へコピー",
+    "Kind": "TemporaryCopy",
+    "GuiOnly": true
+  },
+  {
+    "Name": "一時保存のコピー品を削除",
+    "Kind": "TemporaryClear",
+    "GuiOnly": true
+  },
+  {
+    "Name": "一時保存の自動リネーム監視を起動",
+    "Kind": "TemporaryWatch",
+    "GuiOnly": true
+  },
+  {
+    "Name": "Win Toolsの実行履歴",
+    "Kind": "ExecutionHistory",
+    "Keywords": "history log 履歴",
+    "GuiOnly": true
+  },
+  {
+    "Name": "クリップボード履歴",
+    "Kind": "ClipboardHistory",
+    "Keywords": "clipboard copy コピー",
+    "GuiOnly": true
+  },
+  {
+    "Name": "ファイル変更監視",
+    "Kind": "FileMonitor",
+    "Keywords": "watch monitor 監視",
+    "GuiOnly": true
+  }
+]

@@ -1,0 +1,48 @@
+namespace WinTools;
+
+// Shared visual language for native launcher, settings and utility dialogs.
+static class NativeUi
+{
+    internal static Color Background(bool dark)=>ColorTranslator.FromHtml(dark?"#171B23":"#F2F5F9");
+    internal static Color Surface(bool dark)=>ColorTranslator.FromHtml(dark?"#242B36":"#FFFFFF");
+    internal static Color Text(bool dark)=>ColorTranslator.FromHtml(dark?"#E8EDF4":"#202B3C");
+    internal static Color Border(bool dark)=>ColorTranslator.FromHtml(dark?"#465267":"#CBD5E1");
+    internal static Color Accent(bool dark)=>ColorTranslator.FromHtml(dark?"#9FC5FF":"#245CA8");
+
+    internal static bool HasOpenCombo(Control control)=>
+        (control is ComboBox box && box.DroppedDown)||control.Controls.Cast<Control>().Any(HasOpenCombo);
+
+    internal static void Apply(Control control,bool dark)
+    {
+        control.ForeColor=Text(dark);
+        control.BackColor=control is TextBoxBase or ListView or ListBox or ComboBox or NumericUpDown or GroupBox?Surface(dark):Background(dark);
+        if(control is Button button){
+            button.FlatStyle=FlatStyle.Flat;button.UseVisualStyleBackColor=false;
+            button.FlatAppearance.BorderColor=Border(dark);button.BackColor=Surface(dark);
+            button.FlatAppearance.MouseOverBackColor=ColorTranslator.FromHtml(dark?"#35445B":"#E1ECFC");
+            if(button.Text is "保存" or "検索" or "開く" or "適用" or "保存（次回起動時に反映）"){
+                button.BackColor=ColorTranslator.FromHtml(dark?"#315D98":"#245CA8");button.ForeColor=Color.White;
+                button.FlatAppearance.MouseOverBackColor=ColorTranslator.FromHtml("#3974BD");
+            }
+        }
+        if(control is ListView list){list.BorderStyle=BorderStyle.FixedSingle;list.FullRowSelect=true;}
+        if(control is TextBox text)text.BorderStyle=BorderStyle.FixedSingle;
+        if(control is RichTextBox rich)rich.BorderStyle=BorderStyle.FixedSingle;
+        if(control is Label label && label.Tag as string=="section")label.ForeColor=Accent(dark);
+        foreach(Control child in control.Controls)Apply(child,dark);
+    }
+    internal static void DrawTab(TabControl tabs,DrawItemEventArgs e,bool dark)
+    {
+        if(e.Index<0||e.Index>=tabs.TabCount)return;
+        var r=e.Bounds;bool selected=e.Index==tabs.SelectedIndex;
+        using var brush=new SolidBrush(selected?Surface(dark):Background(dark));e.Graphics.FillRectangle(brush,r);
+        TextRenderer.DrawText(e.Graphics,tabs.TabPages[e.Index].Text,tabs.Font,r,selected?Accent(dark):Text(dark),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+        if(selected){using var pen=new Pen(Accent(dark),3);e.Graphics.DrawLine(pen,r.Left+4,r.Bottom-3,r.Right-4,r.Bottom-3);}
+        if((e.State&DrawItemState.Focus)!=0)ControlPaint.DrawFocusRectangle(e.Graphics,Rectangle.Inflate(r,-4,-4));
+    }
+    internal static Label Heading(string text)=>new(){Text=text,Tag="section",AutoSize=true,Font=new Font("Yu Gothic UI",11,FontStyle.Bold),Margin=new Padding(3,12,3,5)};
+    internal static void ResponsiveFields(FlowLayoutPanel panel){
+        void Fit(){int width=Math.Max(120,panel.ClientSize.Width-panel.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-12);foreach(Control c in panel.Controls){if(c is TextBox or ListBox)c.Width=width;if(c is Label l)l.MaximumSize=new Size(width,0);}}
+        panel.ClientSizeChanged+=(_,_)=>Fit();panel.ControlAdded+=(_,_)=>Fit();Fit();
+    }
+}
