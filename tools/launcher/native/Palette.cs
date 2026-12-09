@@ -54,8 +54,6 @@ sealed class Palette
     public Palette()
     {
         void Merge(Dictionary<string, object> data) { foreach (var (key, value) in data) values[key] = value; }
-        var defaults = Path.Combine(Program.Root, "WinToolsPalette.json");
-        if (File.Exists(defaults)) Merge(Parse(File.ReadAllText(defaults)));
         var legacy = Path.Combine(Program.UserDir, "WinToolsPalette.psd1");
         if (File.Exists(UserPath))
         {

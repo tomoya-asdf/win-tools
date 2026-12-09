@@ -1,12 +1,12 @@
 [
   {
-    "Name": "ファイル一覧を作成",
+    "Name": "ファイル一覧を取得",
     "Kind": "FileInventory",
     "Keywords": "ファイルリスト Excel xlsx",
     "GuiOnly": true
   },
   {
-    "Name": "Excel シート一覧を作成",
+    "Name": "Excelシート一覧を取得",
     "Kind": "SheetInventory",
     "Keywords": "シートリスト Excel xlsx",
     "GuiOnly": true
@@ -18,13 +18,13 @@
     "GuiOnly": true
   },
   {
-    "Name": "業務イベントログ",
+    "Name": "業務イベントログ取得",
     "Kind": "WorkLogs",
     "Keywords": "event log イベント",
     "GuiOnly": true
   },
   {
-    "Name": "フォルダ操作履歴（管理者）",
+    "Name": "フォルダ操作ログ取得（管理者）",
     "Kind": "FolderLogs",
     "GuiOnly": true
   },

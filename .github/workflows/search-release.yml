@@ -4,7 +4,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
   pull_request:
-    paths: ['tools/search/**', '.github/workflows/search-release.yml', 'tests/search/**', 'tools/launcher/**', 'tests/launcher/**', 'Start-WinTools.bat', 'Build-WinTools.bat', 'WinToolsPalette.json']
+    paths: ['tools/search/**', '.github/workflows/search-release.yml', 'tests/search/**', 'tools/launcher/**', 'tests/launcher/**', 'Build-WinTools.bat', 'WinToolsPalette.json']
 permissions:
   contents: read
 jobs:
@@ -31,12 +31,11 @@ jobs:
       - name: Search smoke test
         shell: pwsh
         run: ./tests/search/Smoke-Test.ps1 -Engine "$env:RUNNER_TEMP/search-bin/WinTools.Search.exe"
-      - name: Package tracked files and engine
+      - name: Package compiled distribution
         shell: pwsh
         run: |
-          git archive --format=zip --output="$env:RUNNER_TEMP/source.zip" HEAD
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Expand-Archive "$env:RUNNER_TEMP/source.zip" "$env:RUNNER_TEMP/dist"
+          New-Item -ItemType Directory "$env:RUNNER_TEMP/dist" -Force | Out-Null
+          Copy-Item LICENSE "$env:RUNNER_TEMP/dist/LICENSE"
           New-Item -ItemType Directory "$env:RUNNER_TEMP/dist/bin" -Force | Out-Null
           Copy-Item "$env:RUNNER_TEMP/search-bin/*" "$env:RUNNER_TEMP/dist/bin" -Recurse
           Copy-Item "$env:RUNNER_TEMP/launcher-bin/*" "$env:RUNNER_TEMP/dist/bin" -Recurse

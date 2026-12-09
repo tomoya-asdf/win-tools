@@ -31,7 +31,7 @@ static class Resident
         {
             // Start only after the old pipe and global mutex have been released.
             using var next = Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false })
-                ?? throw new InvalidOperationException("再起動できませんでした。Start-WinTools.bat から起動してください。");
+                ?? throw new InvalidOperationException("再起動できませんでした。WinTools.Launcher.exe から起動してください。");
         }
         return result;
     }
@@ -85,6 +85,7 @@ static class Resident
         menu.Items.Add("Win Tools を開く", null, (_, _) => Reveal());
         bool exiting = false;
         void Exit() { exiting = true; form.Close(); }
+        form.ExitRequested += Exit;
         using var updater = new ReleaseUpdate(form, tray, Exit);
         var check = menu.Items.Add("アプリの更新を確認", null, async (_, _) => { Reveal(); await updater.Check(true); });
         var exit = menu.Items.Add("終了", null, (_, _) => Exit());

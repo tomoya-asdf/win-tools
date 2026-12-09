@@ -45,4 +45,48 @@ try {
     $done=Get-Content -LiteralPath $progressPath -Raw | ConvertFrom-Json
     if(-not $done.Finished -or $done.Roots[0].State -ne 'Ready' -or $done.Roots[0].Processed -ne 131 -or $done.Roots[0].Committed -ne 131 -or $done.Roots[0].Grep -or $done.Roots[0].Eligible -ne 0 -or $done.Roots[1].State -ne 'Incomplete' -or -not $done.Roots[1].Error){throw 'final progress failed'}
   } finally { if(-not $worker.HasExited){$worker.Kill();$worker.WaitForExit()};$worker.Dispose() }
+
+  # With live monitoring enabled, rename and deletion update the index without starting a new scan.
+  @{fileRoots=@($src);grepRoots=@($src);allowContentCache=$true;scanDelayMs=0;watchChanges=$true;intervalMinutes=60} | ConvertTo-Json | Set-Content (Join-Path $base 'SearchSettings.json') -Encoding utf8
+  function Wait-Condition($check) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+      if (& $check) { return }
+      Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw 'Timed out waiting for index update'
+  }
+  $worker=Start-Process -FilePath $Engine -ArgumentList @('loop','--base',('"{0}"' -f $base)) -PassThru
+  try {
+    Wait-Condition {
+      $snapshot = Get-Content -LiteralPath $progressPath -Raw | ConvertFrom-Json
+      $snapshot.ProcessId -eq $worker.Id -and $snapshot.Finished
+    }
+    $generation=(Get-Content -LiteralPath $progressPath -Raw | ConvertFrom-Json).Started
+    $added = Join-Path $src 'delta-created'
+    New-Item -ItemType Directory $added | Out-Null
+    Set-Content -LiteralPath (Join-Path $added 'delta.txt') -Value 'delta first token' -Encoding utf8
+    Wait-Condition { (Query @{mode='grep';query='first token'}).rows.Count -eq 1 }
+    Set-Content -LiteralPath (Join-Path $added 'delta.txt') -Value 'delta changed token' -Encoding utf8
+    Wait-Condition { (Query @{mode='grep';query='changed token'}).rows.Count -eq 1 }
+    Rename-Item -LiteralPath $added -NewName 'delta-renamed'
+    Wait-Condition {
+      $result = Query @{mode='files';query='delta.txt'}
+      $result.rows.Count -eq 1 -and $result.rows[0].path -match 'delta-renamed'
+    }
+    $renamed = Join-Path $src 'delta-renamed'
+    Remove-Item -LiteralPath (Join-Path $renamed 'delta.txt')
+    Remove-Item -LiteralPath $renamed
+    Wait-Condition { (Query @{mode='grep';query='changed token'}).rows.Count -eq 0 }
+    if ((Get-Content -LiteralPath $progressPath -Raw | ConvertFrom-Json).Started -ne $generation) { throw 'A full scan ran during delta updates' }
+  } finally { if(-not $worker.HasExited){$worker.Kill();$worker.WaitForExit()};$worker.Dispose() }
+
+  $requests = @(
+    (@{mode='files';query='item-'} | ConvertTo-Json -Compress),
+    (@{mode='grep';query='sample';maxBytes=100} | ConvertTo-Json -Compress)
+  )
+  $replies = @($requests | & $Engine serve --base $base | ForEach-Object { ConvertFrom-Json $_ })
+  if ($LASTEXITCODE -ne 0 -or $replies.Count -ne 2 -or $replies[0].rows.Count -ne 130 -or $replies[1].rows.Count -ne 130) {
+    throw 'Persistent query engine failed'
+  }
 } finally { Remove-Item $root -Recurse -Force }

@@ -8,6 +8,7 @@ static class Program
     internal static readonly Stopwatch Startup = Stopwatch.StartNew();
     internal static readonly string Root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
     internal static readonly string UserDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinTools");
+    internal static readonly string UserTools = Path.Combine(UserDir, "Tools");
     internal static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
     internal static readonly Lazy<Icon> AppIcon = new(() => System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? SystemIcons.Application);
     [STAThread] static int Main(string[] args)
@@ -45,20 +46,17 @@ record Tool(string Name,string Kind,string Path,string? Keywords=null,string? Id
 record Builtin(string Name,string Kind,string? Path,string? Keywords,bool GuiOnly=false);
 static class Catalog
 {
-    static bool CIPath(string left,string right) => string.Equals(left,right,StringComparison.OrdinalIgnoreCase);
     static bool Visible(FileSystemInfo f) => (f.Attributes & (FileAttributes.ReparsePoint|FileAttributes.Hidden|FileAttributes.System))==0 && !f.Name.StartsWith('.') && !f.Name.StartsWith("~$");
     public static List<Tool> Read(string? folder)
     {
         var items=new List<Tool>();
-        void Apps(string dir) { if (!Directory.Exists(dir)) return; foreach(var f in new DirectoryInfo(dir).EnumerateFileSystemInfos().Where(Visible).OrderBy(f=>f is not DirectoryInfo).ThenBy(f=>f.Name,StringComparer.OrdinalIgnoreCase)) items.Add(new(f.Name,f is DirectoryInfo?"AppFolder":"UserApp",f.FullName)); }
+        void Apps(string dir) { if (!Directory.Exists(dir)) return; foreach(var f in new DirectoryInfo(dir).EnumerateFileSystemInfos().Where(Visible).OrderBy(f=>f is not DirectoryInfo).ThenBy(f=>f.Name,StringComparer.OrdinalIgnoreCase)) items.Add(new(f.Name,f is DirectoryInfo ? "AppFolder" : f.Extension.Equals(".xltm", StringComparison.OrdinalIgnoreCase) ? "ExcelMacro" : "UserApp",f.FullName)); }
         if(folder!=null) { Apps(folder); return items; }
         var definitions=JsonSerializer.Deserialize<Builtin[]>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"WinTools.Builtins.json")),Program.Json)??[];
         foreach(var b in definitions) { var path=b.GuiOnly?b.Kind:Path.Combine(Program.Root,b.Path??""); items.Add(new(b.Name,b.Kind,path,b.Keywords)); }
-        Apps(Path.Combine(Program.Root,"apps"));
+        Apps(Program.UserTools);
         var custom=Path.Combine(Program.UserDir,"Tools.json");
         if(File.Exists(custom)) { using var doc=JsonDocument.Parse(File.ReadAllText(custom)); if(doc.RootElement.GetProperty("SchemaVersion").GetInt32()==1) foreach(var t in doc.RootElement.GetProperty("Tools").EnumerateArray()) { var entry=t.Deserialize<Tool>(Program.Json); if(entry!=null && Guid.TryParse(entry.Id,out _) && !string.IsNullOrWhiteSpace(entry.Name) && !string.IsNullOrWhiteSpace(entry.Path)) items.Add(entry with {Kind="CustomTool"}); } }
-        var pending=new Stack<string>(); var macro=Path.Combine(Program.Root,"tools","excel-macros"); if(Directory.Exists(macro))pending.Push(macro);
-        while(pending.TryPop(out var dir)) { foreach(var f in new DirectoryInfo(dir).EnumerateFileSystemInfos().Where(Visible)) { if(f.Name.Contains(".local.",StringComparison.OrdinalIgnoreCase)||f.Name.Contains(".secrets.",StringComparison.OrdinalIgnoreCase)||f.Name.Contains(".credentials.",StringComparison.OrdinalIgnoreCase))continue; if(f is DirectoryInfo) { if(!new[]{"data","input","output","local"}.Contains(f.Name,StringComparer.OrdinalIgnoreCase))pending.Push(f.FullName); } else if(!(CIPath(dir,macro) && new[]{"FileInventory.xltm","SheetInventory.xltm"}.Contains(f.Name,StringComparer.OrdinalIgnoreCase)) && new[]{".xlsm",".xlsb",".xlam",".xltm"}.Contains(f.Extension,StringComparer.OrdinalIgnoreCase))items.Add(new(Path.GetRelativePath(macro,f.FullName),"ExcelMacro",f.FullName)); } }
         return items;
     }
 }
@@ -77,10 +75,23 @@ sealed class Launcher : Form, IMessageFilter
     internal bool AlwaysOnTopEnabled => palette.Bool("AlwaysOnTop", false);
     internal event Action? RestartRequested;
     internal Action<string?>? ChangeLaunchHotkey;
+    internal event Action? ExitRequested;
+    internal void RequestExit() => ExitRequested?.Invoke();
     internal void RequestRestart() => RestartRequested?.Invoke();
     internal void HideToTray(){ dismiss.Stop(); Hide(); }
     internal void Reveal(){
-        if(!Visible) Show();
+        if (!Visible)
+        {
+            if (palette.Choice("StartLocation", "Cursor", "Center", "Cursor", "Last") == "Cursor")
+            {
+                var point = Cursor.Position;
+                var area = Screen.FromPoint(point).WorkingArea;
+                if (expanded) ToggleExpanded();
+                Location = new Point(Math.Clamp(point.X, area.Left, Math.Max(area.Left, area.Right - Width)),
+                    Math.Clamp(point.Y, area.Top, Math.Max(area.Top, area.Bottom - Height)));
+            }
+            Show();
+        }
         if(WindowState==FormWindowState.Minimized) WindowState=FormWindowState.Normal;
         var active = OwnedForms.LastOrDefault(f => f.Visible) ?? this;
         active.Activate();
@@ -124,7 +135,7 @@ sealed class Launcher : Form, IMessageFilter
         shell.Controls.Add(heading,0,0);shell.Controls.Add(tabs,0,1);shell.Controls.Add(windowFooter,0,2);Controls.Add(shell);
         heading.DoubleClick+=(_,_)=>ToggleExpanded();
         tabs.HandleCreated+=(_,_)=>FitTabMetrics();tabs.FontChanged+=(_,_)=>FitTabMetrics();tabs.DpiChangedAfterParent+=(_,_)=>FitTabMetrics();
-        input.TextChanged+=(_,_)=>Filter();category.SelectedIndexChanged+=(_,_)=>Filter();list.ItemActivate+=(_,_)=>OpenTool();back.Click+=(_,_)=>{var parent=folder==null?null:Path.GetDirectoryName(folder);folder=string.Equals(parent,Path.Combine(Program.Root,"apps"),StringComparison.OrdinalIgnoreCase)?null:parent;items=[];input.Clear();_=LoadTools();};
+        input.TextChanged+=(_,_)=>Filter();category.SelectedIndexChanged+=(_,_)=>Filter();list.ItemActivate+=(_,_)=>OpenTool();back.Click+=(_,_)=>{var parent=folder==null?null:Path.GetDirectoryName(folder);folder=string.Equals(parent,Program.UserTools,StringComparison.OrdinalIgnoreCase)?null:parent;items=[];input.Clear();_=LoadTools();};
         input.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){OpenTool();e.SuppressKeyPress=true;}else if((e.KeyCode is Keys.Up or Keys.Down) && list.Items.Count>0){int i=list.SelectedIndices.Count>0?list.SelectedIndices[0]:0;i=Math.Clamp(i+(e.KeyCode==Keys.Down?1:-1),0,list.Items.Count-1);list.Items[i].Selected=true;list.Items[i].EnsureVisible();e.SuppressKeyPress=true;}};
         tabs.SelectedIndexChanged+=(_,_)=>InitTab();KeyDown+=(_,e)=>{if(e.Control&&e.KeyCode==Keys.F){if(tabs.SelectedIndex==0)input.Focus();else tabs.SelectedTab?.Controls.OfType<SearchPanel>().FirstOrDefault()?.FocusSearch();e.SuppressKeyPress=true;}};
         Shown+=(_,_)=>{shown=true;if(dragEnabled){Application.AddMessageFilter(this);dragFilterRegistered=true;}FitTabMetrics();input.Focus();if(Environment.GetEnvironmentVariable("WINTOOLS_STARTUP_TRACE")=="1")Debug.WriteLine($"[WinTools startup] Window shown: {Program.Startup.ElapsedMilliseconds} ms");_=LoadTools();};

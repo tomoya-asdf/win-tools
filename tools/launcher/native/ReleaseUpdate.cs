@@ -72,7 +72,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
 
     async Task Offer(Release release, CancellationToken token)
     {
-        if (MessageBox.Show(owner, $"{release.Tag} をダウンロードして再起動しますか？\n再起動すると今回のクリップボード履歴は消去されます。",
+        if (MessageBox.Show(owner, $"{release.Tag} をダウンロードして再起動しますか？",
             "Win Tools の更新", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
         var staging = Path.Combine(Program.Root, ".wintools-update-" + Guid.NewGuid().ToString("N"));

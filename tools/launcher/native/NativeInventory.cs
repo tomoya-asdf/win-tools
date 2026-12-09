@@ -34,7 +34,7 @@ static class NativeInventory
 
     internal static string Show(Launcher owner, bool sheets)
     {
-        string title = sheets ? "Excel シート一覧を作成" : "ファイル一覧を作成";
+        string title = sheets ? "Excelシート一覧を取得" : "ファイル一覧を取得";
         using var dialog = new Form { Text = title, Font = owner.Font, StartPosition = FormStartPosition.CenterParent,
             ClientSize = new Size(690, 480), MinimumSize = new Size(560, 400), MinimizeBox = false };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(12) };

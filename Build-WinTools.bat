@@ -11,7 +11,7 @@ dotnet publish "tools\search\engine\WinTools.Search.csproj" %PUBLISH% -o "%CD%\b
 dotnet publish "tools\launcher\native\WinTools.Launcher.csproj" %PUBLISH% -o "%CD%\bin" || goto :failed
 copy /y "tools\launcher\native\WinTools.Builtins.json" "bin\WinTools.Builtins.json" >nul || goto :failed
 start "" /wait "bin\WinTools.Launcher.exe" --self-test || goto :failed
-echo Build complete. Run Start-WinTools.bat.
+echo Build complete. Run bin\WinTools.Launcher.exe.
 popd
 exit /b 0
 :failed

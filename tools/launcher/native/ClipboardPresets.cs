@@ -127,6 +127,34 @@ sealed class ClipboardPresets : TableLayoutPanel
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception or ArgumentException)
             { MessageBox.Show(form, e.Message, form.Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         }
+        void Move(int delta)
+        {
+            int index = list.SelectedIndex;
+            int target = index + delta;
+            if (index < 0 || target < 0 || target >= items.Count) return;
+            var next = new List<Preset>(items);
+            (next[index], next[target]) = (next[target], next[index]);
+            try
+            {
+                NativeSettings.Atomic(Store, JsonSerializer.Serialize(next));
+                items = next;
+                Refresh(target);
+                RefreshNames();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            { MessageBox.Show(form, e.Message, form.Text); }
+        }
+        var up = Launcher.Button("上へ", () => Move(-1));
+        var down = Launcher.Button("下へ", () => Move(1));
+        void SetMoveButtons()
+        {
+            up.Enabled = list.SelectedIndex > 0;
+            down.Enabled = list.SelectedIndex >= 0 && list.SelectedIndex < items.Count - 1;
+        }
+        list.SelectedIndexChanged += (_, _) => SetMoveButtons();
+        SetMoveButtons();
+        bar.Controls.Add(up);
+        bar.Controls.Add(down);
         bar.Controls.Add(Launcher.Button("追加", () => Apply(0)));
         bar.Controls.Add(Launcher.Button("更新", () => Apply(1)));
         bar.Controls.Add(Launcher.Button("削除", () => Apply(2)));

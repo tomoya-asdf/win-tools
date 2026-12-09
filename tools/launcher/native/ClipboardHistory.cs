@@ -1,4 +1,7 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace WinTools;
 
@@ -11,8 +14,11 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
     readonly TextBox preview = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
     readonly CheckBox capture = new() { Text = "履歴の取得を有効にする", AutoSize = true, Anchor = AnchorStyles.Left };
     readonly System.Windows.Forms.Timer retry = new() { Interval = 60 };
-    readonly Label status = new() { AutoSize = true, Text = "取得は初期状態でオフです。履歴はメモリ内のみ、最大100件です。" };
+    readonly Label status = new() { AutoSize = true, Text = "履歴は最大100件です。" };
     static readonly string CapturePath = Path.Combine(Program.UserDir, "ClipboardCapture.txt");
+    static readonly string Store = Path.Combine(Program.UserDir, "ClipboardHistory.dat");
+    readonly System.Windows.Forms.Timer saveTimer = new() { Interval = 500 };
+    bool dirty, loadFailed;
     readonly Queue<ListViewItem> captured = new();
     sealed record Entry(DateTimeOffset Time, string Text);
     string? last;
@@ -34,7 +40,7 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
         });
         copy.Enabled = false;
         bar.Controls.Add(capture); bar.Controls.Add(copy);
-        bar.Controls.Add(Launcher.Button("履歴を消去", () => { retry.Stop(); last = null; captured.Clear(); list.Items.Clear(); preview.Clear(); copy.Enabled = false; }));
+        bar.Controls.Add(Launcher.Button("履歴を消去", () => { retry.Stop(); last = null; captured.Clear(); list.Items.Clear(); preview.Clear(); copy.Enabled = false; loadFailed = false; dirty = true; Save(); }));
         list.Columns.Add("時刻", 160); list.Columns.Add("コピーしたテキスト", 480);
         new TableSort(list, (item, column) => column == 0 ? ((Entry)item.Tag!).Time : (IComparable?)null).Enable();
         list.ClientSizeChanged += (_, _) => list.Columns[1].Width = Math.Max(100, list.ClientSize.Width - list.Columns[0].Width - SystemInformation.VerticalScrollBarWidth - 4);
@@ -44,6 +50,8 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
         var presets = new ClipboardPresets(owner, text => PresetClipboard.Copy(Handle, text));
         grid.Controls.Add(presets, 1, 2); grid.SetRowSpan(presets, 2);
         page.Controls.Add(grid); owner.Theme(page);
+        Load();
+        saveTimer.Tick += (_, _) => Save();
         retry.Tick += (_, _) => ReadPending();
         CreateHandle(new CreateParams { Parent = new IntPtr(-3) }); // HWND_MESSAGE
         try
@@ -53,6 +61,7 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
                 if (!bool.TryParse(File.ReadAllText(CapturePath), out bool enabled)) throw new InvalidDataException();
                 if (enabled) Start();
             }
+            else Start();
             capture.Checked = listening;
             SetStatus();
         }
@@ -98,8 +107,8 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
         if (!listening) throw new ExternalException("クリップボード履歴の取得を開始できませんでした。");
     }
     void SetStatus() => status.Text = listening
-        ? "取得中。画面を隠しても継続します。履歴はメモリ内のみ、最大100件です。"
-        : "取得停止中。履歴は終了時に消去されます。";
+        ? "取得中。最新100件を暗号化して保存します。"
+        : "取得停止中。保存済みの履歴は引き続き使えます。";
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x031D && listening)
@@ -120,18 +129,65 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
             var text = Clipboard.GetText(TextDataFormat.UnicodeText);
             if (pending != GetClipboardSequenceNumber()) return;
             if (text.Length is 0 or > 65536 || text == last) return;
-            last = text;
-            var entry = new Entry(DateTimeOffset.Now, text);
+            Add(new Entry(DateTimeOffset.Now, text));
+            dirty = true;
+            saveTimer.Stop();
+            saveTimer.Start();
+        }
+        catch (ExternalException) { if (++attempts < 5) retry.Start(); }
+    }
+
+    void Add(Entry entry)
+    {
+            var text = last = entry.Text;
             var row = new ListViewItem(new[] { entry.Time.ToString("MM-dd HH:mm:ss"), text[..Math.Min(120, text.Length)].Replace('\r', ' ').Replace('\n', ' ') }) { Tag = entry };
             captured.Enqueue(row);
             if (list.ListViewItemSorter == null) list.Items.Insert(0, row);
             else list.Items.Add(row);
             if (captured.Count > 100) list.Items.Remove(captured.Dequeue());
             if (list.ListViewItemSorter != null) list.Sort();
+    }
+
+    void Load()
+    {
+        if (!File.Exists(Store)) return;
+        try
+        {
+            if (new FileInfo(Store).Length > 64 * 1024 * 1024) throw new InvalidDataException();
+            var plain = UserDataProtection.Transform(Convert.FromBase64String(File.ReadAllText(Store)), false);
+            try
+            {
+                var entries = JsonSerializer.Deserialize<Entry[]>(plain) ?? [];
+                foreach (var entry in entries.TakeLast(100))
+                    if (entry?.Text is { Length: > 0 and <= 65536 }) Add(entry);
+            }
+            finally { CryptographicOperations.ZeroMemory(plain); }
         }
-        catch (ExternalException) { if (++attempts < 5) retry.Start(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception or JsonException or FormatException or InvalidDataException)
+        { loadFailed = true; }
+    }
+
+    void Save()
+    {
+        saveTimer.Stop();
+        if (!dirty) return;
+        if (loadFailed) { status.Text = "保存済みの履歴を読み込めません。履歴を消去すると保存を再開できます。"; return; }
+        try
+        {
+            if (captured.Count == 0) File.Delete(Store);
+            else
+            {
+                var plain = JsonSerializer.SerializeToUtf8Bytes(captured.Select(row => (Entry)row.Tag!));
+                try { NativeSettings.Atomic(Store, Convert.ToBase64String(UserDataProtection.Transform(plain, true))); }
+                finally { CryptographicOperations.ZeroMemory(plain); }
+            }
+            dirty = false;
+            SetStatus();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception)
+        { status.Text = "クリップボード履歴を保存できませんでした。"; }
     }
 
     void Stop() { retry.Stop(); if (listening) RemoveClipboardFormatListener(Handle); listening = false; }
-    public void Dispose() { Stop(); DestroyHandle(); retry.Dispose(); }
+    public void Dispose() { Stop(); Save(); DestroyHandle(); retry.Dispose(); saveTimer.Dispose(); }
 }

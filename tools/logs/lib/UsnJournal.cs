@@ -138,8 +138,10 @@ namespace WinTools
             return result;
         }
 
-        public static FolderChange[] Read(string drive, DateTime start, DateTime end,
-            int maxEvents, string nameContains)
+        internal readonly record struct Position(ulong Journal, long Next);
+
+        internal static (FolderChange[] Rows, Position Next) Read(string drive, DateTime start, DateTime end,
+            int maxEvents, string nameContains, Position? previous, CancellationToken cancellation)
         {
             if (drive == null || drive.Length != 2 || !Char.IsLetter(drive[0]) || drive[1] != ':')
                 throw new ArgumentException("Use a drive letter such as C:.");
@@ -155,6 +157,12 @@ namespace WinTools
                 ulong journalId = BitConverter.ToUInt64(journal, 0);
                 long cursor = Math.Max(BitConverter.ToInt64(journal, 8), BitConverter.ToInt64(journal, 24));
                 long snapshotEnd = BitConverter.ToInt64(journal, 16);
+                if (previous is Position saved)
+                {
+                    if (saved.Journal != journalId || saved.Next < cursor || saved.Next > snapshotEnd)
+                        throw new IOException("USN ジャーナルが更新されたため、取得を再開してください。");
+                    cursor = saved.Next;
+                }
                 Queue<FolderChange> latest = new Queue<FolderChange>();
                 byte[] buffer = new byte[1024 * 1024];
                 // READ_USN_JOURNAL_DATA_V1: V2 records only, no wait at the tail.
@@ -166,6 +174,7 @@ namespace WinTools
                 // Read up to the initial tail, even if other processes keep writing.
                 while (cursor < snapshotEnd)
                 {
+                    cancellation.ThrowIfCancellationRequested();
                     Array.Copy(BitConverter.GetBytes(cursor), 0, input, 0, 8);
                     if (!DeviceIoControl(volume, ReadJournal, input, input.Length,
                         buffer, buffer.Length, out returned, IntPtr.Zero))
@@ -187,8 +196,8 @@ namespace WinTools
                 Dictionary<ulong, string> parents = new Dictionary<ulong, string>();
                 foreach (FolderChange change in result)
                 {
-                    string parent;
-                    if (!parents.TryGetValue(change.ParentFileId, out parent))
+                    cancellation.ThrowIfCancellationRequested();
+                    if (!parents.TryGetValue(change.ParentFileId, out var parent))
                     {
                         parent = ParentPath(volume, change.ParentFileId);
                         parents.Add(change.ParentFileId, parent);
@@ -197,7 +206,7 @@ namespace WinTools
                     // This is deliberately a hint: ancestors may have been renamed.
                     change.PathHint = parent == null ? null : Path.Combine(parent, change.Name);
                 }
-                return result;
+                return (result, new Position(journalId, snapshotEnd));
             }
         }
     }
