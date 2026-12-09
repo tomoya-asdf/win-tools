@@ -31,7 +31,25 @@ static class NativeSmoke
             var copied=NativeTemporary.Copy(src,Path.Combine(root,"temp"));
             if(File.ReadAllText(copied)!="abc"||!System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(copied),@"^【一時保存】＜\d{14}＞"))return false;
             var again=NativeTemporary.Copy(src,Path.Combine(root,"temp"));
-            return !string.Equals(copied,again,StringComparison.OrdinalIgnoreCase)&&File.Exists(copied)&&File.Exists(again)&&NativeInventory.Smoke(root);
+            return !string.Equals(copied,again,StringComparison.OrdinalIgnoreCase)&&File.Exists(copied)&&File.Exists(again)&&NativeInventory.Smoke(root)&&UpdateRollback(root);
         }finally{if(Directory.Exists(root))Directory.Delete(root,true);}
+    }
+
+    static bool UpdateRollback(string root)
+    {
+        var bin = Directory.CreateDirectory(Path.Combine(root, "bin")).FullName;
+        var stage = Directory.CreateDirectory(Path.Combine(root, "stage")).FullName;
+        var backup = Path.Combine(root, "backup");
+        const string launcher = "WinTools.Launcher.exe";
+        const string search = "WinTools.Search.exe";
+        const string catalog = "WinTools.Builtins.json";
+        foreach (var name in new[] { launcher, search, catalog }) File.WriteAllText(Path.Combine(bin, name), "old");
+        File.WriteAllText(Path.Combine(stage, launcher), "new");
+        try { ReleaseUpdate.ReplaceFiles(bin, stage, backup); return false; }
+        catch (FileNotFoundException) { }
+        if (File.ReadAllText(Path.Combine(bin, launcher)) != "old") return false;
+        foreach (var name in new[] { launcher, search, catalog }) File.WriteAllText(Path.Combine(stage, name), "new");
+        ReleaseUpdate.ReplaceFiles(bin, stage, backup);
+        return new[] { launcher, search, catalog }.All(name => File.ReadAllText(Path.Combine(bin, name)) == "new");
     }
 }

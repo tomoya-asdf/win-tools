@@ -7,7 +7,7 @@ namespace WinTools;
 
 static class Resident
 {
-    const string MutexName = @"Global\WinTools.Launcher.5A953B4E";
+    internal const string MutexName = @"Global\WinTools.Launcher.5A953B4E";
     static readonly string PipeName = "WinTools.Launcher.5A953B4E." + Process.GetCurrentProcess().SessionId;
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
@@ -67,7 +67,7 @@ static class Resident
         using var context = new ApplicationContext();
         using var menu = new ContextMenuStrip();
         using var clipboard = new ClipboardHistory(form, form.ClipboardPage);
-        using var tray = new NotifyIcon { Icon = SystemIcons.Application, Text = "Win Tools", ContextMenuStrip = menu };
+        using var tray = new NotifyIcon { Icon = Program.AppIcon.Value, Text = "Win Tools", ContextMenuStrip = menu };
         using var stop = new CancellationTokenSource();
         _ = form.Handle;
         void Reveal()
@@ -76,17 +76,39 @@ static class Resident
             var active = form.OwnedForms.LastOrDefault(f => f.Visible) ?? form;
             if (!SetForegroundWindow(active.Handle)) FlashWindow(active.Handle, true);
         }
+        using var hotkey = new LaunchHotkey(Reveal);
+        form.ChangeLaunchHotkey = hotkey.Change;
+        string? hotkeyError = null;
+        try { hotkey.Restore(); }
+        catch (Exception e) { hotkeyError = e.Message; }
+
         menu.Items.Add("Win Tools を開く", null, (_, _) => Reveal());
         bool exiting = false;
-        var exit = menu.Items.Add("終了", null, (_, _) => { exiting = true; form.Close(); });
+        void Exit() { exiting = true; form.Close(); }
+        using var updater = new ReleaseUpdate(form, tray, Exit);
+        var check = menu.Items.Add("アプリの更新を確認", null, async (_, _) => { Reveal(); await updater.Check(true); });
+        var exit = menu.Items.Add("終了", null, (_, _) => Exit());
+        using var updateTimer = new System.Windows.Forms.Timer { Interval = 10000 };
+        updateTimer.Tick += async (_, _) =>
+        {
+            updateTimer.Stop();
+            if (hotkeyError != null) tray.ShowBalloonTip(5000, "Win Tools", hotkeyError, ToolTipIcon.Warning);
+            await updater.Check(false);
+            if (!form.IsDisposed)
+            {
+                updateTimer.Interval = (int)TimeSpan.FromHours(6).TotalMilliseconds;
+                updateTimer.Start();
+            }
+        };
         form.RestartRequested += () => { restartRequested = true; exiting = true; form.Close(); };
-        menu.Opening += (_, _) => exit.Enabled = form.Enabled && !form.OwnedForms.Any(f => f.Visible);
+        menu.Opening += (_, _) => check.Enabled = exit.Enabled = form.Enabled && !form.OwnedForms.Any(f => f.Visible);
         form.FormClosing += (_, e) => {
             if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; form.HideToTray(); }
         };
         tray.DoubleClick += (_, _) => Reveal();
         form.FormClosed += (_, _) => context.ExitThread();
         tray.Visible = true;
+        updateTimer.Start();
         var server = Task.Run(() => Listen(form, Reveal, stop.Token));
         try
         {
