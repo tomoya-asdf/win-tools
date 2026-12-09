@@ -9,12 +9,14 @@ static class Program
     internal static readonly string Root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
     internal static readonly string UserDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinTools");
     internal static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+    internal static readonly Lazy<Icon> AppIcon = new(() => System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? SystemIcons.Application);
     [STAThread] static int Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
         Application.AddMessageFilter(new EscapeWindows());
         try
         {
+            if (args is ["--apply-update", _, _, _]) return ReleaseUpdate.Apply(args[1], int.Parse(args[2]), args[3]);
             if (args is ["--self-test"]) return NativeSmoke.Run(Catalog.Read(null)) ? 0 : 2;
             if (args is ["--temporary-copy", _] or ["--temporary-copy", _, "--folder", _])
             {
@@ -74,6 +76,7 @@ sealed class Launcher : Form, IMessageFilter
     internal TabPage ClipboardPage => clipboardPage;
     internal bool AlwaysOnTopEnabled => palette.Bool("AlwaysOnTop", false);
     internal event Action? RestartRequested;
+    internal Action<string?>? ChangeLaunchHotkey;
     internal void RequestRestart() => RestartRequested?.Invoke();
     internal void HideToTray(){ dismiss.Stop(); Hide(); }
     internal void Reveal(){
@@ -92,6 +95,7 @@ sealed class Launcher : Form, IMessageFilter
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam);
     public Launcher()
     {
+        Icon = Program.AppIcon.Value;
         dragEnabled=palette.Bool("DragToMove",true);
         dark=palette.Dark; bg=ColorTranslator.FromHtml(dark?"#20242C":"#F5F7FA"); fg=ColorTranslator.FromHtml(dark?"#F1F3F5":"#20242C"); surface=ColorTranslator.FromHtml(dark?"#2C323D":"#FFFFFF");
         Text="Win Tools"; Font=new Font("Yu Gothic UI",palette.Int("FontSize",10,9,18)); AutoScaleMode=AutoScaleMode.Font; FormBorderStyle=FormBorderStyle.None; ControlBox=false; MinimizeBox=false; MaximizeBox=false; ShowInTaskbar=palette.Bool("ShowInTaskbar",false); TopMost=palette.Bool("AlwaysOnTop",false); Opacity=palette.Int("OpacityPercent",96,50,100)/100d; Padding=new Padding(12); KeyPreview=true; DoubleBuffered=true; SuspendLayout();

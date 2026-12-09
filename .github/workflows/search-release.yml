@@ -23,7 +23,9 @@ jobs:
       - name: Publish native launcher
         shell: pwsh
         run: |
-          dotnet publish tools/launcher/native/WinTools.Launcher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o "$env:RUNNER_TEMP/launcher-bin"
+          $version = @()
+          if ($env:GITHUB_REF -match '^refs/tags/v(\d+\.\d+\.\d+)$') { $version += "-p:Version=$($Matches[1])" }
+          dotnet publish tools/launcher/native/WinTools.Launcher.csproj @version -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o "$env:RUNNER_TEMP/launcher-bin"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item tools/launcher/native/WinTools.Builtins.json "$env:RUNNER_TEMP/launcher-bin/WinTools.Builtins.json"
       - name: Search smoke test

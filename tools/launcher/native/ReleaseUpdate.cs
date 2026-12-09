@@ -1,0 +1,218 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace WinTools;
+
+sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisposable
+{
+    const string Repository = "tomoya-asdf/win-tools";
+    const string AssetName = "WinTools-win-x64.zip";
+    const string LauncherName = "WinTools.Launcher.exe";
+    static readonly Version Current = Assembly.GetExecutingAssembly().GetName().Version!;
+    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(5) };
+    static readonly string[] Files = [LauncherName, "WinTools.Search.exe", "WinTools.Builtins.json"];
+    static readonly string Helper = Path.Combine(Program.UserDir, "WinTools.Updater.exe");
+    readonly CancellationTokenSource stop = new();
+    Release? available;
+    bool busy;
+
+    sealed record Release(string Tag, string Digest)
+    {
+        internal Uri Download => new($"https://github.com/{Repository}/releases/download/{Tag}/{AssetName}");
+    }
+
+    static ReleaseUpdate() => Http.DefaultRequestHeaders.UserAgent.ParseAdd("WinTools/" + Current);
+
+    internal async Task Check(bool interactive)
+    {
+        if (busy) return;
+        busy = true;
+        var token = stop.Token;
+        try
+        {
+            using var response = await Http.GetAsync($"https://api.github.com/repos/{Repository}/releases/latest", token);
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token));
+            var root = json.RootElement;
+            var tag = root.GetProperty("tag_name").GetString() ?? "";
+            available = null;
+            if (tag.StartsWith('v') && Version.TryParse(tag[1..], out var version) &&
+                new Version(version.Major, version.Minor, Math.Max(0, version.Build), Math.Max(0, version.Revision)) > Current)
+            {
+                foreach (var asset in root.GetProperty("assets").EnumerateArray())
+                {
+                    if (asset.GetProperty("name").GetString() != AssetName) continue;
+                    if (asset.TryGetProperty("digest", out var value) && value.GetString() is { } digest &&
+                        digest.StartsWith("sha256:", StringComparison.Ordinal) && digest.Length == 71)
+                        available = new(tag, digest[7..]);
+                    break;
+                }
+                if (available == null) throw new IOException("新しいリリースの配布 ZIP または SHA-256 が見つかりません。");
+            }
+            if (token.IsCancellationRequested) return;
+            if (interactive)
+            {
+                if (available == null) MessageBox.Show(owner, "最新版を使用しています。", "Win Tools");
+                else await Offer(available, token);
+            }
+            else if (available != null)
+                tray.ShowBalloonTip(5000, "Win Tools", $"{available.Tag} を利用できます。通知領域メニューから更新できます。", ToolTipIcon.Info);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception e)
+        {
+            if (interactive && !token.IsCancellationRequested)
+                MessageBox.Show(owner, e.Message, "Win Tools の更新", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally { busy = false; }
+    }
+
+    async Task Offer(Release release, CancellationToken token)
+    {
+        if (MessageBox.Show(owner, $"{release.Tag} をダウンロードして再起動しますか？\n再起動すると今回のクリップボード履歴は消去されます。",
+            "Win Tools の更新", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+        var staging = Path.Combine(Program.Root, ".wintools-update-" + Guid.NewGuid().ToString("N"));
+        bool handedOff = false;
+        try
+        {
+            var bin = Path.Combine(Program.Root, "bin");
+            if (!Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory).Equals(bin, StringComparison.OrdinalIgnoreCase) ||
+                Environment.ProcessPath is not { } source || !Path.GetFileName(source).Equals(LauncherName, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("更新するには配布 ZIP の bin フォルダから起動してください。");
+            tray.ShowBalloonTip(5000, "Win Tools", $"{release.Tag} をダウンロードしています。", ToolTipIcon.Info);
+            await Task.Run(() => Stage(release, staging, token), token);
+            token.ThrowIfCancellationRequested();
+            if (!owner.Enabled || owner.OwnedForms.Any(form => form.Visible))
+                throw new IOException("開いているダイアログを閉じてから再度更新してください。");
+            Directory.CreateDirectory(Program.UserDir);
+            File.Copy(source, Helper, true);
+            var start = new ProcessStartInfo(Helper) { UseShellExecute = false };
+            foreach (var arg in new[] { "--apply-update", staging, Environment.ProcessId.ToString(), release.Tag }) start.ArgumentList.Add(arg);
+            using var process = Process.Start(start) ?? throw new IOException("更新プログラムを起動できません。");
+            handedOff = true;
+            exit();
+        }
+        finally
+        {
+            if (!handedOff) Clean(staging);
+        }
+    }
+
+    static async Task Stage(Release release, string staging, CancellationToken token)
+    {
+        Directory.CreateDirectory(staging);
+        var zip = Path.Combine(staging, AssetName);
+        await using (var download = await Http.GetStreamAsync(release.Download, token))
+        await using (var file = File.Create(zip))
+            await download.CopyToAsync(file, token);
+        await using (var file = File.OpenRead(zip))
+        {
+            if (!Convert.ToHexString(await SHA256.HashDataAsync(file, token)).Equals(release.Digest, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("配布 ZIP の SHA-256 が一致しません。");
+        }
+        var target = Path.Combine(staging, "bin");
+        Directory.CreateDirectory(target);
+        using var archive = ZipFile.OpenRead(zip);
+        foreach (var name in Files)
+        {
+            token.ThrowIfCancellationRequested();
+            var entry = archive.GetEntry("bin/" + name) ?? throw new IOException($"配布 ZIP に {name} がありません。");
+            entry.ExtractToFile(Path.Combine(target, name));
+        }
+        File.Delete(zip);
+    }
+
+    internal static int Apply(string staging, int parentPid, string tag)
+    {
+        const string prefix = ".wintools-update-";
+        staging = Path.GetFullPath(staging);
+        var name = Path.GetFileName(staging);
+        if (!string.Equals(Environment.ProcessPath, Helper, StringComparison.OrdinalIgnoreCase) ||
+            !name.StartsWith(prefix, StringComparison.Ordinal) ||
+            !Guid.TryParseExact(name[prefix.Length..], "N", out _) ||
+            !tag.StartsWith('v') || !Version.TryParse(tag[1..], out _))
+            throw new ArgumentException("更新プログラムの引数が無効です。");
+
+        using var parent = GetParent(parentPid);
+        if (parent != null && !parent.WaitForExit(30000)) throw new IOException("Win Tools が終了しなかったため更新を中止しました。");
+
+        var root = Path.GetDirectoryName(staging)!;
+        var bin = Path.Combine(root, "bin");
+        var source = Path.Combine(staging, "bin");
+        var backup = Path.Combine(staging, "previous-bin");
+        var launcher = Path.Combine(bin, LauncherName);
+        using var gate = new Mutex(false, Resident.MutexName);
+        try { if (!gate.WaitOne(0)) throw new IOException("Win Tools を終了してから再度更新してください。"); }
+        catch (AbandonedMutexException) { }
+
+        ProcessStartInfo StartLauncher() => new(launcher) { UseShellExecute = false, WorkingDirectory = root };
+        try
+        {
+            if (FileVersionInfo.GetVersionInfo(Path.Combine(source, LauncherName)).ProductVersion?.Split('+')[0] != tag[1..])
+                throw new IOException("配布 ZIP のバージョンがリリースと一致しません。");
+            ReplaceFiles(bin, source, backup);
+        }
+        catch (Exception e)
+        {
+            gate.ReleaseMutex();
+            if (e is not AggregateException && File.Exists(launcher))
+            {
+                using var previous = Process.Start(StartLauncher());
+                Clean(staging);
+            }
+            throw;
+        }
+        gate.ReleaseMutex();
+        using var next = Process.Start(StartLauncher()) ?? throw new IOException($"Win Tools を再起動できません。旧版の保存先: {backup}");
+        Clean(staging);
+        return 0;
+    }
+
+    internal static void ReplaceFiles(string bin, string source, string backup)
+    {
+        Directory.CreateDirectory(backup);
+        var replaced = new Stack<string>();
+        try
+        {
+            foreach (var name in Files)
+            {
+                File.Replace(Path.Combine(source, name), Path.Combine(bin, name), Path.Combine(backup, name));
+                replaced.Push(name);
+            }
+        }
+        catch (Exception updateError)
+        {
+            var errors = new List<Exception> { updateError };
+            while (replaced.TryPop(out var name))
+            {
+                try { File.Replace(Path.Combine(backup, name), Path.Combine(bin, name), null); }
+                catch (Exception rollbackError) { errors.Add(rollbackError); }
+            }
+            if (errors.Count > 1) throw new AggregateException($"更新を復元できません。旧版の保存先: {backup}", errors);
+            throw;
+        }
+    }
+
+    static Process? GetParent(int pid)
+    {
+        try { return Process.GetProcessById(pid); }
+        catch (ArgumentException) { return null; }
+    }
+
+    static void Clean(string path)
+    {
+        try { Directory.Delete(path, true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    public void Dispose()
+    {
+        stop.Cancel();
+        stop.Dispose();
+    }
+}
