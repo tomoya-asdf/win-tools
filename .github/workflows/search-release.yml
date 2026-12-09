@@ -38,8 +38,13 @@ jobs:
           Copy-Item LICENSE "$env:RUNNER_TEMP/dist/LICENSE"
           New-Item -ItemType Directory "$env:RUNNER_TEMP/dist/bin" -Force | Out-Null
           Copy-Item "$env:RUNNER_TEMP/search-bin/*" "$env:RUNNER_TEMP/dist/bin" -Recurse
-          Copy-Item "$env:RUNNER_TEMP/launcher-bin/*" "$env:RUNNER_TEMP/dist/bin" -Recurse
-          $smoke = Start-Process -FilePath "$env:RUNNER_TEMP/dist/bin/WinTools.Launcher.exe" -ArgumentList '--self-test' -PassThru -Wait
+          Copy-Item "$env:RUNNER_TEMP/launcher-bin/WinTools.Builtins.json" "$env:RUNNER_TEMP/dist/bin"
+          Copy-Item "$env:RUNNER_TEMP/launcher-bin/WinTools.Launcher.exe" "$env:RUNNER_TEMP/dist"
+          # The v2.4.x updater only reads bin/WinTools.Launcher.exe.
+          if ($env:GITHUB_REF_NAME -eq 'v2.5.0') {
+            Copy-Item "$env:RUNNER_TEMP/dist/WinTools.Launcher.exe" "$env:RUNNER_TEMP/dist/bin"
+          }
+          $smoke = Start-Process -FilePath "$env:RUNNER_TEMP/dist/WinTools.Launcher.exe" -ArgumentList '--self-test' -PassThru -Wait
           if ($smoke.ExitCode -ne 0) { throw "Launcher catalog smoke test failed: $($smoke.ExitCode)" }
           Compress-Archive -Path "$env:RUNNER_TEMP/dist/*" -DestinationPath WinTools-win-x64.zip
       - uses: actions/upload-artifact@v4

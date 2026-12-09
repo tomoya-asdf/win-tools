@@ -9,13 +9,14 @@ namespace WinTools;
 
 static class NativeTools
 {
-    static Form Dialog(Launcher? owner,string title)=>new(){Text=title,Icon=Program.AppIcon.Value,Size=new Size(950,650),StartPosition=owner==null?FormStartPosition.CenterScreen:FormStartPosition.CenterParent,Font=owner?.Font??SystemFonts.MessageBoxFont!,MinimizeBox=owner==null,MinimumSize=new Size(600,400),Padding=new Padding(12)};
-    static void ShowStandalone(Form form)
+    static Form Dialog(Launcher? owner,string title)=>new(){Text=title,Icon=Program.AppIcon.Value,Size=new Size(1120,700),StartPosition=owner==null?FormStartPosition.CenterScreen:FormStartPosition.CenterParent,Font=owner?.Font??SystemFonts.MessageBoxFont!,MinimizeBox=owner==null,MinimumSize=new Size(600,400),Padding=new Padding(12)};
+    internal static void ShowStandalone(Form form)
     {
         var palette = new Palette();
         using var font = new Font(form.Font.FontFamily, palette.Int("FontSize", 10, 9, 18));
         form.Font = font;
         NativeUi.Apply(form, palette.Dark);
+        NativeUi.FitToScreen(form);
         Application.Run(form);
     }
     static bool IsAdministrator()
@@ -40,6 +41,9 @@ static class NativeTools
         {
             case "--work-logs": Events(); break;
             case "--file-monitor": Monitor(); break;
+            case "--file-inventory": NativeInventory.Show(false); break;
+            case "--sheet-inventory": NativeInventory.Show(true); break;
+            case "--ocr": NativeOcr.Show(); break;
             case "--folder-logs":
                 if (!IsAdministrator()) return LaunchStandalone(argument, true) == "Launched" ? 0 : 1;
                 FolderLogs(); break;
@@ -51,7 +55,7 @@ static class NativeTools
     static ListView List(Form d,params string[] columns){var list=new ListView{Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false};foreach(var c in columns)list.Columns.Add(c,Math.Max(100,820/columns.Length));d.Controls.Add(list);list.BringToFront();return list;}
     static void Row(ListView list,object? tag,params string[] values){var r=new ListViewItem(values){Tag=tag};list.Items.Add(r);}
     static void Button(FlowLayoutPanel bar,string text,Action action)=>bar.Controls.Add(Launcher.Button(text,()=>{try{action();}catch(Exception e){MessageBox.Show(bar.FindForm(),e.Message,"Win Tools");}}));
-    static void Detail(Form owner,string text){using var d=new Form{Text="詳細",Size=new Size(800,500),StartPosition=FormStartPosition.CenterParent};d.Controls.Add(new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,Text=text});d.ShowDialog(owner);}
+    static void Detail(Form owner,string text){using var d=new Form{Text="詳細",Size=new Size(880,560),StartPosition=FormStartPosition.CenterParent};d.Controls.Add(new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,Text=text});NativeUi.FitToScreen(d,owner);d.ShowDialog(owner);}
     static string? Ask(Launcher owner,string title,string initial,bool folder=false){using var d=new Form{Text=title,Size=new Size(650,160),StartPosition=FormStartPosition.CenterParent};var p=Bar(d);var t=new TextBox{Width=480,Text=initial};p.Controls.Add(t);Button(p,"参照",()=>{if(folder){using var x=new FolderBrowserDialog();if(x.ShowDialog(d)==DialogResult.OK)t.Text=x.SelectedPath;}else{using var x=new OpenFileDialog();if(x.ShowDialog(d)==DialogResult.OK)t.Text=x.FileName;}});var ok=Launcher.Button("OK",()=>d.DialogResult=DialogResult.OK);p.Controls.Add(ok);d.AcceptButton=ok;owner.Theme(d);return d.ShowDialog(owner)==DialogResult.OK?t.Text.Trim():null;}
     internal static string Run(Launcher owner,Tool t)
     {
@@ -61,9 +65,11 @@ static class NativeTools
             case "FolderLogs": return LaunchStandalone("--folder-logs", !IsAdministrator());
             case "TemporaryCopy": var source=Ask(owner,"コピーするファイル・フォルダ（パス入力可）","");if(string.IsNullOrEmpty(source))return "Cancelled";var target=Ask(owner,"一時保存先",NativeSetup.CopyFolder(),true);if(string.IsNullOrEmpty(target))return "Cancelled";Program.Open(NativeTemporary.Copy(source,target));return "Launched";
             case "TemporaryClear": return NativeTemporary.Clear(NativeSetup.CopyFolder(),owner) ? "Succeeded" : "Cancelled";
-            case "FileInventory": return NativeInventory.Show(owner,false);
-            case "SheetInventory": return NativeInventory.Show(owner,true);
+            case "FileInventory": return LaunchStandalone("--file-inventory");
+            case "SheetInventory": return LaunchStandalone("--sheet-inventory");
             case "FileMonitor": return LaunchStandalone("--file-monitor");
+            case "Workspace": Workspaces.Run(owner, t.Path); return "Launched";
+            case "Ocr": return LaunchStandalone("--ocr");
             case "ExcelMacro": case "UserApp": case "CustomTool":
                 if(t.Kind=="CustomTool"&&Uri.TryCreate(t.Path,UriKind.Absolute,out var uri)&&(uri.Scheme is "http" or "https")){Program.Open(t.Path);return "Launched";}
                 if(!Path.IsPathFullyQualified(t.Path)||(!File.Exists(t.Path)&&!Directory.Exists(t.Path)))throw new FileNotFoundException(t.Path);
@@ -72,7 +78,7 @@ static class NativeTools
             default: throw new NotSupportedException(t.Kind);
         }return "Succeeded";
     }
-    internal static void Record(Tool t,DateTimeOffset started,string status,string? error){var dir=Path.Combine(Program.UserDir,"History");Directory.CreateDirectory(dir);var path=Path.Combine(dir,DateTime.Now.ToString("yyyy-MM")+".history.jsonl");var now=DateTimeOffset.Now;var line=JsonSerializer.Serialize(new{SchemaVersion=1,Id=Guid.NewGuid().ToString("N"),StartTime=started.ToString("o"),EndTime=now.ToString("o"),Name=t.Name,Kind=t.Kind,ToolPath=t.Path,Status=status,DurationMs=(long)(now-started).TotalMilliseconds,Error=error});for(int i=0;;i++){try{using var fs=new FileStream(path,FileMode.Append,FileAccess.Write,FileShare.Read);using var writer=new StreamWriter(fs);writer.WriteLine(line);return;}catch(IOException) when(i<4){Thread.Sleep(50);}}}
+    internal static void Record(Tool t,DateTimeOffset started,string status,string? error){var dir=Path.Combine(Program.UserDir,"History");Directory.CreateDirectory(dir);var path=Path.Combine(dir,DateTime.Now.ToString("yyyy-MM")+".history.jsonl");var now=DateTimeOffset.Now;var line=JsonSerializer.Serialize(new{SchemaVersion=1,Id=Guid.NewGuid().ToString("N"),StartTime=started.ToString("o"),EndTime=now.ToString("o"),Name=t.Name,Kind=t.Kind,ToolPath=t.Path,ToolId=t.Id,Status=status,DurationMs=(long)(now-started).TotalMilliseconds,Error=error});for(int i=0;;i++){try{using var fs=new FileStream(path,FileMode.Append,FileAccess.Write,FileShare.Read);using var writer=new StreamWriter(fs);writer.WriteLine(line);return;}catch(IOException) when(i<4){Thread.Sleep(50);}}}
     sealed class CaptureLog
     {
         readonly Queue<string[]> rows = new();
@@ -149,10 +155,12 @@ static class NativeTools
             if (queue.Count >= 10000) { Interlocked.Increment(ref dropped); return; }
             queue.Enqueue([DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss.fff zzz"),operation,path,oldPath]);
         }
-        var start = new Button { Text="開始",AutoSize=true };
-        var stop = new Button { Text="停止",AutoSize=true,Enabled=false };
+        var start = Launcher.Button("開始");
+        var stop = Launcher.Button("停止");
         bar.Controls.AddRange([start,stop]);
         var log = new CaptureLog(dialog,bar,"時刻","操作","パス","変更前のパス");
+        var stateLabel = new Label { AutoSize = true, Padding = new Padding(5,8,0,0) };
+        bar.Controls.Add(stateLabel);
         void Flush(int limit)
         {
             var batch = new List<string[]>();
@@ -163,9 +171,13 @@ static class NativeTools
         }
         void SetRunning(bool state)
         {
-            start.Enabled = folder.Enabled = browse.Enabled = sub.Enabled = !state;
+            start.Enabled = !state && Directory.Exists(folder.Text);
+            folder.Enabled = browse.Enabled = sub.Enabled = !state;
             stop.Enabled = state;
+            stateLabel.Text = state ? "監視中" : "停止中";
         }
+        folder.TextChanged += (_,_) => SetRunning(watcher != null);
+        SetRunning(false);
         start.Click += (_,_) =>
         {
             FileSystemWatcher? next = null;
@@ -198,6 +210,12 @@ static class NativeTools
             SetRunning(false);
         };
         timer.Tick += (_,_)=>Flush(500);
+        dialog.Load += (_, _) =>
+        {
+            var dark = new Palette().Dark;
+            NativeUi.StyleMonitorButton(start, dark);
+            NativeUi.StyleMonitorButton(stop, dark);
+        };
         try { ShowStandalone(dialog); }
         finally { watcher?.Dispose(); }
     }

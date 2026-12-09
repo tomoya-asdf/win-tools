@@ -96,26 +96,62 @@ static class ExecutionHistoryPanel
         var records = new List<Entry>();
         var directory = Path.Combine(Program.UserDir, "History");
         if (!Directory.Exists(directory)) return records;
-        foreach (var file in Directory.EnumerateFiles(directory, "*.history.jsonl").OrderDescending(StringComparer.Ordinal))
+        foreach (var file in HistoryFiles(directory))
         {
             var tail = new Queue<Entry>();
-            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream);
-            while (reader.ReadLine() is { } line)
+            foreach (var entry in Entries(file))
             {
-                try
-                {
-                    using var document = JsonDocument.Parse(line);
-                    if (document.RootElement.ValueKind != JsonValueKind.Object) continue;
-                    tail.Enqueue(new Entry(document.RootElement.Clone()));
-                    if (tail.Count > Limit) tail.Dequeue();
-                }
-                catch (JsonException) { /* A partial or invalid record does not hide the rest. */ }
+                tail.Enqueue(entry);
+                if (tail.Count > Limit) tail.Dequeue();
             }
             records.AddRange(tail.Reverse().Take(Limit - records.Count));
             if (records.Count == Limit) break;
         }
         return records;
+    }
+
+    static IEnumerable<string> HistoryFiles(string directory) =>
+        Directory.EnumerateFiles(directory, "*.history.jsonl").OrderDescending(StringComparer.Ordinal);
+
+    static IEnumerable<Entry> Entries(string file)
+    {
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        while (reader.ReadLine() is { } line)
+        {
+            Entry? entry = null;
+            try
+            {
+                using var document = JsonDocument.Parse(line);
+                if (document.RootElement.ValueKind == JsonValueKind.Object) entry = new Entry(document.RootElement.Clone());
+            }
+            catch (JsonException) { /* A partial record does not hide the rest. */ }
+            if (entry != null) yield return entry;
+        }
+    }
+
+    internal static string HistoryKey(Tool tool) => Guid.TryParse(tool.Id, out var id)
+        ? tool.Kind + "\0" + id.ToString()
+        : LegacyKey(tool.Kind, tool.Path, tool.Name);
+
+    internal static string LegacyKey(string kind, string path, string name) =>
+        kind + "\0" + path + (kind == "CustomTool" ? "\0" + name : "");
+
+    internal static Dictionary<string, DateTimeOffset> Latest()
+    {
+        var latest = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
+        var directory = Path.Combine(Program.UserDir, "History");
+        if (!Directory.Exists(directory)) return latest;
+        foreach (var file in HistoryFiles(directory))
+        foreach (var entry in Entries(file))
+        {
+            if (entry.Start is not { } start) continue;
+            string kind = entry.Get("Kind");
+            string key = Guid.TryParse(entry.Get("ToolId"), out var id) ? kind + "\0" + id.ToString()
+                : LegacyKey(kind, entry.Get("ToolPath"), entry.Get("Name"));
+            if (!latest.TryGetValue(key, out var previous) || start > previous) latest[key] = start;
+        }
+        return latest;
     }
 
     static string Escape(string value)

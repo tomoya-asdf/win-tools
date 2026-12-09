@@ -10,5 +10,6 @@
   "WindowHeight": 800,
   "FontSize": 10,
   "CloseOnDeactivate": false,
-  "ShowInTaskbar": false
+  "ShowInTaskbar": false,
+  "TemporaryRetentionDays": 7
 }

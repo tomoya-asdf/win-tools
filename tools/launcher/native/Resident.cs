@@ -87,9 +87,30 @@ static class Resident
         void Exit() { exiting = true; form.Close(); }
         form.ExitRequested += Exit;
         using var updater = new ReleaseUpdate(form, tray, Exit);
+        form.CheckForUpdates = () => updater.Check(true);
         var check = menu.Items.Add("アプリの更新を確認", null, async (_, _) => { Reveal(); await updater.Check(true); });
         var exit = menu.Items.Add("終了", null, (_, _) => Exit());
         using var updateTimer = new System.Windows.Forms.Timer { Interval = 10000 };
+        using var expiryTimer = new System.Windows.Forms.Timer { Interval = 60 * 60 * 1000 };
+        bool expiring = false;
+        async void ExpireCopies()
+        {
+            if (expiring) return;
+            expiring = true;
+            try
+            {
+                var errors = await Task.Run(() =>
+                {
+                    int days = new Palette().Int("TemporaryRetentionDays", NativeTemporary.DefaultRetentionDays, 1, NativeTemporary.MaxRetentionDays);
+                    return NativeTemporary.DeleteCopies(null, DateTimeOffset.UtcNow.AddDays(-days));
+                });
+                foreach (var error in errors) Trace.WriteLine(error);
+            }
+            catch (Exception e) { Trace.WriteLine(e.Message); }
+            finally { expiring = false; }
+        }
+        form.RefreshTemporaryCopies = ExpireCopies;
+        expiryTimer.Tick += (_, _) => ExpireCopies();
         updateTimer.Tick += async (_, _) =>
         {
             updateTimer.Stop();
@@ -110,6 +131,8 @@ static class Resident
         form.FormClosed += (_, _) => context.ExitThread();
         tray.Visible = true;
         updateTimer.Start();
+        expiryTimer.Start();
+        ExpireCopies();
         var server = Task.Run(() => Listen(form, Reveal, stop.Token));
         try
         {

@@ -44,7 +44,7 @@ sealed class SearchPanel : UserControl
 
     Process StartQueryEngine()
     {
-        var exe = Path.Combine(AppContext.BaseDirectory, "WinTools.Search.exe");
+        var exe = Program.SearchEngine;
         if (!File.Exists(exe)) throw new FileNotFoundException("検索エンジンがありません。配布用 ZIP を使用してください。");
         var start = new ProcessStartInfo(exe)
         {

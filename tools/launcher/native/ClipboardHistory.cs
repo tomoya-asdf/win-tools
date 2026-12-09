@@ -11,19 +11,24 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
     [DllImport("user32.dll")] static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
     readonly ListView list = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
-    readonly TextBox preview = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
+    readonly RichTextBox preview = new() { Dock = DockStyle.Fill, ReadOnly = true, ScrollBars = RichTextBoxScrollBars.Vertical, DetectUrls = false };
     readonly CheckBox capture = new() { Text = "履歴の取得を有効にする", AutoSize = true, Anchor = AnchorStyles.Left };
     readonly System.Windows.Forms.Timer retry = new() { Interval = 60 };
     readonly Label status = new() { AutoSize = true, Text = "履歴は最大100件です。" };
     static readonly string CapturePath = Path.Combine(Program.UserDir, "ClipboardCapture.txt");
     static readonly string Store = Path.Combine(Program.UserDir, "ClipboardHistory.dat");
+    static readonly string RetentionPath = Path.Combine(Program.UserDir, "ClipboardRetentionDays.txt");
+    const int DefaultRetentionDays = 30;
+    const int MaxRetentionDays = 365;
     readonly System.Windows.Forms.Timer saveTimer = new() { Interval = 500 };
+    readonly System.Windows.Forms.Timer expiryTimer = new() { Interval = 60_000 };
     bool dirty, loadFailed;
     readonly Queue<ListViewItem> captured = new();
     sealed record Entry(DateTimeOffset Time, string Text);
     string? last;
     uint pending, ignored;
     int attempts;
+    int retentionDays = DefaultRetentionDays;
     bool listening, changingCapture;
 
     internal ClipboardHistory(Launcher owner, TabPage page)
@@ -41,6 +46,28 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
         copy.Enabled = false;
         bar.Controls.Add(capture); bar.Controls.Add(copy);
         bar.Controls.Add(Launcher.Button("履歴を消去", () => { retry.Stop(); last = null; captured.Clear(); list.Items.Clear(); preview.Clear(); copy.Enabled = false; loadFailed = false; dirty = true; Save(); }));
+        try
+        {
+            if (File.Exists(RetentionPath) && int.TryParse(File.ReadAllText(RetentionPath), out int saved) &&
+                saved is >= 1 and <= MaxRetentionDays) retentionDays = saved;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { System.Diagnostics.Trace.WriteLine(e.Message); }
+        var days = new NumericUpDown { Minimum = 1, Maximum = MaxRetentionDays, Value = retentionDays, Width = 70, Anchor = AnchorStyles.Left };
+        bar.Controls.Add(new Label { Text = "保存期間（日）", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(12, 3, 3, 3) });
+        bar.Controls.Add(days);
+        bar.Controls.Add(Launcher.Button("適用", () =>
+        {
+            try
+            {
+                NativeSettings.Atomic(RetentionPath, days.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                retentionDays = (int)days.Value;
+                Expire();
+                SetStatus();
+                Save();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            { status.Text = "保存期間を変更できませんでした。"; }
+        }));
         list.Columns.Add("時刻", 160); list.Columns.Add("コピーしたテキスト", 480);
         new TableSort(list, (item, column) => column == 0 ? ((Entry)item.Tag!).Time : (IComparable?)null).Enable();
         list.ClientSizeChanged += (_, _) => list.Columns[1].Width = Math.Max(100, list.ClientSize.Width - list.Columns[0].Width - SystemInformation.VerticalScrollBarWidth - 4);
@@ -52,6 +79,8 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
         page.Controls.Add(grid); owner.Theme(page);
         Load();
         saveTimer.Tick += (_, _) => Save();
+        expiryTimer.Tick += (_, _) => { Expire(); Save(); };
+        expiryTimer.Start();
         retry.Tick += (_, _) => ReadPending();
         CreateHandle(new CreateParams { Parent = new IntPtr(-3) }); // HWND_MESSAGE
         try
@@ -67,6 +96,8 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ExternalException)
         { status.Text = "履歴の設定を復元できませんでした。取得はオフです。"; }
+        Expire();
+        Save();
         capture.CheckedChanged += (_, _) => {
             if (changingCapture) return;
             bool previous = listening;
@@ -106,9 +137,20 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
         listening = AddClipboardFormatListener(Handle);
         if (!listening) throw new ExternalException("クリップボード履歴の取得を開始できませんでした。");
     }
-    void SetStatus() => status.Text = listening
-        ? "取得中。最新100件を暗号化して保存します。"
-        : "取得停止中。保存済みの履歴は引き続き使えます。";
+    void SetStatus() => status.Text = (listening ? "取得中" : "取得停止中") + $"　保存期間 {retentionDays} 日・最大 100 件（暗号化）";
+
+    void Expire()
+    {
+        var cutoff = DateTimeOffset.UtcNow.AddDays(-retentionDays);
+        int count = captured.Count;
+        for (int i = 0; i < count; i++)
+        {
+            var item = captured.Dequeue();
+            if (((Entry)item.Tag!).Time > cutoff) captured.Enqueue(item);
+            else { list.Items.Remove(item); dirty = true; }
+        }
+        last = (captured.LastOrDefault()?.Tag as Entry)?.Text;
+    }
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x031D && listening)
@@ -126,6 +168,7 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
         try
         {
             if (PresetClipboard.Excluded) return;
+            Expire();
             var text = Clipboard.GetText(TextDataFormat.UnicodeText);
             if (pending != GetClipboardSequenceNumber()) return;
             if (text.Length is 0 or > 65536 || text == last) return;
@@ -189,5 +232,5 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
     }
 
     void Stop() { retry.Stop(); if (listening) RemoveClipboardFormatListener(Handle); listening = false; }
-    public void Dispose() { Stop(); Save(); DestroyHandle(); retry.Dispose(); saveTimer.Dispose(); }
+    public void Dispose() { Stop(); expiryTimer.Dispose(); Save(); DestroyHandle(); retry.Dispose(); saveTimer.Dispose(); }
 }

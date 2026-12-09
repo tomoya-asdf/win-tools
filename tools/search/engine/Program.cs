@@ -19,7 +19,7 @@ record Settings {
  public int maxResults {get;init;}=1000;
  public bool watchChanges {get;init;}=true;
  public string[] excludeDirectories {get;init;}=[".git","node_modules","$RECYCLE.BIN","System Volume Information"];
- public string[] extensions {get;init;}=Extract.TextExt.Concat(Extract.OfficeExt).Append(".pdf").ToArray();
+ public string[] extensions {get;init;}=Extract.TextExt.Concat(Extract.OfficeExt).Append(".pdf").Concat(DocumentOcr.ImageExtensions).ToArray();
 }
 record Request(string mode,string query,string? extension,string? path,string? source,string? kind,long? minBytes,long? maxBytes,long? modifiedAfter,long? modifiedBefore,string? sort,bool descending);
 static class Program {
@@ -78,8 +78,11 @@ static class Program {
    else if (generation != 0)
     Exec(db, "UPDATE files SET seen=$p0 WHERE id=$p1", generation, id);
   }
-  bool extracted = old != null && (long)old["extracted"]! != 0;
-  if (old != null && (changed || !eligible && (extracted || !string.IsNullOrEmpty((string?)old["error"]))))
+  int extractionVersion = extension == ".pdf" ? 2 : 1;
+  long previousExtraction = old == null ? 0 : (long)old["extracted"]!;
+  bool extracted = previousExtraction == extractionVersion;
+  if (old != null && (changed || previousExtraction != 0 && (!eligible || !extracted) ||
+      (!eligible || !extracted) && !string.IsNullOrEmpty((string?)old["error"])))
   {
    Exec(db, "DELETE FROM chunks WHERE file_id=$p0", id);
    Exec(db, "UPDATE files SET extracted=0,error='' WHERE id=$p0", id);
@@ -88,15 +91,17 @@ static class Program {
   try
   {
    int total = 0;
-   foreach (var (location,text) in Extract.Read(item.FullName,extension))
+   string? ocrError = null;
+   foreach (var (location,text) in Extract.Read(item.FullName, extension, message => ocrError ??= message))
    {
-    var body = text[..Math.Min(text.Length, 2_000_000 - total)];
+    var body = text[..Math.Min(text.Length, DocumentOcr.MaxTextLength - total)];
     if (!string.IsNullOrWhiteSpace(body)) Exec(db, "INSERT INTO chunks(file_id,location,body) VALUES($p0,$p1,$p2)", id, location, body);
     total += body.Length;
-    if (total >= 2_000_000) break;
+    if (total >= DocumentOcr.MaxTextLength) break;
    }
-   Exec(db, "UPDATE files SET extracted=1,error=$p0 WHERE id=$p1", total >= 2_000_000 ? "Text limit reached" : "", id);
-   return (true, true, true);
+   Exec(db, "UPDATE files SET extracted=$p0,error=$p1 WHERE id=$p2", ocrError == null ? extractionVersion : 0,
+    ocrError ?? (total >= DocumentOcr.MaxTextLength ? "Text limit reached" : ""), id);
+   return (true, ocrError == null, true);
   }
   catch (Exception e)
   {
@@ -277,5 +282,64 @@ static class Program {
  }
 
  static void CleanRequests(){var dir=P("requests");if(!Directory.Exists(dir))return;foreach(var f in Directory.EnumerateFiles(dir,"*.json")){try{if(File.GetLastWriteTimeUtc(f)<DateTime.UtcNow.AddDays(-1))File.Delete(f);}catch(IOException){}catch(UnauthorizedAccessException){}}}
- static int Main(string[] a){Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);string? output=null;try{if(a.Length==0)throw new ArgumentException("Command required");string? Opt(string k){int i=Array.IndexOf(a,k);return i>=0&&i+1<a.Length?a[i+1]:null;}output=Opt("--output");BaseDir=Path.GetFullPath(Opt("--base")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinTools","search"));Directory.CreateDirectory(BaseDir);object result=new{ok=true};if(a[0] is "scan" or "loop" or "purge"){using var worker=new FileStream(P("worker.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);if(a[0]=="loop")Loop();else if(a[0]=="purge"){using var db=Open();Exec(db,"DELETE FROM files; DELETE FROM states; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");File.Delete(P(ScanProgress.FileName));}else{File.Delete(P("refresh.request"));CleanRequests();using var db=Open();Scan(db,Config());}}else if(a[0]=="serve"){Serve();}else if(a[0]=="query"){using var db=OpenQuery();result=Query(db,Config(),JsonSerializer.Deserialize<Request>(File.ReadAllText(Opt("--request")!))??throw new InvalidDataException("Request required"));}else throw new ArgumentException("Unknown command");if(output!=null)File.WriteAllText(output,JsonSerializer.Serialize(result));return 0;}catch(Exception e){if(output!=null)File.WriteAllText(output,JsonSerializer.Serialize(new{error=e.Message}));else Console.Error.WriteLine(e.Message);return 1;}}
+ static int Main(string[] a)
+ {
+  Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+  if (a is ["ocr", var path])
+  {
+   Console.OutputEncoding = new UTF8Encoding(false);
+   try
+   {
+    string? warning = null;
+    var text = DocumentOcr.ToText(Path.GetFullPath(path), message => warning ??= message);
+    if (warning != null) Console.Error.WriteLine(warning);
+    Console.Write(text);
+    return warning != null && text.Length == 0 ? 1 : 0;
+   }
+   catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
+  }
+  string? output=null;
+  try
+  {
+   if(a.Length==0)throw new ArgumentException("Command required");
+   string? Opt(string k){int i=Array.IndexOf(a,k);return i>=0&&i+1<a.Length?a[i+1]:null;}
+   output=Opt("--output");
+   BaseDir=Path.GetFullPath(Opt("--base")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinTools","search"));
+   Directory.CreateDirectory(BaseDir);
+   object result=new{ok=true};
+   if(a[0] is "scan" or "loop" or "purge")
+   {
+    using var worker=new FileStream(P("worker.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+    if(a[0]=="loop")Loop();
+    else if(a[0]=="purge")
+    {
+     using var db=Open();
+     Exec(db,"DELETE FROM files; DELETE FROM states; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");
+     File.Delete(P(ScanProgress.FileName));
+    }
+    else
+    {
+     File.Delete(P("refresh.request"));
+     CleanRequests();
+     using var db=Open();
+     Scan(db,Config());
+    }
+   }
+   else if(a[0]=="serve")Serve();
+   else if(a[0]=="query")
+   {
+    using var db=OpenQuery();
+    result=Query(db,Config(),JsonSerializer.Deserialize<Request>(File.ReadAllText(Opt("--request")!))??throw new InvalidDataException("Request required"));
+   }
+   else throw new ArgumentException("Unknown command");
+   if(output!=null)File.WriteAllText(output,JsonSerializer.Serialize(result));
+   return 0;
+  }
+  catch(Exception e)
+  {
+   if(output!=null)File.WriteAllText(output,JsonSerializer.Serialize(new{error=e.Message}));
+   else Console.Error.WriteLine(e.Message);
+   return 1;
+  }
+ }
 }

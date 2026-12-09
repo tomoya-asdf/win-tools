@@ -32,11 +32,11 @@ static class NativeInventory
     static string[] Headers(bool sheets) => sheets ? ["No", "ブック名", "相対パス", "フルパス", "シート順", "シート名", "種類", "表示状態", "相対フォルダ"] :
         ["No", "ファイル名", "拡張子", "相対フォルダ", "相対パス", "フルパス", "サイズ (byte)", "更新日時"];
 
-    internal static string Show(Launcher owner, bool sheets)
+    internal static void Show(bool sheets)
     {
         string title = sheets ? "Excelシート一覧を取得" : "ファイル一覧を取得";
-        using var dialog = new Form { Text = title, Font = owner.Font, StartPosition = FormStartPosition.CenterParent,
-            ClientSize = new Size(690, 480), MinimumSize = new Size(560, 400), MinimizeBox = false };
+        using var dialog = new Form { Text = title, Icon = Program.AppIcon.Value, StartPosition = FormStartPosition.CenterScreen,
+            ClientSize = new Size(850, 590), MinimumSize = new Size(560, 400) };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(12) };
         layout.RowStyles.Add(new(SizeType.Percent, 100)); layout.RowStyles.Add(new(SizeType.AutoSize)); layout.RowStyles.Add(new(SizeType.AutoSize));
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
@@ -63,21 +63,9 @@ static class NativeInventory
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
         layout.Controls.Add(actions, 0, 2);
         CancellationTokenSource? active = null;
-        string outcome = "Cancelled";
         var close = Launcher.Button("閉じる", () => { if (active == null) dialog.Close(); else active.Cancel(); });
-        string? savedPath = null;
-        var open = Launcher.Button("結果を開く", () => {
-            try
-            {
-                if (savedPath == null) return;
-                Program.Open(savedPath);
-                if (owner.AlwaysOnTopEnabled) { dialog.Close(); owner.HideToTray(); }
-            }
-            catch (Exception e) { MessageBox.Show(dialog, e.Message); }
-        });
-        open.Enabled = false;
         Button run = null!;
-        run = Launcher.Button("3. 結果を確認", async () => {
+        run = Launcher.Button("実行", async () => {
             string? stage = null;
             try
             {
@@ -91,7 +79,7 @@ static class NativeInventory
                     throw new ArgumentException("対応する Excel ファイルを選択してください。旧形式はチェックをオンにしてください。");
                 var filters = new Filters(Pattern(name.Text), Pattern(folder.Text), Pattern(exclude.Text), Pattern(extra.Text));
                 using var cts = new CancellationTokenSource(); active = cts;
-                panel.Enabled = run.Enabled = open.Enabled = false; close.Text = "中止";
+                panel.Enabled = run.Enabled = false; close.Text = "中止";
                 var progress = new Progress<string>(message => { if (!dialog.IsDisposed && active == cts) status.Text = message; });
                 stage = Path.Combine(Program.UserDir, ".wintools-" + Guid.NewGuid().ToString("N") + ".tmp");
                 Directory.CreateDirectory(Program.UserDir);
@@ -99,34 +87,31 @@ static class NativeInventory
                 var result = await OnSta(() => Build(target, stage!, sheets, includeLegacy, filters, progress, cts.Token, preview));
                 cts.Token.ThrowIfCancellationRequested();
                 status.Text = $"探索完了：{result.Rows:N0} 行 / エラー {result.Errors:N0} 件";
-                var destination = ShowPreview(owner, dialog, title, target, sheets, result, preview);
+                var destination = ShowPreview(dialog, title, target, sheets, result, preview);
                 if (destination == null) { status.Text = "保存しませんでした。"; return; }
                 var (output, overwrite) = destination.Value;
                 status.Text = "Excel を保存中…";
                 await Task.Run(() => Publish(stage!, output, overwrite, cts.Token));
-                outcome = "Succeeded";
                 status.Text = $"保存しました：{result.Rows:N0} 行 / エラー {result.Errors:N0} 件";
-                open.Enabled = true; savedPath = output;
             }
             catch (OperationCanceledException) { status.Text = "中止しました。出力ファイルは変更していません。"; }
             catch (Exception e) { status.Text = "一覧を作成できませんでした。"; MessageBox.Show(dialog, e.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
             finally
             {
-                active = null; panel.Enabled = run.Enabled = true; open.Enabled = savedPath != null; close.Text = "閉じる";
+                active = null; panel.Enabled = run.Enabled = true; close.Text = "閉じる";
                 if (stage != null) DeleteStage(stage);
             }
         });
         dialog.FormClosing += (_, e) => { if (active != null) { e.Cancel = true; active.Cancel(); } };
-        actions.Controls.Add(close); actions.Controls.Add(run); actions.Controls.Add(open);
+        actions.Controls.Add(close); actions.Controls.Add(run);
         dialog.AcceptButton = run; dialog.CancelButton = close;
-        owner.Theme(dialog); dialog.ShowDialog(owner);
-        return outcome;
+        NativeTools.ShowStandalone(dialog);
     }
 
-    static (string Path, bool Overwrite)? ShowPreview(Launcher owner, Form parent, string title, string target, bool sheets, Result result, PreviewData data)
+    static (string Path, bool Overwrite)? ShowPreview(Form parent, string title, string target, bool sheets, Result result, PreviewData data)
     {
         using var form = new Form { Text = title + "：保存前の確認", Font = parent.Font,
-            StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(1000, 560), MinimumSize = new Size(600, 360) };
+            StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(1160, 680), MinimumSize = new Size(600, 360) };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(12) };
         layout.RowStyles.Add(new(SizeType.AutoSize)); layout.RowStyles.Add(new(SizeType.Percent, 100)); layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.Controls.Add(NativeUi.Description($"結果 {result.Rows:N0} 行 / 探索エラー {result.Errors:N0} 件。各タブは先頭 {PreviewLimit:N0} 件まで表示。Excel には取得済みの全結果を保存します。"), 0, 0);
@@ -166,7 +151,8 @@ static class NativeInventory
             form.DialogResult = DialogResult.OK;
         });
         actions.Controls.Add(cancel); actions.Controls.Add(save); layout.Controls.Add(actions, 0, 2);
-        form.Controls.Add(layout); form.CancelButton = cancel; owner.Theme(form);
+        form.Controls.Add(layout); form.CancelButton = cancel; NativeUi.Apply(form, new Palette().Dark);
+        NativeUi.FitToScreen(form, parent);
         return form.ShowDialog(parent) == DialogResult.OK ? destination : null;
     }
     static void DeleteStage(string path)

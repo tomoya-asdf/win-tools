@@ -12,6 +12,18 @@ static class NativeUi
     internal static bool HasOpenCombo(Control control)=>
         (control is ComboBox box && box.DroppedDown)||control.Controls.Cast<Control>().Any(HasOpenCombo);
 
+    internal static void FitToScreen(Form form, Form? owner = null)
+    {
+        var screen = owner == null ? Screen.FromPoint(Cursor.Position) : Screen.FromControl(owner);
+        FitToArea(form, screen.WorkingArea);
+    }
+
+    internal static void FitToArea(Form form, Rectangle area)
+    {
+        form.MinimumSize = new Size(Math.Min(form.MinimumSize.Width, area.Width), Math.Min(form.MinimumSize.Height, area.Height));
+        form.Size = new Size(Math.Min(form.Width, area.Width), Math.Min(form.Height, area.Height));
+    }
+
     internal static void Apply(Control control,bool dark)
     {
         control.ForeColor=Text(dark);
@@ -20,7 +32,7 @@ static class NativeUi
             button.FlatStyle=FlatStyle.Flat;button.UseVisualStyleBackColor=false;
             button.FlatAppearance.BorderColor=Border(dark);button.BackColor=Surface(dark);
             button.FlatAppearance.MouseOverBackColor=ColorTranslator.FromHtml(dark?"#35445B":"#E1ECFC");
-            if(button.Text is "保存" or "検索" or "開く" or "適用" or "保存（次回起動時に反映）" or "3. 結果を確認" or "Excel に保存"){
+            if(button.Text is "保存" or "検索" or "開く" or "適用" or "保存（次回起動時に反映）" or "実行" or "Excel に保存"){
                 button.BackColor=ColorTranslator.FromHtml(dark?"#315D98":"#245CA8");button.ForeColor=Color.White;
                 button.FlatAppearance.MouseOverBackColor=ColorTranslator.FromHtml("#3974BD");
             }
@@ -30,6 +42,20 @@ static class NativeUi
         if(control is RichTextBox rich)rich.BorderStyle=BorderStyle.FixedSingle;
         if(control is Label label && label.Tag as string=="section")label.ForeColor=Accent(dark);
         foreach(Control child in control.Controls)Apply(child,dark);
+    }
+    internal static void StyleMonitorButton(Button button, bool dark)
+    {
+        void Refresh()
+        {
+            button.BackColor = button.Enabled
+                ? ColorTranslator.FromHtml(dark ? "#315D98" : "#245CA8")
+                : Background(dark);
+            button.ForeColor = button.Enabled ? Color.White : SystemColors.GrayText;
+            button.FlatAppearance.BorderColor = button.Enabled ? Accent(dark) : Border(dark);
+        }
+        button.FlatAppearance.MouseOverBackColor = ColorTranslator.FromHtml("#3974BD");
+        button.EnabledChanged += (_, _) => Refresh();
+        Refresh();
     }
     internal static void DrawTab(TabControl tabs,DrawItemEventArgs e,bool dark)
     {

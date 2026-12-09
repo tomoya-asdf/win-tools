@@ -3,7 +3,7 @@ static class NativeSmoke
 {
     internal static bool Run(List<Tool> tools)
     {
-        string[] kinds=["FolderCompare","WorkLogs","FolderLogs","TemporaryCopy","TemporaryClear","FileMonitor","FileInventory","SheetInventory"];
+        string[] kinds=["FolderCompare","WorkLogs","FolderLogs","TemporaryCopy","TemporaryClear","FileMonitor","FileInventory","SheetInventory","Ocr"];
         if(!kinds.All(k=>tools.Any(t=>t.Kind==k)))return false;
         if(tools.Any(t=>t.Kind is "TemporaryWatch" or "ClipboardHistory" or "ExecutionHistory"))return false;
         var migrated=Palette.ParseLegacy("@{\nSchemaVersion = 2\nTheme = 'Dark'\nShowInTaskbar = $true\nWindowWidth = 900\n}");
@@ -28,11 +28,39 @@ static class NativeSmoke
             var src=Path.Combine(left,"test.txt");File.WriteAllText(src,"abc");File.WriteAllText(Path.Combine(right,"test.txt"),"xyz");
             if(NativeTools.CompareCore(left,right,false).Count!=0)return false;
             if(NativeTools.CompareCore(left,right,true).Single()[0]!="DifferentContent")return false;
-            var copied=NativeTemporary.Copy(src,Path.Combine(root,"temp"));
-            if(File.ReadAllText(copied)!="abc"||!System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(copied),@"^【一時保存】＜\d{14}＞"))return false;
-            var again=NativeTemporary.Copy(src,Path.Combine(root,"temp"));
-            return !string.Equals(copied,again,StringComparison.OrdinalIgnoreCase)&&File.Exists(copied)&&File.Exists(again)&&NativeInventory.Smoke(root)&&UpdateRollback(root);
+            return TemporaryCopies(root, left, src) && NativeInventory.Smoke(root) && UpdateRollback(root);
         }finally{if(Directory.Exists(root))Directory.Delete(root,true);}
+    }
+
+    static bool TemporaryCopies(string root, string folder, string source)
+    {
+        var store = Path.Combine(root, "copies.db");
+        var dest = Path.Combine(root, "temp");
+        var other = Path.Combine(root, "other");
+        var first = NativeTemporary.Copy(source, dest, store);
+        var again = NativeTemporary.Copy(source, dest, store);
+        var copiedFolder = NativeTemporary.Copy(folder, dest, store);
+        var copiedElsewhere = NativeTemporary.Copy(source, other, store);
+        if (first == again || File.ReadAllText(first) != "abc" ||
+            !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(first), @"^【一時保存】＜\d{14}＞")) return false;
+
+        var untracked = Path.Combine(dest, "【一時保存】＜20000101000000＞old.txt");
+        File.WriteAllText(untracked, "old");
+        var added = Path.Combine(copiedFolder, "added.txt");
+        File.WriteAllText(added, "added after the copy");
+        File.Move(first, Path.Combine(root, "moved.txt"));
+        File.WriteAllText(first, "replacement");
+        File.SetAttributes(again, FileAttributes.ReadOnly);
+        if (NativeTemporary.DeleteCopies(null, DateTimeOffset.UtcNow.AddDays(-1), store).Length != 0 || !File.Exists(again)) return false;
+        using (var held = File.OpenRead(again))
+        {
+            if (NativeTemporary.DeleteCopies(dest, DateTimeOffset.MaxValue, store).Length != 1 || !File.Exists(again)) return false;
+        }
+        if (NativeTemporary.DeleteCopies(dest, DateTimeOffset.MaxValue, store).Length != 0) return false;
+        if (File.Exists(again) || File.Exists(Path.Combine(copiedFolder, Path.GetFileName(source))) ||
+            !File.Exists(added) || !File.Exists(untracked) || File.ReadAllText(first) != "replacement" ||
+            File.ReadAllText(source) != "abc" || !File.Exists(copiedElsewhere)) return false;
+        return NativeTemporary.DeleteCopies(null, DateTimeOffset.MaxValue, store).Length == 0 && !File.Exists(copiedElsewhere);
     }
 
     static bool UpdateRollback(string root)
@@ -43,13 +71,15 @@ static class NativeSmoke
         const string launcher = "WinTools.Launcher.exe";
         const string search = "WinTools.Search.exe";
         const string catalog = "WinTools.Builtins.json";
-        foreach (var name in new[] { launcher, search, catalog }) File.WriteAllText(Path.Combine(bin, name), "old");
+        File.WriteAllText(Path.Combine(root, launcher), "old");
+        foreach (var name in new[] { search, catalog }) File.WriteAllText(Path.Combine(bin, name), "old");
         File.WriteAllText(Path.Combine(stage, launcher), "new");
-        try { ReleaseUpdate.ReplaceFiles(bin, stage, backup); return false; }
+        try { ReleaseUpdate.ReplaceFiles(root, bin, stage, backup); return false; }
         catch (FileNotFoundException) { }
-        if (File.ReadAllText(Path.Combine(bin, launcher)) != "old") return false;
+        if (File.ReadAllText(Path.Combine(root, launcher)) != "old") return false;
         foreach (var name in new[] { launcher, search, catalog }) File.WriteAllText(Path.Combine(stage, name), "new");
-        ReleaseUpdate.ReplaceFiles(bin, stage, backup);
-        return new[] { launcher, search, catalog }.All(name => File.ReadAllText(Path.Combine(bin, name)) == "new");
+        ReleaseUpdate.ReplaceFiles(root, bin, stage, backup);
+        return File.ReadAllText(Path.Combine(root, launcher)) == "new" &&
+            new[] { search, catalog }.All(name => File.ReadAllText(Path.Combine(bin, name)) == "new");
     }
 }

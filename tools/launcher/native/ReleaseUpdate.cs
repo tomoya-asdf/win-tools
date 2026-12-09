@@ -28,7 +28,11 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
 
     internal async Task Check(bool interactive)
     {
-        if (busy) return;
+        if (busy)
+        {
+            if (interactive) MessageBox.Show(owner, "アップデートを確認中です。少し待ってから再度お試しください。", "アップデートの確認");
+            return;
+        }
         busy = true;
         var token = stop.Token;
         try
@@ -55,7 +59,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
             if (token.IsCancellationRequested) return;
             if (interactive)
             {
-                if (available == null) MessageBox.Show(owner, "最新版を使用しています。", "Win Tools");
+                if (available == null) MessageBox.Show(owner, $"現在のバージョン v{Current.ToString(3)}\n最新版を使用しています。", "アップデートの確認");
                 else await Offer(available, token);
             }
             else if (available != null)
@@ -72,7 +76,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
 
     async Task Offer(Release release, CancellationToken token)
     {
-        if (MessageBox.Show(owner, $"{release.Tag} をダウンロードして再起動しますか？",
+        if (MessageBox.Show(owner, $"現在のバージョン v{Current.ToString(3)}\n新しいバージョン {release.Tag}\n\nダウンロードして再起動しますか？",
             "Win Tools の更新", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
         var staging = Path.Combine(Program.Root, ".wintools-update-" + Guid.NewGuid().ToString("N"));
@@ -80,9 +84,10 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
         try
         {
             var bin = Path.Combine(Program.Root, "bin");
-            if (!Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory).Equals(bin, StringComparison.OrdinalIgnoreCase) ||
+            bool legacy = Program.Base.Equals(bin, StringComparison.OrdinalIgnoreCase);
+            if (!Program.SupportDir.Equals(bin, StringComparison.OrdinalIgnoreCase) ||
                 Environment.ProcessPath is not { } source || !Path.GetFileName(source).Equals(LauncherName, StringComparison.OrdinalIgnoreCase))
-                throw new IOException("更新するには配布 ZIP の bin フォルダから起動してください。");
+                throw new IOException("更新するには配布 ZIP を展開し、WinTools.Launcher.exe から起動してください。");
             tray.ShowBalloonTip(5000, "Win Tools", $"{release.Tag} をダウンロードしています。", ToolTipIcon.Info);
             await Task.Run(() => Stage(release, staging, token), token);
             token.ThrowIfCancellationRequested();
@@ -91,7 +96,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
             Directory.CreateDirectory(Program.UserDir);
             File.Copy(source, Helper, true);
             var start = new ProcessStartInfo(Helper) { UseShellExecute = false };
-            foreach (var arg in new[] { "--apply-update", staging, Environment.ProcessId.ToString(), release.Tag }) start.ArgumentList.Add(arg);
+            foreach (var arg in new[] { "--apply-update", staging, Environment.ProcessId.ToString(), release.Tag, legacy ? "bin" : "root" }) start.ArgumentList.Add(arg);
             using var process = Process.Start(start) ?? throw new IOException("更新プログラムを起動できません。");
             handedOff = true;
             exit();
@@ -120,13 +125,14 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
         foreach (var name in Files)
         {
             token.ThrowIfCancellationRequested();
-            var entry = archive.GetEntry("bin/" + name) ?? throw new IOException($"配布 ZIP に {name} がありません。");
+            var entry = (name == LauncherName ? archive.GetEntry(name) : null) ??
+                archive.GetEntry("bin/" + name) ?? throw new IOException($"配布 ZIP に {name} がありません。");
             entry.ExtractToFile(Path.Combine(target, name));
         }
         File.Delete(zip);
     }
 
-    internal static int Apply(string staging, int parentPid, string tag)
+    internal static int Apply(string staging, int parentPid, string tag, string layout)
     {
         const string prefix = ".wintools-update-";
         staging = Path.GetFullPath(staging);
@@ -134,7 +140,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
         if (!string.Equals(Environment.ProcessPath, Helper, StringComparison.OrdinalIgnoreCase) ||
             !name.StartsWith(prefix, StringComparison.Ordinal) ||
             !Guid.TryParseExact(name[prefix.Length..], "N", out _) ||
-            !tag.StartsWith('v') || !Version.TryParse(tag[1..], out _))
+            !tag.StartsWith('v') || !Version.TryParse(tag[1..], out _) || layout is not ("bin" or "root"))
             throw new ArgumentException("更新プログラムの引数が無効です。");
 
         using var parent = GetParent(parentPid);
@@ -142,9 +148,10 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
 
         var root = Path.GetDirectoryName(staging)!;
         var bin = Path.Combine(root, "bin");
+        var launcherDir = layout == "bin" ? bin : root;
         var source = Path.Combine(staging, "bin");
         var backup = Path.Combine(staging, "previous-bin");
-        var launcher = Path.Combine(bin, LauncherName);
+        var launcher = Path.Combine(launcherDir, LauncherName);
         using var gate = new Mutex(false, Resident.MutexName);
         try { if (!gate.WaitOne(0)) throw new IOException("Win Tools を終了してから再度更新してください。"); }
         catch (AbandonedMutexException) { }
@@ -154,7 +161,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
         {
             if (FileVersionInfo.GetVersionInfo(Path.Combine(source, LauncherName)).ProductVersion?.Split('+')[0] != tag[1..])
                 throw new IOException("配布 ZIP のバージョンがリリースと一致しません。");
-            ReplaceFiles(bin, source, backup);
+            ReplaceFiles(launcherDir, bin, source, backup);
         }
         catch (Exception e)
         {
@@ -172,24 +179,25 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
         return 0;
     }
 
-    internal static void ReplaceFiles(string bin, string source, string backup)
+    internal static void ReplaceFiles(string launcherDir, string bin, string source, string backup)
     {
         Directory.CreateDirectory(backup);
-        var replaced = new Stack<string>();
+        var replaced = new Stack<(string Name, string Destination)>();
         try
         {
             foreach (var name in Files)
             {
-                File.Replace(Path.Combine(source, name), Path.Combine(bin, name), Path.Combine(backup, name));
-                replaced.Push(name);
+                string destination = Path.Combine(name == LauncherName ? launcherDir : bin, name);
+                File.Replace(Path.Combine(source, name), destination, Path.Combine(backup, name));
+                replaced.Push((name, destination));
             }
         }
         catch (Exception updateError)
         {
             var errors = new List<Exception> { updateError };
-            while (replaced.TryPop(out var name))
+            while (replaced.TryPop(out var file))
             {
-                try { File.Replace(Path.Combine(backup, name), Path.Combine(bin, name), null); }
+                try { File.Replace(Path.Combine(backup, file.Name), file.Destination, null); }
                 catch (Exception rollbackError) { errors.Add(rollbackError); }
             }
             if (errors.Count > 1) throw new AggregateException($"更新を復元できません。旧版の保存先: {backup}", errors);

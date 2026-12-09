@@ -29,5 +29,57 @@ static class NativeSetup
         }
     }
 
-    internal static void Build(Launcher owner,TabPage page){var p=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoScroll=true,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(12)};page.Controls.Add(p);NativeUi.ResponsiveFields(p);var status=new Label{AutoSize=true};void Act(FlowLayoutPanel row,string name,Action a){row.Controls.Add(Launcher.Button(name,()=>{try{a();status.Text="完了: "+name;}catch(Exception e){status.Text=e.Message;}}));}p.Controls.Add(NativeUi.Heading("スタートメニュー・起動キー"));p.Controls.Add(NativeUi.Description("常駐中に起動キーで表示します。サインイン直後から使う場合は、設定でスタートアップに登録してください。"));var hot=new TextBox{Text=LaunchHotkey.Saved ?? (File.Exists(Shortcut) && ReadHotkey() is { Length: > 0 } legacy ? legacy : "CTRL+ALT+W"),Width=240};p.Controls.Add(hot);var shortcutActions=NativeUi.ActionRow(p);Act(shortcutActions,"ショートカット登録・更新",()=>ConfigureShortcut(owner,hot.Text));Act(shortcutActions,"ショートカット解除",()=>{owner.ChangeLaunchHotkey?.Invoke(null);File.Delete(Shortcut);});p.Controls.Add(NativeUi.Heading("右クリックで一時保存"));p.Controls.Add(NativeUi.Description("コピー先を指定し、エクスプローラーの右クリックメニューを登録します。"));var folder=new TextBox{Text=CopyFolder(),Width=480};p.Controls.Add(folder);var folderActions=NativeUi.ActionRow(p);Act(folderActions,"一時保存メニュー登録",()=>{var dest=NativeTemporary.ValidateFolder(folder.Text);Register(CopyKeys,"コピーして開く（一時保存）",Quote(Exe)+" --temporary-copy \"%1\" --folder "+Quote(dest));});Act(folderActions,"一時保存メニュー解除",()=>Remove(CopyKeys));Act(folderActions,"参照",()=>{using var d=new FolderBrowserDialog();if(d.ShowDialog(owner)==DialogResult.OK)folder.Text=d.SelectedPath;});p.Controls.Add(NativeUi.Heading("Excel 読み取り専用"));p.Controls.Add(NativeUi.Description("Excel ファイルを読み取り専用で開くメニューを登録します。"));var excelActions=NativeUi.ActionRow(p);Act(excelActions,"Excel メニュー登録",()=>Register(ExcelKeys,"Excel(読み取り専用)で開く",Quote(FindExcel())+" /r \"%1\""));Act(excelActions,"Excel メニュー解除",()=>Remove(ExcelKeys));p.Controls.Add(status);}
+    internal static Action Build(Launcher owner, FlowLayoutPanel panel, Action addRetention)
+    {
+        static string CurrentHotkey() => LaunchHotkey.Saved ?? (ReadHotkey() is { Length: > 0 } legacy ? legacy : "CTRL+ALT+W");
+        void Act(FlowLayoutPanel row, Label status, string name, Action action) =>
+            row.Controls.Add(Launcher.Button(name, () =>
+            {
+                try { action(); status.Text = "完了 " + name; }
+                catch (Exception e) { status.Text = e.Message; }
+            }));
+
+        panel.Controls.Add(NativeUi.Heading("スタートメニュー・起動キー"));
+        panel.Controls.Add(NativeUi.Description("常駐中に起動キーで表示します。"));
+        var hotkey = new TextBox { Text = CurrentHotkey() };
+        panel.Controls.Add(hotkey);
+        var shortcutActions = NativeUi.ActionRow(panel);
+        var shortcutStatus = NativeUi.Description("");
+        Act(shortcutActions, shortcutStatus, "ショートカット登録・更新", () => ConfigureShortcut(owner, hotkey.Text));
+        Act(shortcutActions, shortcutStatus, "ショートカット解除", () => { owner.ChangeLaunchHotkey?.Invoke(null); File.Delete(Shortcut); });
+        panel.Controls.Add(shortcutStatus);
+
+        panel.Controls.Add(NativeUi.Heading("右クリックで一時保存"));
+        panel.Controls.Add(NativeUi.Description("コピー先を指定し、エクスプローラーの右クリックメニューを登録します。"));
+        var folder = new TextBox { Text = CopyFolder() };
+        panel.Controls.Add(folder);
+        var folderActions = NativeUi.ActionRow(panel);
+        var folderStatus = NativeUi.Description("");
+        Act(folderActions, folderStatus, "一時保存メニュー登録", () =>
+        {
+            var dest = NativeTemporary.ValidateFolder(folder.Text);
+            Register(CopyKeys, "コピーして開く（一時保存）", Quote(Exe) + " --temporary-copy \"%1\" --folder " + Quote(dest));
+        });
+        Act(folderActions, folderStatus, "一時保存メニュー解除", () => Remove(CopyKeys));
+        folderActions.Controls.Add(Launcher.Button("参照", () =>
+        {
+            using var picker = new FolderBrowserDialog();
+            if (picker.ShowDialog(owner) == DialogResult.OK) folder.Text = picker.SelectedPath;
+        }));
+        panel.Controls.Add(folderStatus);
+        addRetention();
+
+        panel.Controls.Add(NativeUi.Heading("Excel 読み取り専用"));
+        panel.Controls.Add(NativeUi.Description("Excel ファイルを読み取り専用で開くメニューを登録します。"));
+        var excelActions = NativeUi.ActionRow(panel);
+        var excelStatus = NativeUi.Description("");
+        Act(excelActions, excelStatus, "Excel メニュー登録", () => Register(ExcelKeys, "Excel(読み取り専用)で開く", Quote(FindExcel()) + " /r \"%1\""));
+        Act(excelActions, excelStatus, "Excel メニュー解除", () => Remove(ExcelKeys));
+        panel.Controls.Add(excelStatus);
+        return () =>
+        {
+            hotkey.Text = CurrentHotkey();
+            folder.Text = CopyFolder();
+        };
+    }
 }

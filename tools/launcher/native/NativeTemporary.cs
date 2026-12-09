@@ -1,56 +1,253 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Microsoft.Win32.SafeHandles;
+
 namespace WinTools;
+
 static class NativeTemporary
 {
-    internal static string ValidateFolder(string folder){if(!Path.IsPathFullyQualified(folder))throw new ArgumentException("絶対パスを指定してください。");var full=Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));if(string.Equals(full,Path.TrimEndingDirectorySeparator(Path.GetPathRoot(full)!),StringComparison.OrdinalIgnoreCase)||File.Exists(full))throw new ArgumentException("無効な保存先です。");return full;}
-    static void Check(FileSystemInfo f){if((f.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException("リンクを含む項目は処理できません: "+f.FullName);if(f is DirectoryInfo d)foreach(var c in d.EnumerateFileSystemInfos())Check(c);}
-    static string Name(string original,bool directory,int sequence){var prefix="【一時保存】＜"+DateTime.Now.ToString("yyyyMMddHHmmss")+"＞"+(sequence==0?"":$"({sequence})");var ext=directory?"":Path.GetExtension(original);if(prefix.Length+original.Length<=255)return prefix+original;if(ext.Length>=255-prefix.Length)ext="";int n=255-prefix.Length-ext.Length;if(char.IsHighSurrogate(original[n-1]))n--;return prefix+original[..n]+ext;}
-    static void CopyTree(DirectoryInfo source,string target){if((source.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException("リンクはコピーしません。");Directory.CreateDirectory(target);foreach(var item in source.EnumerateFileSystemInfos()){if((item.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException("リンクはコピーしません。");var path=Path.Combine(target,item.Name);if(item is DirectoryInfo d)CopyTree(d,path);else File.Copy(item.FullName,path,false);}}
-    internal static string Copy(string source,string? folder=null){var dest=ValidateFolder(folder??NativeSetup.CopyFolder());source=Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));bool dir=Directory.Exists(source);FileSystemInfo info=dir?new DirectoryInfo(source):new FileInfo(source);if(!info.Exists)throw new FileNotFoundException(source);if(dir&&(dest.Equals(source,StringComparison.OrdinalIgnoreCase)||dest.StartsWith(source+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)))throw new IOException("コピー元の配下に保存できません。");Check(info);Directory.CreateDirectory(dest);for(int i=0;;i++){var path=Path.Combine(dest,Name(info.Name,dir,i));if(File.Exists(path)||Directory.Exists(path))continue;if(!dir){File.Copy(source,path,false);return path;}var stage=Path.Combine(dest,"~"+Guid.NewGuid().ToString("N"));try{CopyTree((DirectoryInfo)info,stage);Directory.Move(stage,path);return path;}finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}}}
+    internal const int DefaultRetentionDays = 7;
+    internal const int MaxRetentionDays = 365;
+    static readonly string Store = Path.Combine(Program.UserDir, "TemporaryCopies.db");
+    static readonly JsonSerializerOptions ManifestOptions = new() { MaxDepth = 1024 };
+    sealed record Entry(string Identity, Dictionary<string, Entry>? Children);
+
+    internal static string ValidateFolder(string folder)
+    {
+        if (!Path.IsPathFullyQualified(folder)) throw new ArgumentException("絶対パスを指定してください。");
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        if (string.Equals(full, Path.GetPathRoot(full), StringComparison.OrdinalIgnoreCase) || File.Exists(full))
+            throw new ArgumentException("無効な保存先です。");
+        return full;
+    }
 
     static void CheckAncestors(string path)
     {
         for (DirectoryInfo? dir = new(path); dir != null; dir = dir.Parent)
-            if ((dir.Attributes & FileAttributes.ReparsePoint) != 0)
+            if ((File.GetAttributes(dir.FullName) & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("リンクを経由する保存先は処理できません: " + dir.FullName);
+    }
+
+    static string Name(string original, bool directory, int sequence)
+    {
+        var prefix = "【一時保存】＜" + DateTime.Now.ToString("yyyyMMddHHmmss") + "＞" + (sequence == 0 ? "" : $"({sequence})");
+        if (prefix.Length + original.Length <= 255) return prefix + original;
+        var ext = directory ? "" : Path.GetExtension(original);
+        if (ext.Length >= 255 - prefix.Length) ext = "";
+        int length = 255 - prefix.Length - ext.Length;
+        if (char.IsHighSurrogate(original[length - 1])) length--;
+        return prefix + original[..length] + ext;
+    }
+
+    static Entry CopyEntry(FileSystemInfo source, string target)
+    {
+        if ((source.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("リンクはコピーできません: " + source.FullName);
+        var directory = source as DirectoryInfo;
+        if (directory != null) Directory.CreateDirectory(target);
+        else File.Copy(source.FullName, target, false);
+
+        Entry entry;
+        using (var handle = OpenEntry(target, false))
+        {
+            var identity = Identity(handle) ?? throw new IOException("コピーの識別情報を取得できません: " + target);
+            entry = new Entry(identity, directory == null ? null : new());
+        }
+        if (directory == null) return entry;
+        try
+        {
+            foreach (var item in directory.EnumerateFileSystemInfos())
+                entry.Children!.Add(item.Name, CopyEntry(item, Path.Combine(target, item.Name)));
+            return entry;
+        }
+        catch
+        {
+            RollbackCopy(target, entry);
+            throw;
+        }
+    }
+
+    static void RollbackCopy(string path, Entry entry)
+    {
+        try { RemoveEntry(path, entry); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception)
+        { System.Diagnostics.Trace.WriteLine(e.Message); }
+    }
+
+    internal static string Copy(string source, string? folder = null, string? store = null)
+    {
+        store ??= Store;
+        var dest = ValidateFolder(folder ?? NativeSetup.CopyFolder());
+        source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
+        bool directory = Directory.Exists(source);
+        FileSystemInfo info = directory ? new DirectoryInfo(source) : new FileInfo(source);
+        if (!info.Exists) throw new FileNotFoundException(source);
+        var relative = Path.GetRelativePath(source, dest);
+        if (directory && !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar))
+            throw new IOException("コピー元の配下に保存できません。");
+        // Check existing ancestors before creating anything through a junction.
+        var ancestor = new DirectoryInfo(dest);
+        while (!ancestor.Exists && ancestor.Parent is { } parent) ancestor = parent;
+        CheckAncestors(ancestor.FullName);
+        Directory.CreateDirectory(dest);
+        CheckAncestors(dest);
+        var stage = Path.Combine(dest, ".wintools-copy-" + Guid.NewGuid().ToString("N"));
+        bool journaled = false;
+        Entry? entry = null;
+        try
+        {
+            entry = CopyEntry(info, stage);
+            return WithJournal(store, db =>
+            {
+                int sequence = 0;
+                string path;
+                do { path = Path.Combine(dest, Name(info.Name, directory, sequence++)); }
+                while (Path.Exists(path));
+                using var insert = Command(db, """
+                    INSERT INTO copies(folder, source, target, stage, copied_at, entries) VALUES ($0, $1, $2, $3, $4, $5)
+                    """, dest, source, path, stage, DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                    JsonSerializer.Serialize(entry, ManifestOptions));
+                insert.ExecuteNonQuery();
+                journaled = true;
+                if (directory) Directory.Move(stage, path); else File.Move(stage, path);
+                return path;
+            });
+        }
+        finally
+        {
+            if (!journaled && entry != null) RollbackCopy(stage, entry);
+        }
+    }
+
+    static T WithJournal<T>(string store, Func<SqliteConnection, T> work)
+    {
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(store.ToUpperInvariant())));
+        using var gate = new Mutex(false, @"Global\WinTools.Temporary." + key);
+        try { if (!gate.WaitOne(TimeSpan.FromSeconds(10))) throw new IOException("一時保存の管理処理が使用中です。"); }
+        catch (AbandonedMutexException) { }
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(store)!);
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = store, Pooling = false }.ToString());
+            db.Open();
+            using var init = Command(db, """
+                CREATE TABLE IF NOT EXISTS copies (
+                    id INTEGER PRIMARY KEY, folder TEXT COLLATE NOCASE, source TEXT, target TEXT,
+                    stage TEXT, copied_at INTEGER, entries TEXT
+                );
+                CREATE INDEX IF NOT EXISTS copies_expiry ON copies(copied_at);
+                """);
+            init.ExecuteNonQuery();
+            return work(db);
+        }
+        finally { gate.ReleaseMutex(); }
+    }
+
+    static SqliteCommand Command(SqliteConnection db, string sql, params object[] parameters)
+    {
+        var command = db.CreateCommand();
+        command.CommandText = sql;
+        for (int i = 0; i < parameters.Length; i++) command.Parameters.AddWithValue("$" + i, parameters[i]);
+        return command;
+    }
+
+    internal static string[] DeleteCopies(string? folder, DateTimeOffset through, string? store = null)
+    {
+        store ??= Store;
+        if (!File.Exists(store)) return [];
+        return WithJournal(store, db =>
+        {
+            var copies = new List<(long Id, string Folder, string Target, string Stage, string Entries)>();
+            using (var query = Command(db, "SELECT id, folder, target, stage, entries FROM copies WHERE copied_at <= $0"
+                + (folder == null ? "" : " AND folder = $1"),
+                folder == null ? [through.ToUnixTimeSeconds()] : [through.ToUnixTimeSeconds(), folder]))
+            using (var rows = query.ExecuteReader())
+                while (rows.Read()) copies.Add((rows.GetInt64(0), rows.GetString(1), rows.GetString(2), rows.GetString(3), rows.GetString(4)));
+            var failures = new List<string>();
+            foreach (var copy in copies)
+            {
+                try
+                {
+                    CheckAncestors(Path.GetDirectoryName(copy.Folder)!);
+                    using var parent = OpenEntry(copy.Folder, false);
+                    if (Identity(parent) != null)
+                    {
+                        var entry = JsonSerializer.Deserialize<Entry>(copy.Entries, ManifestOptions)!;
+                        RemoveEntry(copy.Target, entry);
+                        RemoveEntry(copy.Stage, entry);
+                    }
+                    using var remove = Command(db, "DELETE FROM copies WHERE id = $0", copy.Id);
+                    remove.ExecuteNonQuery();
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception)
+                { failures.Add(Path.GetFileName(copy.Target) + " " + e.Message); }
+            }
+            return failures.ToArray();
+        });
     }
 
     internal static bool Clear(string folder, IWin32Window? owner = null)
     {
         folder = ValidateFolder(folder);
-        var configured = ValidateFolder(NativeSetup.CopyFolder());
-        if (!folder.Equals(configured, StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("セットアップで登録した一時保存フォルダのみ空にできます。");
-        var drive = new DriveInfo(Path.GetPathRoot(folder)!);
-        if (drive.DriveType != DriveType.Fixed || folder.StartsWith(@"\\"))
-            throw new IOException("空にできるのはローカル固定ドライブの一時保存フォルダだけです。");
-        static bool ContainsPath(string parent, string child) => parent.Equals(child, StringComparison.OrdinalIgnoreCase) ||
-            child.StartsWith(Path.TrimEndingDirectorySeparator(parent) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-        var protectedPaths = new[] { Program.Root, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            Environment.GetFolderPath(Environment.SpecialFolder.Windows), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData) };
-        if (protectedPaths.Where(p => !string.IsNullOrEmpty(p)).Any(p => ContainsPath(folder,p)) ||
-            protectedPaths.Skip(4).Prepend(Program.Root).Where(p => !string.IsNullOrEmpty(p)).Any(p => ContainsPath(p,folder)))
-            throw new IOException("システム・アプリ・ユーザーの主要フォルダは空にできません。");
-        if (!Directory.Exists(folder)) { MessageBox.Show(owner, "一時保存フォルダはまだありません。", "一時保存"); return true; }
-        CheckAncestors(folder);
-        var items = new DirectoryInfo(folder).GetFileSystemInfos();
-        if (items.Length == 0) { MessageBox.Show(owner, "一時保存フォルダは空です。", "一時保存"); return true; }
-        if (MessageBox.Show(owner, $"{folder}\n\n直下の {items.Length} 項目とその配下を完全に削除します。通常のファイルも対象です。フォルダ自体は残します。\n\n削除しますか？",
+        if (MessageBox.Show(owner, $"{folder}\n\nWin Tools が記録した一時保存のコピーを削除します。削除しますか？",
             "一時保存フォルダを空にする", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return false;
-        var errors = new List<string>();
-        foreach (var item in items)
-        {
-            try
-            {
-                CheckAncestors(folder);
-                Check(item);
-                if (item is DirectoryInfo dir) dir.Delete(true); else item.Delete();
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { errors.Add(item.Name + ": " + e.Message); }
-        }
-        if (errors.Count != 0) throw new IOException($"{errors.Count} 項目を削除できませんでした。\n" + string.Join("\n", errors.Take(10)));
+        var errors = DeleteCopies(folder, DateTimeOffset.MaxValue);
+        if (errors.Length != 0) throw new IOException($"{errors.Length} 件を削除できませんでした。\n" + string.Join("\n", errors.Take(10)));
         return true;
     }
+
+    static void RemoveEntry(string path, Entry entry)
+    {
+        using var handle = OpenEntry(path, true);
+        if (Identity(handle) != entry.Identity) return;
+        if (entry.Children is { } children)
+        {
+            foreach (var (name, child) in children) RemoveEntry(Path.Combine(path, name), child);
+            // Keep directories that now contain untracked items.
+            if (Directory.EnumerateFileSystemEntries(path).Any()) return;
+        }
+        int disposition = 0x11; // Delete even when the source's read-only attribute was copied.
+        if (!SetFileInformationByHandle(handle, 21, ref disposition, sizeof(int)))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+
+    static SafeFileHandle OpenEntry(string path, bool delete)
+    {
+        // Do not follow the final reparse point or let another process swap the entry while the handle is open.
+        var handle = CreateFile(path, 0x80u | (delete ? 0x10000u : 0u), 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        if (!handle.IsInvalid) return handle;
+        int error = Marshal.GetLastWin32Error();
+        if (error is 2 or 3) return handle;
+        handle.Dispose();
+        throw new Win32Exception(error);
+    }
+
+    static string? Identity(SafeFileHandle handle)
+    {
+        if (handle.IsInvalid) return null;
+        if (!GetFileInformationByHandle(handle, out var info)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        if ((info.Attributes & FileAttributes.ReparsePoint) != 0 || (info.IndexHigh == 0 && info.IndexLow == 0)) return null;
+        return $"{info.Volume:X8}{info.IndexHigh:X8}{info.IndexLow:X8}{info.CreatedHigh:X8}{info.CreatedLow:X8}";
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileInformation
+    {
+        internal FileAttributes Attributes;
+        internal uint CreatedLow, CreatedHigh, AccessedLow, AccessedHigh, ModifiedLow, ModifiedHigh,
+            Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation info);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle handle, int infoClass, ref int info, int size);
 }
