@@ -15,3 +15,7 @@ local/
 *.local.*
 *.secrets.*
 *.credentials.*
+
+# Superseded built-in templates (remove from Git if previously tracked).
+/FileInventory.xltm
+/SheetInventory.xltm

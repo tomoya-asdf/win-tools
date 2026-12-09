@@ -1,5 +1,17 @@
 [
   {
+    "Name": "ファイル一覧を作成",
+    "Kind": "FileInventory",
+    "Keywords": "ファイルリスト Excel xlsx",
+    "GuiOnly": true
+  },
+  {
+    "Name": "Excel シート一覧を作成",
+    "Kind": "SheetInventory",
+    "Keywords": "シートリスト Excel xlsx",
+    "GuiOnly": true
+  },
+  {
     "Name": "フォルダ比較",
     "Kind": "FolderCompare",
     "Keywords": "diff compare 差分",
@@ -22,29 +34,12 @@
     "GuiOnly": true
   },
   {
-    "Name": "一時保存のコピー品を削除",
+    "Name": "一時保存フォルダを空にする",
     "Kind": "TemporaryClear",
     "GuiOnly": true
   },
   {
-    "Name": "一時保存の自動リネーム監視を起動",
-    "Kind": "TemporaryWatch",
-    "GuiOnly": true
-  },
-  {
-    "Name": "Win Toolsの実行履歴",
-    "Kind": "ExecutionHistory",
-    "Keywords": "history log 履歴",
-    "GuiOnly": true
-  },
-  {
-    "Name": "クリップボード履歴",
-    "Kind": "ClipboardHistory",
-    "Keywords": "clipboard copy コピー",
-    "GuiOnly": true
-  },
-  {
-    "Name": "ファイル変更監視",
+    "Name": "ファイル操作監視",
     "Kind": "FileMonitor",
     "Keywords": "watch monitor 監視",
     "GuiOnly": true

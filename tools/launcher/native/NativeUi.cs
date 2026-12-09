@@ -20,7 +20,7 @@ static class NativeUi
             button.FlatStyle=FlatStyle.Flat;button.UseVisualStyleBackColor=false;
             button.FlatAppearance.BorderColor=Border(dark);button.BackColor=Surface(dark);
             button.FlatAppearance.MouseOverBackColor=ColorTranslator.FromHtml(dark?"#35445B":"#E1ECFC");
-            if(button.Text is "保存" or "検索" or "開く" or "適用" or "保存（次回起動時に反映）"){
+            if(button.Text is "保存" or "検索" or "開く" or "適用" or "保存（次回起動時に反映）" or "3. 結果を確認" or "Excel に保存"){
                 button.BackColor=ColorTranslator.FromHtml(dark?"#315D98":"#245CA8");button.ForeColor=Color.White;
                 button.FlatAppearance.MouseOverBackColor=ColorTranslator.FromHtml("#3974BD");
             }

@@ -1,0 +1,14 @@
+{
+  "SchemaVersion": 1,
+  "Theme": "System",
+  "CornerRadius": 24,
+  "OpacityPercent": 96,
+  "StartLocation": "Cursor",
+  "AlwaysOnTop": false,
+  "DragToMove": true,
+  "WindowWidth": 1200,
+  "WindowHeight": 720,
+  "FontSize": 10,
+  "CloseOnDeactivate": false,
+  "ShowInTaskbar": false
+}

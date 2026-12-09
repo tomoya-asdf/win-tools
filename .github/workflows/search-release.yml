@@ -4,7 +4,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
   pull_request:
-    paths: ['tools/search/**', '.github/workflows/search-release.yml', 'tests/search/**', 'tools/launcher/**', 'tests/launcher/**', 'Start-WinTools.bat']
+    paths: ['tools/search/**', '.github/workflows/search-release.yml', 'tests/search/**', 'tools/launcher/**', 'tests/launcher/**', 'Start-WinTools.bat', 'Build-WinTools.bat', 'WinToolsPalette.json']
 permissions:
   contents: read
 jobs:

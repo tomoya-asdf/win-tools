@@ -3,7 +3,6 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.Win32;
 namespace WinTools;
@@ -14,22 +13,48 @@ static class NativeSettings
     static void Label(FlowLayoutPanel p,string text)=>p.Controls.Add(new Label{Text=text,AutoSize=true,MaximumSize=new Size(600,0)});
     static TextBox Field(FlowLayoutPanel p,string name,string value,bool multi=false){Label(p,name);var t=new TextBox{Text=value,Width=480,Multiline=multi,Height=multi?85:25,ScrollBars=multi?ScrollBars.Vertical:ScrollBars.None};p.Controls.Add(t);return t;}
     static void Action(FlowLayoutPanel p,string text,Action action)=>p.Controls.Add(Launcher.Button(text,()=>{try{action();}catch(Exception e){MessageBox.Show(p.FindForm(),e.Message,"Win Tools");}}));
-    static readonly string PalettePath=Path.Combine(Program.UserDir,"WinToolsPalette.psd1");
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string RunName = "WinTools";
+    static string StartupCommand => "\"" + Environment.ProcessPath! + "\" --background";
     internal static void Build(Launcher owner,TabPage page)
     {
-        var p=Panel(page);var palette=new Palette();var fields=new Dictionary<string,Func<string>>();
+        var p=Panel(page); var palette=new Palette(); var fields=new Dictionary<string,Func<object>>();
+        p.Controls.Add(NativeUi.Heading("Windows サインイン時の起動"));
+        p.Controls.Add(NativeUi.Description("現在のユーザーで、画面を開かず通知領域に起動します。"));
+        var startupStatus = NativeUi.Description("");
+        void StartupStatus(){using var key=Registry.CurrentUser.OpenSubKey(RunKey);startupStatus.Text=(key?.GetValue(RunName) as string) == StartupCommand ? "登録済み（Windows のスタートアップ設定で無効にできます）" : key?.GetValue(RunName) != null ? "別の場所から登録済み。必要に応じて更新してください。" : "未登録";}
+        p.Controls.Add(startupStatus); StartupStatus();
+        var startupActions=NativeUi.ActionRow(p);
+        Action(startupActions,"スタートアップに登録・更新",()=>{using var key=Registry.CurrentUser.CreateSubKey(RunKey);key.SetValue(RunName,StartupCommand,RegistryValueKind.String);StartupStatus();});
+        Action(startupActions,"スタートアップを解除",()=>{using var key=Registry.CurrentUser.OpenSubKey(RunKey,true);key?.DeleteValue(RunName,false);StartupStatus();});
         void SettingRow(string label,Control field){var row=new TableLayoutPanel{ColumnCount=2,RowCount=1,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=new Padding(3,2,3,2)};row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,190));row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));row.Controls.Add(new Label{Text=label,AutoSize=true,Anchor=AnchorStyles.Left},0,0);field.Anchor=AnchorStyles.Left;row.Controls.Add(field,1,0);p.Controls.Add(row);}
-
-        void Number(string key,string label,int def,int min,int max){var n=new NumericUpDown{Minimum=min,Maximum=max,Value=palette.Int(key,def,min,max),Width=120};SettingRow(label,n);fields[key]=()=>n.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);}
-        void Bool(string key,string label,bool def){var c=new CheckBox{Text=label,Checked=palette.Bool(key,def),AutoSize=true};p.Controls.Add(c);fields[key]=()=>c.Checked?"$true":"$false";}
-        void Choice(string key,string label,string def,string[] choices,string[] captions){var c=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=220};c.Items.AddRange(captions);c.SelectedIndex=Array.IndexOf(choices,palette.Choice(key,def,choices));SettingRow(label,c);fields[key]=()=>"'"+choices[c.SelectedIndex]+"'";}
-        p.Controls.Add(NativeUi.Heading("外観"));Choice("Theme","テーマ","System",["System","Light","Dark"],["システムに従う","ライト","ダーク"]);Number("CornerRadius","角丸 (px)",12,0,32);Number("OpacityPercent","不透明度 (%)",96,50,100);p.Controls.Add(NativeUi.Heading("ウィンドウと起動"));Number("WindowWidth","幅",860,700,2400);Number("WindowHeight","高さ",560,460,1600);Number("FontSize","文字サイズ",10,9,18);Choice("StartLocation","起動位置","Center",["Center","Cursor","Last"],["中央","マウス位置","前回位置"]);Bool("AlwaysOnTop","常に最前面",false);Bool("DragToMove","ドラッグで移動",true);Bool("CloseOnDeactivate","フォーカスを外すと閉じる",true);Bool("ShowInTaskbar","タスクバーに表示",false);fields["ShortcutConsole"]=()=>"'"+palette.Choice("ShortcutConsole","Minimized","Normal","Minimized","Hidden")+"'";
-        string Serialize()=>"@{\r\n  SchemaVersion = 2\r\n"+string.Join("\r\n",fields.Select(x=>"  "+x.Key+" = "+x.Value()))+"\r\n}\r\n";
-        void Save(string text){if(File.Exists(PalettePath)){var old=File.ReadAllText(PalettePath);var m=Regex.Match(old,@"(?im)^\s*SchemaVersion\s*=\s*(\d+)");if(m.Success&&int.Parse(m.Groups[1].Value)>2)throw new InvalidDataException("新しいバージョンの設定です。");if((!m.Success||m.Groups[1].Value=="1")&&!File.Exists(PalettePath+".v1.bak"))File.Copy(PalettePath,PalettePath+".v1.bak");}Atomic(PalettePath,text);}
-        p.Controls.Add(NativeUi.Heading("設定ファイル"));p.Controls.Add(NativeUi.Description("外観・ウィンドウの変更を保存します。反映には再起動が必要です。"));var settingsActions=NativeUi.ActionRow(p);Action(settingsActions,"保存（次回起動時に反映）",()=>{Save(Serialize());MessageBox.Show(owner,"保存しました。再起動してください。");});
-        Action(settingsActions,"既定値へ戻す",()=>{if(MessageBox.Show(owner,"ユーザー設定を削除しますか？","Win Tools",MessageBoxButtons.YesNo)==DialogResult.Yes){File.Delete(PalettePath);MessageBox.Show(owner,"再起動してください。");}});
-        p.Controls.Add(NativeUi.Description("設定のバックアップ・復元"));var transferActions=NativeUi.ActionRow(p);Action(transferActions,"設定を書き出す",()=>{using var d=new SaveFileDialog{Filter="PSD1|*.psd1",FileName="WinToolsPalette.psd1"};if(d.ShowDialog(owner)==DialogResult.OK)Atomic(d.FileName,Serialize());});
-        Action(transferActions,"設定を読み込む",()=>{using var d=new OpenFileDialog{Filter="PSD1|*.psd1"};if(d.ShowDialog(owner)!=DialogResult.OK)return;var text=File.ReadAllText(d.FileName);if(!Regex.IsMatch(text,@"\A\s*@\{[\s\S]*\}\s*\z"))throw new InvalidDataException("設定ファイルの形式が不正です。");var m=Regex.Match(text,@"(?im)^\s*SchemaVersion\s*=\s*(\d+)");if(m.Success&&int.Parse(m.Groups[1].Value)>2)throw new InvalidDataException("未対応の設定バージョンです。");foreach(var line in text.Split('\n')){var v=line.Trim();if(v.Length==0||v.StartsWith("#")||v=="@{"||v=="}")continue;if(!Regex.IsMatch(v,@"^\w+\s*=\s*(?:'[A-Za-z]+'|\$true|\$false|\d+)\s*;?\s*(?:#.*)?$",RegexOptions.IgnoreCase))throw new InvalidDataException("未対応の設定形式です。");}Save(text);MessageBox.Show(owner,"再起動してください。");});
+        void Number(string key,string label,int def,int min,int max){var field=new NumericUpDown{Minimum=min,Maximum=max,Value=palette.Int(key,def,min,max),Width=120};SettingRow(label,field);fields[key]=()=>(int)field.Value;}
+        void Bool(string key,string label,bool def){var field=new CheckBox{Text=label,Checked=palette.Bool(key,def),AutoSize=true};p.Controls.Add(field);fields[key]=()=>field.Checked;}
+        void Choice(string key,string label,string def,string[] choices,string[] captions){var field=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=220};field.Items.AddRange(captions);field.SelectedIndex=Array.IndexOf(choices,palette.Choice(key,def,choices));SettingRow(label,field);fields[key]=()=>choices[field.SelectedIndex];}
+        p.Controls.Add(NativeUi.Heading("外観"));
+        Choice("Theme","テーマ","System",["System","Light","Dark"],["システムに従う","ライト","ダーク"]);
+        Number("FontSize","文字サイズ",10,9,18); Number("CornerRadius","角丸 (px)",24,0,32); Number("OpacityPercent","不透明度 (%)",96,50,100);
+        p.Controls.Add(NativeUi.Heading("ウィンドウ"));
+        Number("WindowWidth","幅",1200,700,2400); Number("WindowHeight","高さ",720,460,1600);
+        Choice("StartLocation","起動位置","Cursor",["Center","Cursor","Last"],["中央","マウス位置","前回位置"]);
+        Bool("AlwaysOnTop","常に最前面",false); Bool("DragToMove","ドラッグで移動",true);
+        Bool("CloseOnDeactivate","フォーカスを外すとトレイに隠す",false); Bool("ShowInTaskbar","タスクバーに表示",false);
+        string Serialize(){var data=fields.ToDictionary(x=>x.Key,x=>x.Value());data["SchemaVersion"]=1;return Palette.Serialize(data);}
+        void Save(string text){if(File.Exists(Palette.UserPath))Palette.Parse(File.ReadAllText(Palette.UserPath));Atomic(Palette.UserPath,text);}
+        void RestartNotice()
+        {
+            if (MessageBox.Show(owner, "設定を保存しました。今すぐ Win Tools を再起動しますか？\n再起動すると今回のクリップボード履歴は消去されます。定型文は残ります。",
+                "Win Tools", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+                owner.RequestRestart();
+        }
+        p.Controls.Add(NativeUi.Description("外観・ウィンドウの変更は再起動後に反映します。"));
+        var settingsActions=NativeUi.ActionRow(p);
+        Action(settingsActions,"保存（次回起動時に反映）",()=>{Save(Serialize());RestartNotice();});
+        Action(settingsActions,"既定値へ戻す",()=>{if(MessageBox.Show(owner,"現在の設定を既定値に戻しますか？","Win Tools",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;if(File.Exists(Palette.UserPath))File.Copy(Palette.UserPath,Palette.UserPath+".bak",true);Atomic(Palette.UserPath,"{\"SchemaVersion\":1}\n");RestartNotice();});
+        p.Controls.Add(NativeUi.Heading("設定ファイル"));
+        var transferActions=NativeUi.ActionRow(p);
+        Action(transferActions,"JSON に書き出す",()=>{using var d=new SaveFileDialog{Filter="JSON|*.json",FileName="WinToolsPalette.json"};if(d.ShowDialog(owner)==DialogResult.OK){var text=Serialize();if(string.Equals(d.FileName,Palette.UserPath,StringComparison.OrdinalIgnoreCase)){Save(text);RestartNotice();}else Atomic(d.FileName,text);}});
+        Action(transferActions,"設定を読み込む",()=>{using var d=new OpenFileDialog{Filter="設定ファイル|*.json;*.psd1"};if(d.ShowDialog(owner)!=DialogResult.OK)return;var text=File.ReadAllText(d.FileName);var data=Path.GetExtension(d.FileName).Equals(".psd1",StringComparison.OrdinalIgnoreCase)?Palette.ParseLegacy(text):Palette.Parse(text);Save(Palette.Serialize(data));RestartNotice();});
         p.Controls.Add(NativeUi.Heading("ツール管理"));var toolActions=NativeUi.ActionRow(p);Action(toolActions,"独自ツールの管理",()=>CustomTools(owner));p.Controls.Add(NativeUi.Heading("検索インデックス"));p.Controls.Add(NativeUi.Description("検索対象の設定とインデックスの更新"));AddIndexProgress(owner,p);var searchActions=NativeUi.ActionRow(p);Action(searchActions,"検索元・設定",()=>SearchConfig(owner));Action(searchActions,"今すぐ更新",()=>{Directory.CreateDirectory(Data);File.WriteAllText(Path.Combine(Data,"refresh.request"),"1");using var process=SearchProcess("scan");});p.Controls.Add(NativeUi.Description("バックグラウンド自動更新"));var scheduleActions=NativeUi.ActionRow(p);Action(scheduleActions,"自動更新を登録",RegisterIndexer);Action(scheduleActions,"自動更新を解除",()=>{try{TaskCommand("/End","/TN",TaskName);}catch{}TaskCommand("/Delete","/TN",TaskName,"/F");});p.Controls.Add(NativeUi.Description("キャッシュの管理（自動更新を停止してから実行）"));var cacheActions=NativeUi.ActionRow(p);Action(cacheActions,"キャッシュ消去",()=>{if(MessageBox.Show(owner,"自動更新を停止してからキャッシュを消去してください。実行しますか？","Win Tools",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;using var process=SearchProcess("purge");process.WaitForExit();if(process.ExitCode!=0)throw new IOException("キャッシュ消去に失敗しました。インデクサーを停止してください。");});
     }
     static void AddIndexProgress(Launcher owner,FlowLayoutPanel panel)

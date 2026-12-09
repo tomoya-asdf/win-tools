@@ -69,6 +69,9 @@ coverage*.xml
 *.xls
 *.xlam
 *.xltm
+*.xltx
+*.xlt
+*.xla
 *.docx
 *.doc
 *.pptx
@@ -104,10 +107,14 @@ coverage*.xml
 /.agents/
 
 
-# Search engine build outputs
-/bin/
-/tools/search/engine/bin/
-/tools/search/engine/obj/
-
-/tools/launcher/native/bin/
-/tools/launcher/native/obj/
+# .NET builds and local packages
+[Bb]in/
+[Oo]bj/
+/TestResults/
+*.trx
+*.nupkg
+*.snupkg
+# Inventory staging and local launcher settings
+.wintools-*.tmp
+/WinToolsPalette.psd1
+/WinToolsPalette.json.bak

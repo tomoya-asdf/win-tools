@@ -1,0 +1,126 @@
+using System.Text;
+using System.Text.Json;
+
+namespace WinTools;
+
+static class ExecutionHistoryPanel
+{
+    const int Limit = 1000;
+    static readonly string[] CsvFields = ["StartTime", "EndTime", "Name", "Kind", "ToolPath", "Status", "DurationMs", "Error"];
+    sealed record Entry(JsonElement Data)
+    {
+        internal string Get(string name) => Data.TryGetProperty(name, out var value) ? value.ToString() : "";
+        internal DateTimeOffset? Start => TableSort.Timestamp(Get("StartTime"));
+        internal long? Duration => TableSort.Number(Get("DurationMs"));
+    }
+
+    internal static void Build(Launcher owner, TabPage page)
+    {
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(12) };
+        grid.RowStyles.Add(new(SizeType.AutoSize));
+        grid.RowStyles.Add(new(SizeType.Percent, 100));
+        grid.RowStyles.Add(new(SizeType.AutoSize));
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+        var query = new TextBox { Width = 210, PlaceholderText = "ツール名・パス・エラーで絞り込み" };
+        var filter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 115 };
+        filter.Items.AddRange(["すべて", "Succeeded", "Failed", "Launched", "Cancelled"]);
+        filter.SelectedIndex = 0;
+        var list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
+        list.Columns.Add("実行時刻", 168); list.Columns.Add("ツール", 170); list.Columns.Add("結果", 105);
+        list.Columns.Add("時間 (ms)", 95); list.Columns.Add("エラー", 200);
+        var sorter = new TableSort(list, (item, column) => {
+            var entry = (Entry)item.Tag!;
+            return column switch { 0 => (IComparable?)entry.Start, 3 => (IComparable?)entry.Duration, _ => null };
+        });
+        sorter.Enable(); sorter.Set(0, true);
+        var status = new Label { AutoSize = true };
+        List<Entry> records = [];
+
+        void Refresh()
+        {
+            var selected = list.SelectedItems.Count > 0 ? list.SelectedItems[0].Tag : null;
+            var rows = records.Where(e => (filter.SelectedIndex == 0 || e.Get("Status") == filter.Text) &&
+                string.Join(" ", new[] { "Name", "Kind", "ToolPath", "Error" }.Select(e.Get)).Contains(query.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+                .Select(e => new ListViewItem(new[] { e.Start?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? e.Get("StartTime"),
+                    e.Get("Name"), e.Get("Status"), e.Get("DurationMs"), e.Get("Error") }) { Tag = e }).ToArray();
+            list.BeginUpdate();
+            try
+            {
+                list.Items.Clear(); list.Items.AddRange(rows); list.Sort();
+                if (selected != null && rows.FirstOrDefault(row => ReferenceEquals(row.Tag, selected)) is { } item) item.Selected = true;
+            }
+            finally { list.EndUpdate(); }
+            status.Text = $"{rows.Length:N0} 件表示（直近 {Limit:N0} 件が対象）";
+        }
+        void Reload()
+        {
+            try { records = Read(); Refresh(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { status.Text = "履歴を読み込めませんでした: " + e.Message; }
+        }
+        void Export()
+        {
+            if (list.Items.Count == 0) return;
+            using var save = new SaveFileDialog { Filter = "CSV|*.csv", FileName = "ツール実行履歴.csv" };
+            if (save.ShowDialog(owner) != DialogResult.OK) return;
+            try
+            {
+                var lines = list.Items.Cast<ListViewItem>().Select(row => {
+                    var entry = (Entry)row.Tag!;
+                    return string.Join(",", CsvFields.Select(field => Escape(entry.Get(field))));
+                });
+                File.WriteAllLines(save.FileName, lines.Prepend(string.Join(",", CsvFields)), new UTF8Encoding(true));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { MessageBox.Show(owner, e.Message, "ツール実行履歴"); }
+        }
+        void Detail()
+        {
+            if (list.SelectedItems.Count == 0 || list.SelectedItems[0].Tag is not Entry entry) return;
+            using var dialog = new Form { Text = "ツール実行履歴の詳細", Size = new Size(800, 500), StartPosition = FormStartPosition.CenterParent };
+            dialog.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both,
+                Text = string.Join(Environment.NewLine, CsvFields.Select(field => field + ": " + entry.Get(field))) });
+            owner.Theme(dialog); dialog.ShowDialog(owner);
+        }
+        bar.Controls.Add(query); bar.Controls.Add(filter);
+        bar.Controls.Add(Launcher.Button("更新", Reload)); bar.Controls.Add(Launcher.Button("CSV保存", Export));
+        bar.Controls.Add(Launcher.Button("詳細", Detail));
+        grid.Controls.Add(bar, 0, 0); grid.Controls.Add(list, 0, 1); grid.Controls.Add(status, 0, 2);
+        page.Controls.Add(grid);
+        query.TextChanged += (_, _) => Refresh(); filter.SelectedIndexChanged += (_, _) => Refresh();
+        list.ItemActivate += (_, _) => Detail();
+        page.VisibleChanged += (_, _) => { if (page.Visible) Reload(); };
+        Reload();
+    }
+
+    static List<Entry> Read()
+    {
+        var records = new List<Entry>();
+        var directory = Path.Combine(Program.UserDir, "History");
+        if (!Directory.Exists(directory)) return records;
+        foreach (var file in Directory.EnumerateFiles(directory, "*.history.jsonl").OrderDescending(StringComparer.Ordinal))
+        {
+            var tail = new Queue<Entry>();
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            while (reader.ReadLine() is { } line)
+            {
+                try
+                {
+                    using var document = JsonDocument.Parse(line);
+                    if (document.RootElement.ValueKind != JsonValueKind.Object) continue;
+                    tail.Enqueue(new Entry(document.RootElement.Clone()));
+                    if (tail.Count > Limit) tail.Dequeue();
+                }
+                catch (JsonException) { /* A partial or invalid record does not hide the rest. */ }
+            }
+            records.AddRange(tail.Reverse().Take(Limit - records.Count));
+            if (records.Count == Limit) break;
+        }
+        return records;
+    }
+
+    static string Escape(string value)
+    {
+        if (value.TrimStart().FirstOrDefault() is '=' or '+' or '-' or '@') value = "'" + value;
+        return "\"" + value.Replace("\"", "\"\"") + "\"";
+    }
+}

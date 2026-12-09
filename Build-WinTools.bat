@@ -1,0 +1,20 @@
+@echo off
+setlocal DisableDelayedExpansion
+pushd "%~dp0" || exit /b 1
+where dotnet >nul 2>&1 || (
+  echo Install the .NET 10 SDK for Windows x64 before building.
+  popd
+  exit /b 1
+)
+set "PUBLISH=-c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false"
+dotnet publish "tools\search\engine\WinTools.Search.csproj" %PUBLISH% -o "%CD%\bin" || goto :failed
+dotnet publish "tools\launcher\native\WinTools.Launcher.csproj" %PUBLISH% -o "%CD%\bin" || goto :failed
+copy /y "tools\launcher\native\WinTools.Builtins.json" "bin\WinTools.Builtins.json" >nul || goto :failed
+start "" /wait "bin\WinTools.Launcher.exe" --self-test || goto :failed
+echo Build complete. Run Start-WinTools.bat.
+popd
+exit /b 0
+:failed
+echo Build or launcher smoke test failed.
+popd
+exit /b 1

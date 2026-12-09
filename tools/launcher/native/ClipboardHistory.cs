@@ -1,0 +1,137 @@
+using System.Runtime.InteropServices;
+
+namespace WinTools;
+
+sealed class ClipboardHistory : NativeWindow, IDisposable
+{
+    [DllImport("user32.dll", SetLastError = true)] static extern bool AddClipboardFormatListener(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+    readonly ListView list = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
+    readonly TextBox preview = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
+    readonly CheckBox capture = new() { Text = "履歴の取得を有効にする", AutoSize = true, Anchor = AnchorStyles.Left };
+    readonly System.Windows.Forms.Timer retry = new() { Interval = 60 };
+    readonly Label status = new() { AutoSize = true, Text = "取得は初期状態でオフです。履歴はメモリ内のみ、最大100件です。" };
+    static readonly string CapturePath = Path.Combine(Program.UserDir, "ClipboardCapture.txt");
+    readonly Queue<ListViewItem> captured = new();
+    sealed record Entry(DateTimeOffset Time, string Text);
+    string? last;
+    uint pending, ignored;
+    int attempts;
+    bool listening, changingCapture;
+
+    internal ClipboardHistory(Launcher owner, TabPage page)
+    {
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 4, Padding = new Padding(12) };
+        grid.ColumnStyles.Add(new(SizeType.Percent, 66)); grid.ColumnStyles.Add(new(SizeType.Percent, 34));
+        grid.RowStyles.Add(new(SizeType.AutoSize)); grid.RowStyles.Add(new(SizeType.AutoSize));
+        grid.RowStyles.Add(new(SizeType.Percent, 100)); grid.RowStyles.Add(new(SizeType.Absolute, 115));
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+        var copy = Launcher.Button("選択内容をコピー", () => {
+            if (list.SelectedItems.Count == 0) return;
+            try { Clipboard.SetText(((Entry)list.SelectedItems[0].Tag!).Text); ignored = GetClipboardSequenceNumber(); }
+            catch (ExternalException) { status.Text = "クリップボードを使用中です。再試行してください。"; }
+        });
+        copy.Enabled = false;
+        bar.Controls.Add(capture); bar.Controls.Add(copy);
+        bar.Controls.Add(Launcher.Button("履歴を消去", () => { retry.Stop(); last = null; captured.Clear(); list.Items.Clear(); preview.Clear(); copy.Enabled = false; }));
+        list.Columns.Add("時刻", 160); list.Columns.Add("コピーしたテキスト", 480);
+        new TableSort(list, (item, column) => column == 0 ? ((Entry)item.Tag!).Time : (IComparable?)null).Enable();
+        list.ClientSizeChanged += (_, _) => list.Columns[1].Width = Math.Max(100, list.ClientSize.Width - list.Columns[0].Width - SystemInformation.VerticalScrollBarWidth - 4);
+        list.SelectedIndexChanged += (_, _) => { copy.Enabled = list.SelectedItems.Count > 0; preview.Text = copy.Enabled ? ((Entry)list.SelectedItems[0].Tag!).Text : ""; };
+        grid.Controls.Add(bar, 0, 0); grid.Controls.Add(status, 0, 1); grid.Controls.Add(list, 0, 2); grid.Controls.Add(preview, 0, 3);
+        grid.SetColumnSpan(bar, 2); grid.SetColumnSpan(status, 2);
+        var presets = new ClipboardPresets(owner, text => PresetClipboard.Copy(Handle, text));
+        grid.Controls.Add(presets, 1, 2); grid.SetRowSpan(presets, 2);
+        page.Controls.Add(grid); owner.Theme(page);
+        retry.Tick += (_, _) => ReadPending();
+        CreateHandle(new CreateParams { Parent = new IntPtr(-3) }); // HWND_MESSAGE
+        try
+        {
+            if (File.Exists(CapturePath))
+            {
+                if (!bool.TryParse(File.ReadAllText(CapturePath), out bool enabled)) throw new InvalidDataException();
+                if (enabled) Start();
+            }
+            capture.Checked = listening;
+            SetStatus();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ExternalException)
+        { status.Text = "履歴の設定を復元できませんでした。取得はオフです。"; }
+        capture.CheckedChanged += (_, _) => {
+            if (changingCapture) return;
+            bool previous = listening;
+            string? error = null;
+            try
+            {
+                if (capture.Checked)
+                {
+                    if (MessageBox.Show(owner, "他のアプリのコピー内容も取得します。この設定は次回起動時も有効です。機密情報を扱うときはオフにしてください。",
+                        "クリップボード履歴", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                    Start();
+                    try { NativeSettings.Atomic(CapturePath, "true"); }
+                    catch { Stop(); throw; }
+                }
+                else
+                {
+                    Stop();
+                    NativeSettings.Atomic(CapturePath, "false");
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ExternalException)
+            {
+                error = previous && !listening
+                    ? "取得を停止しましたが設定を保存できません。次回起動時に再度有効になる可能性があります。"
+                    : "履歴の設定を変更できませんでした。";
+            }
+            finally
+            {
+                changingCapture = true; capture.Checked = listening; changingCapture = false;
+                SetStatus(); if (error != null) status.Text = error;
+            }
+        };
+    }
+    void Start()
+    {
+        ignored = GetClipboardSequenceNumber();
+        listening = AddClipboardFormatListener(Handle);
+        if (!listening) throw new ExternalException("クリップボード履歴の取得を開始できませんでした。");
+    }
+    void SetStatus() => status.Text = listening
+        ? "取得中。画面を隠しても継続します。履歴はメモリ内のみ、最大100件です。"
+        : "取得停止中。履歴は終了時に消去されます。";
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x031D && listening)
+        {
+            pending = GetClipboardSequenceNumber(); attempts = 0;
+            ReadPending();
+        }
+        base.WndProc(ref m);
+    }
+
+    void ReadPending()
+    {
+        retry.Stop();
+        if (!listening || pending == ignored || pending != GetClipboardSequenceNumber()) return;
+        try
+        {
+            if (PresetClipboard.Excluded) return;
+            var text = Clipboard.GetText(TextDataFormat.UnicodeText);
+            if (pending != GetClipboardSequenceNumber()) return;
+            if (text.Length is 0 or > 65536 || text == last) return;
+            last = text;
+            var entry = new Entry(DateTimeOffset.Now, text);
+            var row = new ListViewItem(new[] { entry.Time.ToString("MM-dd HH:mm:ss"), text[..Math.Min(120, text.Length)].Replace('\r', ' ').Replace('\n', ' ') }) { Tag = entry };
+            captured.Enqueue(row);
+            if (list.ListViewItemSorter == null) list.Items.Insert(0, row);
+            else list.Items.Add(row);
+            if (captured.Count > 100) list.Items.Remove(captured.Dequeue());
+            if (list.ListViewItemSorter != null) list.Sort();
+        }
+        catch (ExternalException) { if (++attempts < 5) retry.Start(); }
+    }
+
+    void Stop() { retry.Stop(); if (listening) RemoveClipboardFormatListener(Handle); listening = false; }
+    public void Dispose() { Stop(); DestroyHandle(); retry.Dispose(); }
+}
