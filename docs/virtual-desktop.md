@@ -1,4 +1,4 @@
-# 仮想デスクトップ互換性 (v2.8.0)
+# 仮想デスクトップ互換性 (v2.9.0)
 
 - `WorkspaceDesktop`: 公式 IVirtualDesktopManager、EnumWindows、WINDOWPLACEMENT。所属不明・固定窓は単一所属と扱わない。
 - `VirtualDesktopControl`: 親側ファサード。Helper IPC、5秒期限、直列化、Explorer 世代別キャッシュ、操作別状態、診断。

@@ -20,6 +20,15 @@ static class Workspaces
         ? JsonSerializer.Deserialize<List<Workspace>>(File.ReadAllText(Store), Program.Json) ?? []
         : [];
     internal static void SaveAll(List<Workspace> items) => NativeSettings.Atomic(Store, JsonSerializer.Serialize(items));
+    // Update only captured targets; a missing or failed window must not erase an earlier placement.
+    internal static Workspace MergeLayout(Workspace current, IReadOnlyDictionary<string, WorkspaceDesktop.Placement> captured)
+    {
+        var layout = current.Layout == null ? new Dictionary<string, WorkspaceDesktop.Placement>(StringComparer.Ordinal)
+            : new Dictionary<string, WorkspaceDesktop.Placement>(current.Layout, StringComparer.Ordinal);
+        foreach (var pair in captured)
+            if (current.Targets.Contains(pair.Key, StringComparer.Ordinal)) layout[pair.Key] = pair.Value;
+        return current with { Layout = layout };
+    }
     internal static IEnumerable<Tool> Catalog() => Catalog(Read());
     internal static IEnumerable<Tool> Catalog(IEnumerable<Workspace> workspaces)
     {

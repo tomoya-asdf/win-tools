@@ -37,6 +37,15 @@ static class NativeSmoke
         if (!DesktopVerification.Smoke() || !VirtualDesktopControl.Smoke()) return false;
         var oldPlacement = System.Text.Json.JsonSerializer.Deserialize<WorkspaceDesktop.Placement>("{\"Monitor\":\"DISPLAY1\",\"X\":0,\"Y\":0,\"Width\":800,\"Height\":600,\"Maximized\":true}");
         if (oldPlacement is not { Maximized: true, Minimized: false }) return false;
+        var oldAppearance = System.Text.Json.JsonSerializer.Deserialize<WorkspaceAppearance>("{\"Corner\":\"TR\",\"Width\":600,\"Height\":460}");
+        if (oldAppearance is not { SaveLayoutOnExit: false, Corner: "TR" }) return false;
+        var savedAppearance = new WorkspaceAppearance(SaveLayoutOnExit: true);
+        if (System.Text.Json.JsonSerializer.Deserialize<WorkspaceAppearance>(System.Text.Json.JsonSerializer.Serialize(savedAppearance)) is not { SaveLayoutOnExit: true }) return false;
+        var originalLayout = new Dictionary<string, WorkspaceDesktop.Placement> { ["a"] = oldPlacement, ["b"] = oldPlacement };
+        var layoutWorkspace = new Workspaces.Workspace(wid, "Layout test", ["a", "b"], originalLayout);
+        var movedPlacement = oldPlacement with { X = 42, Minimized = true };
+        var mergedLayout = Workspaces.MergeLayout(layoutWorkspace, new Dictionary<string, WorkspaceDesktop.Placement> { ["a"] = movedPlacement, ["unregistered"] = movedPlacement }).Layout!;
+        if (mergedLayout.Count != 2 || mergedLayout["a"] != movedPlacement || mergedLayout["b"] != oldPlacement || originalLayout["a"] != oldPlacement) return false;
         string[] kinds=["FolderCompare","WorkLogs","FolderLogs","TemporaryCopy","TemporaryClear","FileMonitor","FileInventory","SheetInventory","Ocr"];
         if(!kinds.All(k=>tools.Any(t=>t.Kind==k)))return false;
         if(tools.Any(t=>t.Kind is "TemporaryWatch" or "ClipboardHistory" or "ExecutionHistory"))return false;

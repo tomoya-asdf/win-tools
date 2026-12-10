@@ -14,6 +14,10 @@ sealed class WorkspaceCard : Form
     readonly ListView targets = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
     readonly Label nameLabel = new() { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
     readonly TableLayoutPanel stack = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5 };
+    readonly Label heading = NativeUi.Heading("● WIN TOOLS  /  作業ワークスペース");
+    readonly Button toggle = Launcher.Button("縮小 ▲");
+    readonly TableLayoutPanel nameRow = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+    bool compact;
     Font? nameFont;
     WorkspaceAppearance appearance = new();
     readonly string monitorName;
@@ -119,14 +123,21 @@ sealed class WorkspaceCard : Form
         monitorName = Screen.FromPoint(Cursor.Position).DeviceName;
         stack.RowStyles.Add(new(SizeType.AutoSize)); stack.RowStyles.Add(new(SizeType.Absolute, 44));
         stack.RowStyles.Add(new(SizeType.AutoSize)); stack.RowStyles.Add(new(SizeType.Percent, 100)); stack.RowStyles.Add(new(SizeType.Absolute, 64));
-        stack.Controls.Add(NativeUi.Heading("● WIN TOOLS  /  作業ワークスペース"), 0, 0);
+        stack.Controls.Add(heading, 0, 0);
         nameLabel.Text = workspace.Name; nameLabel.AccessibleName = "現在のワークスペース名: " + workspace.Name;
-        stack.Controls.Add(nameLabel, 0, 1);
+        nameRow.ColumnStyles.Add(new(SizeType.Percent, 100)); nameRow.ColumnStyles.Add(new(SizeType.AutoSize));
+        nameRow.RowStyles.Add(new(SizeType.Percent, 100));
+        toggle.Anchor = AnchorStyles.Right; toggle.AccessibleName = "詳細表示と名前のみの表示を切り替え";
+        toggle.Click += (_, _) => { if (!busy) { compact = !compact; ApplyAppearance(); } };
+        nameRow.Controls.Add(nameLabel, 0, 0); nameRow.Controls.Add(toggle, 1, 0);
+        stack.Controls.Add(nameRow, 0, 1);
         buttons.Controls.AddRange([
             Launcher.Button("一覧・移動", () => _ = Perform(Browse)),
             Launcher.Button("設定", () => _ = Perform(() => { WorkspaceAppearance.Edit(this, () => { foreach(var card in Active.Values.ToArray()) card.ApplyAppearance(); owner.NotifyWorkspaceOpacityChanged(); }); return Task.CompletedTask; }, requiresDesktop: false)),
             Launcher.Button("終了", () => _ = Perform(() => StopOrRestart(false))),
             Launcher.Button("再起動", () => _ = Perform(() => StopOrRestart(true))),
+            Launcher.Button("配置保存", () => _ = Perform(() => { SaveApprovedLayout(); return Task.CompletedTask; })),
+            Launcher.Button("再配置", () => _ = Perform(() => { RestoreApprovedLayout(); return Task.CompletedTask; })),
             Launcher.Button("配置・関連付け", () => _ = Perform(() => { SaveLayout(); return Task.CompletedTask; })),
             Launcher.Button("開く", () => _ = Perform(OpenSelected)),
             Launcher.Button("閉じる", () => _ = Perform(CloseSelected))]);
@@ -150,14 +161,40 @@ sealed class WorkspaceCard : Form
         Opacity = new Palette().Int("WorkspaceOpacityPercent", 96, 50, 100) / 100d;
         var area = Screen.AllScreens.FirstOrDefault(x => x.DeviceName == monitorName)?.WorkingArea ?? Screen.FromPoint(Cursor.Position).WorkingArea;
         var scale = DeviceDpi / 96f;
-        int width = Math.Min(Math.Max((int)(appearance.Width * scale), (int)(560 * scale)), Math.Max(100, area.Width - 24));
-        ClientSize = new Size(width, Math.Min((int)(appearance.Height * scale), Math.Max(100, area.Height - 24)));
-        buttons.MaximumSize = new Size(Math.Max(100,ClientSize.Width-Padding.Horizontal-12),0);
+        toggle.Text = compact ? "詳細 ▼" : "縮小 ▲";
         var font = new Font(appearance.NameFont,appearance.NameSize,FontStyle.Bold);
         nameLabel.Font = font; nameFont?.Dispose(); nameFont = font;
         nameLabel.ForeColor = appearance.NameColor is int color ? Color.FromArgb(color) : NativeUi.Accent(new Palette().Dark);
-        stack.RowStyles[1].Height = Math.Max(40 * scale, TextRenderer.MeasureText(workspace.Name, font).Height + 12 * scale);
-        stack.RowStyles[4].Height = Math.Max(64 * scale, Font.Height * 3 + 8);
+        var measured = TextRenderer.MeasureText(workspace.Name, font);
+        int headerHeight = Math.Max((int)(40 * scale), Math.Max(measured.Height + (int)(12 * scale), toggle.GetPreferredSize(Size.Empty).Height + toggle.Margin.Vertical));
+        stack.SuspendLayout();
+        try
+        {
+            // Keep all controls alive (including monitoring), but give hidden rows no space.
+            heading.Visible = buttons.Visible = targets.Visible = status.Visible = !compact;
+            stack.RowStyles[0].SizeType = compact ? SizeType.Absolute : SizeType.AutoSize;
+            stack.RowStyles[0].Height = 0;
+            stack.RowStyles[1].Height = headerHeight;
+            stack.RowStyles[2].SizeType = compact ? SizeType.Absolute : SizeType.AutoSize;
+            stack.RowStyles[2].Height = 0;
+            stack.RowStyles[3].SizeType = compact ? SizeType.Absolute : SizeType.Percent;
+            stack.RowStyles[3].Height = compact ? 0 : 100;
+            stack.RowStyles[4].Height = compact ? 0 : Math.Max(64 * scale, Font.Height * 3 + 8);
+            stack.AutoScrollPosition = Point.Empty;
+            stack.AutoScrollMinSize = Size.Empty;
+            stack.AutoScroll = !compact;
+        }
+        finally { stack.ResumeLayout(true); }
+        if (compact)
+        {
+            int desired = measured.Width + toggle.GetPreferredSize(Size.Empty).Width + toggle.Margin.Horizontal + nameLabel.Margin.Horizontal + Padding.Horizontal + 12;
+            ClientSize = new Size(Math.Min(Math.Max((int)(220 * scale), desired), Math.Max(100, area.Width - 24)),
+                Math.Min(headerHeight + Padding.Vertical, Math.Max(40, area.Height - 24)));
+            PositionCard(); return;
+        }
+        int width = Math.Min(Math.Max((int)(appearance.Width * scale), (int)(560 * scale)), Math.Max(100, area.Width - 24));
+        ClientSize = new Size(width, Math.Min((int)(appearance.Height * scale), Math.Max(100, area.Height - 24)));
+        buttons.MaximumSize = new Size(Math.Max(100,ClientSize.Width-Padding.Horizontal-12),0);
         stack.PerformLayout();
         int needed = Padding.Vertical + (int)stack.RowStyles[1].Height + (int)stack.RowStyles[4].Height + buttons.GetPreferredSize(buttons.MaximumSize).Height + Font.Height * 3 + 120;
         ClientSize = new Size(width, Math.Min(Math.Max(ClientSize.Height, needed), Math.Max(100, area.Height - 24)));
@@ -279,7 +316,7 @@ sealed class WorkspaceCard : Form
     async Task Perform(Func<Task> action, bool requiresDesktop = true)
     {
         if (busy || IsDisposed) return;
-        busy = true; buttons.Enabled = false; TopMost = false; status.Text = "処理中…";
+        busy = true; buttons.Enabled = false; toggle.Enabled = false; TopMost = false; status.Text = "処理中…";
         try
         {
             if (requiresDesktop && !await VirtualDesktopControl.EnsureAsync()) throw new InvalidOperationException(VirtualDesktopControl.UnsupportedMessage);
@@ -287,7 +324,7 @@ sealed class WorkspaceCard : Form
         }
         catch (OperationCanceledException) when (IsDisposed || Disposing) { }
         catch (Exception e) { if (!IsDisposed) status.Text = e.Message; }
-        finally { if (!owner.IsDisposed) owner.RefreshWorkspaceAvailability(); if (!IsDisposed) { busy = false; buttons.Enabled = true; TopMost = appearance.TopMost; } }
+        finally { if (!owner.IsDisposed) owner.RefreshWorkspaceAvailability(); if (!IsDisposed) { busy = false; buttons.Enabled = true; toggle.Enabled = true; TopMost = appearance.TopMost; } }
     }
     void CheckDesktop()
     {
@@ -379,6 +416,55 @@ sealed class WorkspaceCard : Form
         bool top = TopMost; TopMost = false;
         try { MessageBox.Show(this, message, title); } finally { if (!IsDisposed) TopMost = top; }
     }
+    void PersistLayout(IReadOnlyDictionary<string, WorkspaceDesktop.Placement> captured)
+    {
+        if (captured.Count == 0) return;
+        var all = Workspaces.Read();
+        int index = all.FindIndex(x => x.Id == workspace.Id);
+        if (index < 0) throw new InvalidOperationException("登録が見つかりません。");
+        var updated = Workspaces.MergeLayout(all[index], captured);
+        all[index] = updated; Workspaces.SaveAll(all); workspace = updated;
+    }
+    WorkspaceDesktop.Placement CapturePlacement(WorkspaceDesktop.Window w) =>
+        WorkspaceDesktop.Capture(w, desktop) with { TitleHint = w.Title, ExecutableHint = WorkspaceDesktop.Executable(w) };
+
+    (int Saved, int Skipped, List<string> Failures) CaptureApprovedLayout()
+    {
+        CheckDesktop(); MonitorTargets(true);
+        var captured = new Dictionary<string, WorkspaceDesktop.Placement>(TargetKey);
+        var failures = new List<string>();
+        int skipped = 0;
+        var seen = new HashSet<nint>();
+        foreach (var target in workspace.Targets.Distinct(TargetKey))
+        {
+            if (!closeApproved.Contains(target) || !windows.TryGetValue(target, out var w) || !seen.Add(w.Handle)) { skipped++; continue; }
+            try { captured[target] = CapturePlacement(w); }
+            catch (Exception e) { failures.Add(target + ": " + e.Message); }
+        }
+        PersistLayout(captured);
+        return (captured.Count, skipped, failures);
+    }
+    void SaveApprovedLayout()
+    {
+        var result = CaptureApprovedLayout();
+        status.Text = $"配置保存: {result.Saved} 件 / 対象外 {result.Skipped} 件 / 失敗 {result.Failures.Count} 件。未保存の項目は「配置・関連付け」で指定できます。";
+        if (result.Failures.Count > 0) ShowMessage(status.Text + "\n" + string.Join("\n", result.Failures), "配置保存");
+    }
+    void RestoreApprovedLayout()
+    {
+        CheckDesktop(); MonitorTargets(true);
+        int restored = 0, skipped = 0;
+        var failures = new List<string>(); var seen = new HashSet<nint>();
+        foreach (var target in workspace.Targets.Distinct(TargetKey))
+        {
+            if (!closeApproved.Contains(target) || !windows.TryGetValue(target, out var w) ||
+                workspace.Layout?.GetValueOrDefault(target) is not { } saved || !seen.Add(w.Handle)) { skipped++; continue; }
+            try { WorkspaceDesktop.Restore(w, desktop, saved); restored++; }
+            catch (Exception e) { failures.Add(target + ": " + e.Message); }
+        }
+        status.Text = $"再配置要求: {restored} 件 / 対象外 {skipped} 件 / 失敗 {failures.Count} 件。未関連付けの項目は「配置・関連付け」で指定してください。";
+        if (failures.Count > 0) ShowMessage(status.Text + "\n" + string.Join("\n", failures), "再配置");
+    }
     void SaveLayout()
     {
         CheckDesktop();
@@ -415,12 +501,8 @@ sealed class WorkspaceCard : Form
                 var layout = workspace.Layout == null ? new Dictionary<string, WorkspaceDesktop.Placement>(TargetKey) : new Dictionary<string, WorkspaceDesktop.Placement>(workspace.Layout, TargetKey);
                 if (save)
                 {
-                    foreach (var (target, w) in selected) layout[target] = WorkspaceDesktop.Capture(w, desktop) with { TitleHint = w.Title, ExecutableHint = WorkspaceDesktop.Executable(w) };
-                    var updated = workspace with { Layout = layout };
-                    var all = Workspaces.Read();
-                    int index = all.FindIndex(x => x.Id == workspace.Id);
-                    if (index < 0) throw new InvalidOperationException("登録が見つかりません。");
-                    all[index] = updated; Workspaces.SaveAll(all); workspace = updated;
+                    var captured = selected.ToDictionary(pair => pair.Key, pair => CapturePlacement(pair.Value), TargetKey);
+                    PersistLayout(captured);
                 }
                 else
                 {
@@ -483,12 +565,24 @@ sealed class WorkspaceCard : Form
         if (!bindings.TryGetValue(workspace.Id, out var binding) || binding.Desktop != desktop || bindings.Any(b => b.Key != workspace.Id && b.Value.Desktop == desktop))
             throw new InvalidOperationException("専用デスクトップの関連付けを確認できません。");
         if (!restart && (await VirtualDesktopControl.ListAsync()).Length <= 1) throw new InvalidOperationException("最後の仮想デスクトップは削除できません。");
+        MonitorTargets(true);
         var tracked = windows.Where(pair => closeApproved.Contains(pair.Key)).Select(pair => pair.Value)
             .Where(w => WorkspaceDesktop.InDesktop(w, desktop)).DistinctBy(w => w.Handle).ToArray();
         string action = restart ? "再起動" : "終了";
-        if (MessageBox.Show(this, $"「{workspace.Name}」を{action}しますか？\n関連付け済みの {tracked.Length} 個のウィンドウに通常の終了を要求します。\n手動選択した窓と、新規起動を確認できた窓だけが対象です。終了時は仮想デスクトップも削除します。未関連付けのウィンドウは Windows により別のデスクトップに移されます。",
+        bool saveOnExit = WorkspaceAppearance.Read().SaveLayoutOnExit;
+        string saveNote = saveOnExit ? "\n終了要求の前に承認済みウィンドウの配置を保存します。" : "";
+        if (MessageBox.Show(this, $"「{workspace.Name}」を{action}しますか？\n関連付け済みの {tracked.Length} 個のウィンドウに通常の終了を要求します。\n手動選択した窓と、新規起動を確認できた窓だけが対象です。終了時は仮想デスクトップも削除します。未関連付けのウィンドウは Windows により別のデスクトップに移されます。{saveNote}",
             Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         CheckDesktop();
+        if (saveOnExit)
+        {
+            var result = CaptureApprovedLayout();
+            if (result.Failures.Count > 0 && MessageBox.Show(this,
+                $"配置を {result.Saved} 件保存しましたが、{result.Failures.Count} 件は取得できませんでした。以前の配置は保持します。\n" +
+                string.Join("\n", result.Failures.Take(10)) + "\nこのまま続行しますか？", Text,
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            CheckDesktop();
+        }
         foreach (var w in tracked) WorkspaceDesktop.RequestClose(w, desktop);
         var timer = Stopwatch.StartNew();
         var token = lifetime.Token;
