@@ -11,10 +11,10 @@ namespace WinTools
     public sealed class FolderChange
     {
         public DateTime TimeCreated { get; set; }
-        public string Operation { get; set; }
-        public string Name { get; set; }
-        public string ParentPathNow { get; set; }
-        public string PathHint { get; set; }
+        public string Operation { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public string? ParentPathNow { get; set; }
+        public string? PathHint { get; set; }
         public ulong FileId { get; set; }
         public ulong ParentFileId { get; set; }
         public long Usn { get; set; }
@@ -34,7 +34,7 @@ namespace WinTools
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool DeviceIoControl(SafeFileHandle handle, uint code,
-            byte[] input, int inputSize, [Out] byte[] output, int outputSize,
+            byte[]? input, int inputSize, [Out] byte[] output, int outputSize,
             out int bytesReturned, IntPtr overlapped);
 
         // FILE_ID_DESCRIPTOR includes a 16-byte union, including on 32-bit Windows.
@@ -67,7 +67,7 @@ namespace WinTools
             return handle;
         }
 
-        private static string ParentPath(SafeFileHandle volume, ulong parentId)
+        private static string? ParentPath(SafeFileHandle volume, ulong parentId)
         {
             FileIdDescriptor id = new FileIdDescriptor { Size = 24, Type = 0, Id = parentId };
             // Zero access queries metadata; BACKUP_SEMANTICS permits directories.
@@ -193,7 +193,7 @@ namespace WinTools
                 }
                 FolderChange[] result = latest.ToArray();
                 Array.Reverse(result);
-                Dictionary<ulong, string> parents = new Dictionary<ulong, string>();
+                Dictionary<ulong, string?> parents = new Dictionary<ulong, string?>();
                 foreach (FolderChange change in result)
                 {
                     cancellation.ThrowIfCancellationRequested();

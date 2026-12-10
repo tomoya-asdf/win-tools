@@ -15,7 +15,8 @@ record Settings {
  public int intervalMinutes {get;init;}=60;
  public int maxFileMB {get;init;}=50;
  public int maxCacheMB {get;init;}=5120;
- public int scanDelayMs {get;init;}=2;
+ public int scanBatchSize {get;init;}=1000;
+ public int scanDelayMs {get;init;}=0;
  public int maxResults {get;init;}=1000;
  public bool watchChanges {get;init;}=true;
  public string[] excludeDirectories {get;init;}=[".git","node_modules","$RECYCLE.BIN","System Volume Information"];
@@ -29,14 +30,14 @@ static class Program {
  static long Now()=>DateTimeOffset.UtcNow.ToUnixTimeSeconds();
  static Settings Config(){
   var c=File.Exists(P("SearchSettings.json"))?JsonSerializer.Deserialize<Settings>(File.ReadAllText(P("SearchSettings.json")))??throw new InvalidDataException("Empty settings"):new Settings();
-  if(c.schemaVersion!=1||c.intervalMinutes is <1 or >1440||c.maxFileMB is <1 or >200||c.maxCacheMB is <64 or >100000||c.scanDelayMs is <0 or >1000||c.maxResults is <1 or >10000)throw new InvalidDataException("Invalid search settings");
+  if(c.schemaVersion!=1||c.intervalMinutes is <1 or >1440||c.maxFileMB is <1 or >200||c.maxCacheMB is <64 or >1000000||c.scanBatchSize is <100 or >10000||c.scanDelayMs is <0 or >1000||c.maxResults is <1 or >10000)throw new InvalidDataException("Invalid search settings");
   string[] Normalize(string[] roots)=>roots.Select(x=>Path.IsPathFullyQualified(x)?Path.TrimEndingDirectorySeparator(Path.GetFullPath(x)):throw new InvalidDataException("Absolute root required")).Distinct(CI).ToArray();
   return c with {fileRoots=Normalize(c.fileRoots),grepRoots=Normalize(c.grepRoots)};
  }
  static SqliteCommand Cmd(SqliteConnection db,string sql,params object?[] args){var cmd=db.CreateCommand();cmd.CommandText=sql;for(int i=0;i<args.Length;i++)cmd.Parameters.AddWithValue("$p"+i,args[i]??DBNull.Value);return cmd;}
  static void Exec(SqliteConnection db,string sql,params object?[] args){using var cmd=Cmd(db,sql,args);cmd.ExecuteNonQuery();}
  static List<Dictionary<string,object?>> Rows(SqliteConnection db,string sql,params object?[] args){using var cmd=Cmd(db,sql,args);using var r=cmd.ExecuteReader();var list=new List<Dictionary<string,object?>>();while(r.Read()){var d=new Dictionary<string,object?>();for(int i=0;i<r.FieldCount;i++)d[r.GetName(i)]=r.IsDBNull(i)?null:r.GetValue(i);list.Add(d);}return list;}
- static SqliteConnection Open(){var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=P("index.db"),DefaultTimeout=15,Pooling=false}.ToString());db.Open();Exec(db,"PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;");Exec(db,"""
+ static SqliteConnection Open(){var db=IndexStorage.Connect(BaseDir,false);Exec(db,"PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=2000; PRAGMA secure_delete=ON;");Exec(db,"""
  CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY,root TEXT,path TEXT,name TEXT,ext TEXT,size INTEGER,mtime INTEGER,is_dir INTEGER,seen INTEGER,extracted INTEGER DEFAULT 0,error TEXT DEFAULT '',UNIQUE(root,path));
  CREATE INDEX IF NOT EXISTS files_root_seen ON files(root,seen);
  CREATE VIRTUAL TABLE IF NOT EXISTS names USING fts5(name,path,tokenize='trigram');
@@ -53,15 +54,19 @@ static class Program {
  static string[] Roots(Settings c)=>c.fileRoots.Concat(GrepRoots(c)).Distinct(CI).ToArray();
  static void State(SqliteConnection db,string root,string status)=>Exec(db,"INSERT OR REPLACE INTO states VALUES($p0,$p1,$p2)",root,Now(),status);
  static bool Inside(string path,string root)=>CI.Equals(path,root)||path.StartsWith(Path.TrimEndingDirectorySeparator(root)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
- static IEnumerable<FileSystemInfo> Walk(string root,Settings c){var stack=new Stack<DirectoryInfo>();stack.Push(new DirectoryInfo(root));while(stack.Count>0){foreach(var f in stack.Pop().EnumerateFileSystemInfos()){if(c.excludeDirectories.Contains(f.Name,CI)||Inside(f.FullName,BaseDir)||(f.Attributes&FileAttributes.ReparsePoint)!=0)continue;yield return f;if(f is DirectoryInfo d)stack.Push(d);}}}
+ static IEnumerable<FileSystemInfo> Walk(string root,Settings c){var stack=new Stack<DirectoryInfo>();stack.Push(new DirectoryInfo(root));while(stack.Count>0){foreach(var f in stack.Pop().EnumerateFileSystemInfos("*",new EnumerationOptions { RecurseSubdirectories=false, IgnoreInaccessible=false, AttributesToSkip=0, BufferSize=65536 })){if(c.excludeDirectories.Contains(f.Name,CI)||Inside(f.FullName,BaseDir)||(f.Attributes&FileAttributes.ReparsePoint)!=0)continue;yield return f;if(f is DirectoryInfo d)stack.Push(d);}}}
+ sealed record Entry(long Id,long Size,long Modified,long Extracted,string Error,long IsDir);
  static (bool Eligible, bool Ready, bool Changed) IndexEntry(SqliteConnection db, Settings c, string root, FileSystemInfo item, long generation, bool grep)
  {
   bool directory = item is DirectoryInfo;
   long size = item is FileInfo file ? file.Length : 0;
   long modified = (item.LastWriteTimeUtc.Ticks - DateTime.UnixEpoch.Ticks) * 100;
   string extension = directory ? "" : item.Extension.ToLowerInvariant();
-  var old = Rows(db, "SELECT id,size,mtime,extracted,error,is_dir FROM files WHERE root=$p0 AND path=$p1", root, item.FullName).FirstOrDefault();
-  bool changed = old == null || (long)old["size"]! != size || (long)old["mtime"]! != modified || (long)old["is_dir"]! != (directory ? 1 : 0);
+  Entry? old = null;
+  using (var lookup=Cmd(db,"SELECT id,size,mtime,extracted,error,is_dir FROM files WHERE root=$p0 AND path=$p1",root,item.FullName))
+  using (var row=lookup.ExecuteReader())
+   if (row.Read()) old=new(row.GetInt64(0),row.GetInt64(1),row.GetInt64(2),row.GetInt64(3),row.GetString(4),row.GetInt64(5));
+  bool changed = old == null || old.Size != size || old.Modified != modified || old.IsDir != (directory ? 1 : 0);
   bool eligible = !directory && grep && c.extensions.Contains(extension, CI) && size <= c.maxFileMB * 1048576L;
   long id;
   if (old == null)
@@ -72,17 +77,17 @@ static class Program {
   }
   else
   {
-   id = (long)old["id"]!;
+   id = old.Id;
    if (changed)
     Exec(db, "UPDATE files SET size=$p0,mtime=$p1,is_dir=$p2,ext=$p3,seen=$p4 WHERE id=$p5", size, modified, directory ? 1 : 0, extension, generation, id);
    else if (generation != 0)
     Exec(db, "UPDATE files SET seen=$p0 WHERE id=$p1", generation, id);
   }
   int extractionVersion = extension == ".pdf" ? 2 : 1;
-  long previousExtraction = old == null ? 0 : (long)old["extracted"]!;
+  long previousExtraction = old == null ? 0 : old.Extracted;
   bool extracted = previousExtraction == extractionVersion;
   if (old != null && (changed || previousExtraction != 0 && (!eligible || !extracted) ||
-      (!eligible || !extracted) && !string.IsNullOrEmpty((string?)old["error"])))
+      (!eligible || !extracted) && !string.IsNullOrEmpty(old.Error)))
   {
    Exec(db, "DELETE FROM chunks WHERE file_id=$p0", id);
    Exec(db, "UPDATE files SET extracted=0,error='' WHERE id=$p0", id);
@@ -112,10 +117,11 @@ static class Program {
  }
 
  static void Scan(SqliteConnection db,Settings c){var roots=Roots(c);var grep=GrepRoots(c);var progress=new ScanProgress(BaseDir,roots,c.fileRoots,grep);foreach(var r in Rows(db,"SELECT root FROM states UNION SELECT DISTINCT root FROM files")){var root=(string)r["root"]!;if(!roots.Contains(root,CI)){Exec(db,"DELETE FROM files WHERE root=$p0",root);Exec(db,"DELETE FROM states WHERE root=$p0",root);}else if(!grep.Contains(root,CI)){Exec(db,"DELETE FROM chunks WHERE file_id IN (SELECT id FROM files WHERE root=$p0)",root);Exec(db,"UPDATE files SET extracted=0 WHERE root=$p0",root);}}
- foreach(var root in roots){long gen=DateTime.UtcNow.Ticks;long count=0;var current=progress.For(root);current.State="Scanning";progress.Publish(true);State(db,root,"Scanning: 0");bool tx=false;try{Exec(db,"BEGIN IMMEDIATE");tx=true;foreach(var f in Walk(root,c)){   var result = IndexEntry(db,c,root,f,gen,grep.Contains(root,CI));
+ foreach(var root in roots){long gen=DateTime.UtcNow.Ticks;long count=0;var batch=System.Diagnostics.Stopwatch.StartNew();var current=progress.For(root);current.State="Scanning";progress.Publish(true);State(db,root,"Scanning: 0");bool tx=false;try{Exec(db,"BEGIN IMMEDIATE");tx=true;foreach(var f in Walk(root,c)){   var result = IndexEntry(db,c,root,f,gen,grep.Contains(root,CI));
    if(result.Eligible){current.Eligible++;if(result.Ready)current.GrepReady++;else current.GrepFailed++;}
  current.Processed=++count;progress.Publish();
- if(count%100==0){Exec(db,"COMMIT");tx=false;current.Committed=count;progress.Publish(true);State(db,root,$"Scanning: {count}");if(Directory.EnumerateFiles(BaseDir,"index.db*").Sum(x=>new FileInfo(x).Length)>=c.maxCacheMB*1048576L)throw new IOException("Cache soft limit reached");Exec(db,"BEGIN IMMEDIATE");tx=true;}if(result.Changed&&c.scanDelayMs>0)Thread.Sleep(c.scanDelayMs);}
+ if(count%c.scanBatchSize==0||batch.ElapsedMilliseconds>=2000){batch.Restart();Exec(db,"COMMIT");tx=false;current.Committed=count;progress.Publish(true);State(db,root,$"Scanning: {count}");if(IndexStorage.Bytes(BaseDir)>=c.maxCacheMB*1048576L)throw new IOException("Cache soft limit reached");Exec(db,"BEGIN IMMEDIATE");tx=true;}if(result.Changed&&c.scanDelayMs>0)Thread.Sleep(c.scanDelayMs);}
+ if(IndexStorage.Bytes(BaseDir)>=c.maxCacheMB*1048576L)throw new IOException("Cache soft limit reached");
  Exec(db,"DELETE FROM files WHERE root=$p0 AND seen<>$p1",root,gen);Exec(db,"COMMIT");tx=false;current.Committed=count;State(db,root,$"Ready: {count}; extraction errors: {Rows(db,"SELECT count(*) n FROM files WHERE root=$p0 AND error<>''",root)[0]["n"]}");current.State="Ready";}catch(Exception e){if(tx)Exec(db,"ROLLBACK");State(db,root,"Incomplete: "+e.Message);current.State="Incomplete";current.Error=e.Message;}progress.Publish(true);}
  progress.Publish(true,finished:true);Exec(db,"PRAGMA wal_checkpoint(PASSIVE)");}
  static object Query(SqliteConnection db,Settings c,Request r,bool summary=true){if(r.mode is not ("files" or "grep"))throw new InvalidDataException("Invalid mode");bool grep=r.mode=="grep";var roots=grep?GrepRoots(c):c.fileRoots;var args=new List<object?>();string Arg(object? o){args.Add(o);return "$p"+(args.Count-1);}var where=new List<string>();where.Add(roots.Length==0?"0":"f.root IN ("+string.Join(",",roots.Select(x=>Arg(x)))+")");
@@ -141,7 +147,7 @@ static class Program {
  static void ApplyChanges(SqliteConnection db, Settings config, string root, ICollection<string> paths)
  {
   bool grep = GrepRoots(config).Contains(root,CI);
-  if (Directory.EnumerateFiles(BaseDir,"index.db*").Sum(path => new FileInfo(path).Length) >= config.maxCacheMB * 1048576L)
+  if (IndexStorage.Bytes(BaseDir) >= config.maxCacheMB * 1048576L)
    throw new IOException("Cache soft limit reached");
   Exec(db,"BEGIN IMMEDIATE");
   try
@@ -177,6 +183,12 @@ static class Program {
   catch { Exec(db,"ROLLBACK"); throw; }
  }
 
+ static bool IsNetworkRoot(string root)
+ {
+  if (root.StartsWith(@"\\",StringComparison.Ordinal)) return true;
+  try { return new DriveInfo(Path.GetPathRoot(root)!).DriveType==DriveType.Network; }
+  catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { return true; }
+ }
  static void Loop()
  {
   while (true)
@@ -187,7 +199,7 @@ static class Program {
    File.Delete(refresh);
    var watchers = new List<FileSystemWatcher>();
    var pending = new ConcurrentQueue<(string Root,string Path)>();
-   int invalid = 0;
+   int invalid = 0, pendingCount = 0;
    try
    {
     var roots = Roots(config);
@@ -206,7 +218,7 @@ static class Program {
        void Add(string path)
        {
         if (IsExcluded(path,root,config)) return;
-        if (pending.Count >= 20000) Interlocked.Exchange(ref invalid,1);
+        if (Interlocked.Increment(ref pendingCount)>20000) { Interlocked.Decrement(ref pendingCount); Interlocked.Exchange(ref invalid,1); }
         else pending.Enqueue((root,path));
        }
        FileSystemEventHandler changed = (_,e) => Add(e.FullPath);
@@ -224,7 +236,7 @@ static class Program {
     using var db = Open();
     Scan(db,config);
     var deadline = DateTime.UtcNow.AddMinutes(config.intervalMinutes);
-    bool allWatched = config.watchChanges && watchers.Count == roots.Length &&
+    bool allWatched = config.watchChanges && watchers.Count == roots.Length && !roots.Any(IsNetworkRoot) &&
      !Rows(db,"SELECT root FROM states WHERE status LIKE 'Incomplete:%'").Any();
     while (Volatile.Read(ref invalid) == 0 && !File.Exists(refresh) && File.GetLastWriteTimeUtc(P("SearchSettings.json")) == configStamp)
     {
@@ -238,6 +250,7 @@ static class Program {
      var changes = new Dictionary<string,HashSet<string>>(CI);
      while (pending.TryDequeue(out var item))
      {
+      Interlocked.Decrement(ref pendingCount);
       if (!changes.TryGetValue(item.Root,out var paths)) changes.Add(item.Root,paths = new HashSet<string>(StringComparer.Ordinal));
       paths.Add(item.Path);
      }
@@ -256,11 +269,8 @@ static class Program {
  }
  static SqliteConnection OpenQuery()
  {
-  if (!File.Exists(P("index.db"))) return Open();
-  var db = new SqliteConnection(new SqliteConnectionStringBuilder
-   { DataSource=P("index.db"), Mode=SqliteOpenMode.ReadOnly, DefaultTimeout=5 }.ToString());
-  db.Open();
-  return db;
+  if (!File.Exists(P(IndexStorage.Database))) return Open();
+  return IndexStorage.Connect(BaseDir,true);
  }
 
  static void Serve()
@@ -310,6 +320,7 @@ static class Program {
    if(a[0] is "scan" or "loop" or "purge")
    {
     using var worker=new FileStream(P("worker.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+    IndexStorage.RemoveLegacy(BaseDir);
     if(a[0]=="loop")Loop();
     else if(a[0]=="purge")
     {

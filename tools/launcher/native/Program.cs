@@ -176,7 +176,7 @@ sealed class Launcher : Form, IMessageFilter
         tabs.DrawItem+=(_,e)=>NativeUi.DrawTab(tabs,e,dark);
         var page=new TabPage("ツール検索"); tabs.TabPages.Add(page); tabs.TabPages.Add(new TabPage("ファイル検索"));tabs.TabPages.Add(new TabPage("Grep検索"));tabs.TabPages.AddRange([clipboardPage,historyPage,settingsPage]);
         var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(12)};grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.Controls.Add(grid);
-        var top=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3};top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));input.PlaceholderText="ツール名・キーワードで検索";input.Margin=new Padding(0,8,8,12);top.Controls.Add(input,0,0);top.Controls.Add(category,1,0);top.Controls.Add(back,2,0);grid.Controls.Add(top,0,0);category.Items.AddRange(new object[]{"すべて","一覧作成","一時保存","Windows ツール","アプリ","Excel マクロ","作業ワークスペース"});category.SelectedIndex=0;
+        var top=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3};top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));input.PlaceholderText="ツール名・キーワードで検索";input.Margin=new Padding(0,8,8,12);top.Controls.Add(input,0,0);top.Controls.Add(category,1,0);top.Controls.Add(back,2,0);grid.Controls.Add(top,0,0);category.Items.AddRange(new object[]{"すべて","一覧作成","一時保存","Windows ツール","アプリ","Excel マクロ"});if(VirtualDesktopControl.IsSupported)category.Items.Add("作業ワークスペース");category.SelectedIndex=0;
         category.DropDownWidth = 190;
         list.Columns.Add("名前",490);list.Columns.Add("カテゴリ",180);list.Columns.Add("最終実行日時",190);
         new TableSort(list, (row,column) => column == 2 && row.Tag is Tool tool ? LastRun(tool) : null).Enable();
@@ -188,10 +188,10 @@ sealed class Launcher : Form, IMessageFilter
             try { NativeSettings.CustomTools(this); }
             catch (Exception e) { MessageBox.Show(this, e.Message, "独自ツールの管理"); }
         }));
-        footer.Controls.Add(Button("作業ワークスペース管理", () =>
+        footer.Controls.Add(Button("作業ワークスペースの管理", () =>
         {
             try { Workspaces.Manage(this); }
-            catch (Exception e) { MessageBox.Show(this, e.Message, "作業ワークスペース管理"); }
+            catch (Exception e) { MessageBox.Show(this, e.Message, "作業ワークスペースの管理"); }
         }));
         footer.Controls.Add(status);grid.Controls.Add(footer,0,2);
         // Auto-sized outer rows reserve enough height for the heading and the close button at any font size.

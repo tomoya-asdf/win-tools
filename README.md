@@ -1,14 +1,16 @@
 # win-tools
 
-Windows 10/11 x64 向けのツール集です。配布 ZIP を展開し、展開先の直下にある `WinTools.Launcher.exe` を実行します。`bin/` には検索エンジンなどの実行に必要なファイルが入っています。ソースから作る場合は .NET 10 SDK を入れ、`Build-WinTools.bat` を実行してください。
+Windows 10/11 x64 向けツール集（v2.6.0）。作業ワークスペースのみ Windows 11 24H2 / 25H2（ビルド 26100 / 26200）に限定します。
 
-- [起動・常駐・クリップボード履歴](docs/launcher.md)
-- [スタートアップ・右クリック登録](docs/setup.md)
-- [ファイル検索・Grep検索](docs/search.md)
+[Releases](https://github.com/tomoya-asdf/win-tools/releases) の ZIP を展開し、直下の `WinTools.Launcher.exe` を実行します。ソースから作る場合は Windows x64 と .NET 10 SDK で `Build-WinTools.bat` を実行し、`bin/WinTools.Launcher.exe` を起動します。
+
+- [ランチャー・常駐・クリップボード・作業ワークスペース](docs/launcher.md)
+- [スタートアップ・起動キー・右クリック登録](docs/setup.md)
+- [ファイル検索・Grep・暗号化インデックス](docs/search.md)
 - [ファイル一覧・Excel シート一覧](docs/excel-macros.md)
-- [一時保存](docs/temporary-save.md)・[フォルダ比較](docs/files.md)・[ログ表示](docs/logs.md)
-- [開発・更新時の確認](docs/development.md)
+- [フォルダ比較](docs/files.md)・[一時保存](docs/temporary-save.md)・[ログ表示](docs/logs.md)
+- [開発・検証・リリース](docs/development.md)
 
-Win Tools は常駐中に GitHub Releases の新しい安定版を確認します。設定の「その他」から「アップデートの確認」を選ぶと、確認後にアプリ本体と検索エンジンを更新して再起動できます。通知領域の右クリックメニューからも確認できます。
+更新は設定の「その他 → アップデートの確認」または通知領域から行います。v2.6.0 では旧検索キャッシュを再構築するため、[移行手順](docs/search.md#暗号化と移行) を確認してください。
 
-ライセンスは [MIT](LICENSE) です。
+ライセンス: [MIT](LICENSE)

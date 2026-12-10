@@ -6,7 +6,16 @@ try {
   Set-Content -LiteralPath (Join-Path $src 'ECU-a.txt') -Value 'ECU torque 制御' -Encoding utf8
   Set-Content -LiteralPath (Join-Path $src 'ECU-b.txt') -Value 'ECU brake' -Encoding utf8
   @{fileRoots=@($src);grepRoots=@($src);allowContentCache=$true;scanDelayMs=0} | ConvertTo-Json | Set-Content (Join-Path $base 'SearchSettings.json') -Encoding utf8
+  # Old plaintext cache is derived data and must not survive upgrade.
+  Set-Content -LiteralPath (Join-Path $base 'index.db') -Value 'legacy plaintext cache'
   & $Engine scan --base $base; if($LASTEXITCODE){throw 'scan failed'}
+  $encrypted=Join-Path $base 'index.encrypted.db'
+  $key=Join-Path $base 'index.key.dpapi'
+  if((Test-Path (Join-Path $base 'index.db')) -or -not (Test-Path $encrypted) -or -not (Test-Path $key)){throw 'encrypted migration failed'}
+  $bytes=[IO.File]::ReadAllBytes($encrypted)
+  if([Text.Encoding]::ASCII.GetString($bytes,0,15) -eq 'SQLite format 3'){throw 'plaintext sqlite header'}
+  if([Text.Encoding]::UTF8.GetString($bytes).Contains('ECU-a.txt')){throw 'plaintext indexed path'}
+
   $progressPath=Join-Path $base 'ScanProgress.json'
   $progress=Get-Content -LiteralPath $progressPath -Raw | ConvertFrom-Json
   $entry=$progress.Roots[0]

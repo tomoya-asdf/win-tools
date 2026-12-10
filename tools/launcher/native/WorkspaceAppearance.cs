@@ -1,0 +1,51 @@
+using System.Text.Json;
+
+namespace WinTools;
+
+sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int Width = 440, int Height = 340,
+    string NameFont = "Yu Gothic UI", float NameSize = 17, int? NameColor = null)
+{
+    static string Store => Path.Combine(Program.UserDir, "WorkspaceAppearance.json");
+    internal static WorkspaceAppearance Read()
+    {
+        var a = File.Exists(Store) ? JsonSerializer.Deserialize<WorkspaceAppearance>(File.ReadAllText(Store)) ?? new() : new();
+        return a with { Width = Math.Clamp(a.Width, 320, 1000), Height = Math.Clamp(a.Height, 240, 800), NameSize = Math.Clamp(a.NameSize, 10, 40) };
+    }
+    internal static void Edit(Form owner, Action apply)
+    {
+        var a = Read();
+        using var d = new Form { Text = "ワークスペース操作画面の設定", StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(460, 340), Font = owner.Font };
+        var p = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(12) };
+        d.Controls.Add(p);
+        var corner = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180 };
+        string[] values = ["TL", "TR", "BL", "BR"];
+        corner.Items.AddRange(["左上", "右上", "左下", "右下"]); corner.SelectedIndex = Math.Max(0, Array.IndexOf(values,a.Corner));
+        var top = new CheckBox { Text = "常に最前面", Checked = a.TopMost, AutoSize = true };
+        var width = new NumericUpDown { Minimum = 320, Maximum = 1000, Value = a.Width };
+        var height = new NumericUpDown { Minimum = 240, Maximum = 800, Value = a.Height };
+        Font selected = new(a.NameFont,a.NameSize,FontStyle.Bold);
+        int? color = a.NameColor;
+        void Row(string name, Control field)
+        {
+            var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+            row.Controls.Add(new Label { Text = name, Width = 135, TextAlign = ContentAlignment.MiddleLeft }); row.Controls.Add(field); p.Controls.Add(row);
+        }
+        Row("表示位置",corner); p.Controls.Add(top); Row("幅 (px)",width); Row("高さ (px)",height);
+        var font = Launcher.Button($"{selected.Name} / {selected.Size:g} pt");
+        font.Click += (_,_) => { using var picker = new FontDialog { Font = selected, MinSize = 10, MaxSize = 40, FontMustExist = true };
+            if (picker.ShowDialog(d) == DialogResult.OK) { var old = selected; selected = (Font)picker.Font.Clone(); old.Dispose(); font.Text = $"{selected.Name} / {selected.Size:g} pt"; } };
+        Row("名前のフォント・サイズ",font);
+        var paint = Launcher.Button(color.HasValue ? Color.FromArgb(color.Value).Name : "テーマ既定");
+        paint.Click += (_,_) => { using var picker = new ColorDialog { Color = color.HasValue ? Color.FromArgb(color.Value) : NativeUi.Accent(new Palette().Dark) };
+            if (picker.ShowDialog(d) == DialogResult.OK) { color = picker.Color.ToArgb(); paint.Text = picker.Color.Name; } };
+        Row("名前の色",paint);
+        p.Controls.Add(Launcher.Button("色を既定に戻す", () => { color = null; paint.Text = "テーマ既定"; }));
+        p.Controls.Add(Launcher.Button("保存", () =>
+        {
+            try { NativeSettings.Atomic(Store,JsonSerializer.Serialize(new WorkspaceAppearance(values[corner.SelectedIndex],top.Checked,(int)width.Value,(int)height.Value,selected.Name,selected.Size,color))); apply(); d.Close(); }
+            catch (Exception e) { MessageBox.Show(d,e.Message,d.Text); }
+        }));
+        NativeUi.Apply(d,new Palette().Dark); NativeUi.FitToScreen(d,owner);
+        try { d.ShowDialog(owner); } finally { selected.Dispose(); }
+    }
+}

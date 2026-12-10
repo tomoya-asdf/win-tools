@@ -5,15 +5,37 @@ namespace WinTools;
 static class Workspaces
 {
     static readonly string Store = Path.Combine(Program.UserDir, "Workspaces.json");
+    static readonly string DesktopStore = Path.Combine(Program.UserDir,"WorkspaceDesktops.json");
+    internal sealed record DesktopBinding(Guid Desktop, Guid Origin);
+    internal static Dictionary<Guid,DesktopBinding> ReadDesktops() => File.Exists(DesktopStore)
+        ? JsonSerializer.Deserialize<Dictionary<Guid,DesktopBinding>>(File.ReadAllText(DesktopStore),Program.Json) ?? [] : [];
+    internal static void BindDesktop(Guid workspace, DesktopBinding? binding)
+    {
+        var map = ReadDesktops();
+        if(binding==null) map.Remove(workspace); else map[workspace]=binding;
+        NativeSettings.Atomic(DesktopStore,JsonSerializer.Serialize(map));
+    }
     internal sealed record Workspace(Guid Id, string Name, string[] Targets, Dictionary<string, WorkspaceDesktop.Placement>? Layout = null);
     internal static List<Workspace> Read() => File.Exists(Store)
         ? JsonSerializer.Deserialize<List<Workspace>>(File.ReadAllText(Store), Program.Json) ?? []
         : [];
     internal static void SaveAll(List<Workspace> items) => NativeSettings.Atomic(Store, JsonSerializer.Serialize(items));
-    internal static IEnumerable<Tool> Catalog() => Read().Select(workspace =>
-        new Tool(workspace.Name, "Workspace", workspace.Id.ToString(), string.Join(' ', workspace.Targets), workspace.Id.ToString()));
+    internal static IEnumerable<Tool> Catalog()
+    {
+        if (!VirtualDesktopControl.IsSupported) yield break;
+        foreach (var workspace in Read())
+            yield return new Tool(workspace.Name, "Workspace", workspace.Id.ToString(), string.Join(' ', workspace.Targets), workspace.Id.ToString());
+    }
+    static bool EnsureSupported(Launcher owner)
+    {
+        if (VirtualDesktopControl.IsSupported) return true;
+        MessageBox.Show(owner, VirtualDesktopControl.UnsupportedMessage, "作業ワークスペースの管理",
+            MessageBoxButtons.OK, MessageBoxIcon.Information);
+        return false;
+    }
     internal static string Run(Launcher owner, string id)
     {
+        if (!EnsureSupported(owner)) return "Cancelled";
         var workspace = Read().Find(item => item.Id == Guid.Parse(id)) ??
             throw new InvalidOperationException("ワークスペースが見つかりません。ツール一覧を更新してください。");
         return WorkspaceCard.Open(owner, workspace) ? "Launched" : "Cancelled";
@@ -23,8 +45,9 @@ static class Workspaces
 
     internal static void Manage(Launcher owner)
     {
+        if (!EnsureSupported(owner)) return;
         var items = Read();
-        using var dialog = new Form { Text = "作業ワークスペース管理", StartPosition = FormStartPosition.CenterParent,
+        using var dialog = new Form { Text = "作業ワークスペースの管理", StartPosition = FormStartPosition.CenterParent,
             ClientSize = new Size(950, 560), MinimumSize = new Size(600, 360), Font = owner.Font };
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 3, RowCount = 6 };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28));
@@ -112,7 +135,7 @@ static class Workspaces
                 .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
             var updated = current.Where(item => item.Id != id).Append(new Workspace(id, title, paths, layout)).ToList();
             Save(updated, id);
-            status.Text = "保存しました。";
+            dialog.Close();
         }));
 
         grid.Controls.Add(NativeUi.Heading("ワークスペース"), 0, 0);

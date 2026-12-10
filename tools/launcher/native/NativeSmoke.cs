@@ -3,6 +3,13 @@ static class NativeSmoke
 {
     internal static bool Run(List<Tool> tools)
     {
+        // Test the exact allowlist without invoking private Explorer COM or depending on the CI host OS.
+        foreach (int build in new[] { 19045, 22000, 22621, 22631, 26099, 26101, 26201, 27000 })
+            if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, build))) return false;
+        foreach (int build in new[] { 26100, 26200 })
+            if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, build, 1234))) return false;
+        if (VirtualDesktopControl.IsSupportedVersion(new Version(11, 0, 26100))) return false;
+        if (!VirtualDesktopControl.IsSupported && tools.Any(t => t.Kind == "Workspace")) return false;
         string[] kinds=["FolderCompare","WorkLogs","FolderLogs","TemporaryCopy","TemporaryClear","FileMonitor","FileInventory","SheetInventory","Ocr"];
         if(!kinds.All(k=>tools.Any(t=>t.Kind==k)))return false;
         if(tools.Any(t=>t.Kind is "TemporaryWatch" or "ClipboardHistory" or "ExecutionHistory"))return false;

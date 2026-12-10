@@ -84,6 +84,7 @@ static class WorkspaceDesktop
         try { using var process = Process.GetProcessById((int)w.Pid); return process.MainModule?.FileName; }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
     }
+    internal static bool IsProcess(uint pid,long started) => started != 0 && Started(pid)==started;
     internal static bool Same(Window w) => GetWindowThreadProcessId(w.Handle, out var pid) != 0 && pid == w.Pid && Started(pid) == w.Started;
     internal static bool InDesktop(Window w, Guid desktop)
     {
@@ -97,7 +98,7 @@ static class WorkspaceDesktop
         WithManager(manager => EnumWindows((handle, _) =>
         {
             if (!IsWindowVisible(handle) || GetWindow(handle, 4) != 0 || (GetWindowLongW(handle, -20) & 0x80) != 0 ||
-                (DwmGetWindowAttribute(handle, 14, out var cloaked, sizeof(int)) == 0 && cloaked != 0)) return true;
+                (DwmGetWindowAttribute(handle, 14, out var cloaked, sizeof(int)) == 0 && (cloaked & ~2) != 0)) return true;
             GetWindowThreadProcessId(handle, out var pid);
             if (pid == (uint)Environment.ProcessId || pid == 0) return true;
             if (manager.GetWindowDesktopId(handle, out var id) != 0 || id != desktop) return true;
@@ -108,6 +109,44 @@ static class WorkspaceDesktop
             return true;
         }, 0));
         return windows;
+    }
+    // Explorer may reuse its process and HWND; only an unambiguous current folder is a candidate.
+    internal static Dictionary<nint,string> ExplorerFolders()
+    {
+        var result = new Dictionary<nint,string>();
+        var ambiguous = new HashSet<nint>();
+        object? shell = null, collection = null;
+        try
+        {
+            shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application",true)!);
+            collection = ((dynamic)shell!).Windows();
+            int count = ((dynamic)collection!).Count;
+            for(int i=0;i<count;i++)
+            {
+                object? window = null;
+                try
+                {
+                    window = ((dynamic)collection).Item(i);
+                    if(window==null) continue;
+                    dynamic w = window;
+                    nint hwnd = (nint)Convert.ToInt64(w.HWND);
+                    string url = w.LocationURL;
+                    if(hwnd==0 || !Uri.TryCreate(url,UriKind.Absolute,out var uri) || !uri.IsFile) continue;
+                    if(result.ContainsKey(hwnd)) { ambiguous.Add(hwnd); continue; }
+                    result[hwnd] = uri.LocalPath;
+                }
+                catch(Exception e) when(e is COMException or InvalidCastException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+                finally { if(window!=null && Marshal.IsComObject(window)) Marshal.ReleaseComObject(window); }
+            }
+        }
+        catch(Exception e) when(e is COMException or InvalidCastException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+        finally
+        {
+            if(collection!=null && Marshal.IsComObject(collection)) Marshal.ReleaseComObject(collection);
+            if(shell!=null && Marshal.IsComObject(shell)) Marshal.ReleaseComObject(shell);
+        }
+        foreach(var hwnd in ambiguous) result.Remove(hwnd);
+        return result;
     }
     internal static Placement Capture(Window w, Guid desktop)
     {
