@@ -58,10 +58,10 @@ static class DesktopManagement
         actions.Controls.Add(name);
         Add(actions, "再取得", Refresh);
         Add(actions, "再判定", async () => { await VirtualDesktopControl.EnsureAsync(true); await Refresh(); });
-        if (Environment.OSVersion.Version.Build == 26200)
-            Add(actions, "25H2 試験操作を許可", async () =>
+        if (DesktopCompatibility.AllowsExperimentalWrites(DesktopCompatibility.Current))
+            Add(actions, "試験操作を許可", async () =>
             {
-                if (Confirm("25H2 の非公開 API は実機未検証です。Explorer が不安定になる可能性があります。このセッションだけ変更操作を許可しますか？"))
+                if (Confirm("この OS の非公開 API は実機未検証です。Explorer が不安定になる可能性があります。このセッションだけ変更操作を許可しますか？"))
                 { if (!await VirtualDesktopControl.EnsureAsync() || !VirtualDesktopControl.EnableExperimentalWrites()) throw new InvalidOperationException("互換性を確認できません。"); await Refresh(); }
             });
         Add(actions, "作成", async () => { var id = await VirtualDesktopControl.CreateAsync(); if (!string.IsNullOrWhiteSpace(name.Text)) await VirtualDesktopControl.RenameAsync(id, name.Text.Trim()); await Refresh(); }, true);

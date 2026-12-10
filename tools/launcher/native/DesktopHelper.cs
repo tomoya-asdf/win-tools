@@ -211,7 +211,7 @@ static class DesktopHelper
         using var output = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false));
         try
         {
-            if (args.Length > 0 && DesktopCompatibility.IsMutation(args[0]) && !DesktopCompatibility.Current.Writable && !(Environment.OSVersion.Version.Build == 26200 && Environment.GetEnvironmentVariable("WINTOOLS_DESKTOP_EXPERIMENTAL") == "1"))
+            if (args.Length > 0 && DesktopCompatibility.IsMutation(args[0]) && !DesktopCompatibility.Current.Writable && !(DesktopCompatibility.AllowsExperimentalWrites(DesktopCompatibility.Current) && Environment.GetEnvironmentVariable("WINTOOLS_DESKTOP_EXPERIMENTAL") == "1"))
                 throw new NotSupportedException("Private mutation is not enabled for this build.");
             object result = args switch
             {

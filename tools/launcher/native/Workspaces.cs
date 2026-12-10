@@ -20,27 +20,33 @@ static class Workspaces
         ? JsonSerializer.Deserialize<List<Workspace>>(File.ReadAllText(Store), Program.Json) ?? []
         : [];
     internal static void SaveAll(List<Workspace> items) => NativeSettings.Atomic(Store, JsonSerializer.Serialize(items));
-    internal static IEnumerable<Tool> Catalog()
+    internal static IEnumerable<Tool> Catalog() => Catalog(Read());
+    internal static IEnumerable<Tool> Catalog(IEnumerable<Workspace> workspaces)
     {
-        if (!VirtualDesktopControl.IsSupported) yield break;
-        foreach (var workspace in Read())
+        foreach (var workspace in workspaces)
             yield return new Tool(workspace.Name, "Workspace", workspace.Id.ToString(), string.Join(' ', workspace.Targets), workspace.Id.ToString());
-    }
-    static async Task<bool> EnsureSupported(Launcher owner)
-    {
-        bool supported = await VirtualDesktopControl.EnsureAsync();
-        owner.RefreshWorkspaceAvailability();
-        if (supported) return true;
-        MessageBox.Show(owner, VirtualDesktopControl.UnsupportedMessage, "作業ワークスペースの管理",
-            MessageBoxButtons.OK, MessageBoxIcon.Information);
-        return false;
     }
     internal static async Task<string> Run(Launcher owner, string id)
     {
-        if (!await EnsureSupported(owner)) return "Cancelled";
         var workspace = Read().Find(item => item.Id == Guid.Parse(id)) ??
             throw new InvalidOperationException("ワークスペースが見つかりません。ツール一覧を更新してください。");
-        return await WorkspaceCard.Open(owner, workspace) ? "Launched" : "Cancelled";
+        bool supported = await VirtualDesktopControl.EnsureAsync();
+        owner.RefreshWorkspaceAvailability();
+        if (supported && VirtualDesktopControl.WritesAllowed)
+            return await WorkspaceCard.Open(owner, workspace) ? "Launched" : "Cancelled";
+        string reason = supported ? "専用デスクトップの変更操作は未許可です。管理画面で試験操作を許可できます。" : VirtualDesktopControl.UnsupportedMessage;
+        // Never implicitly fall back after a mutation failure or bind the current desktop.
+        if (MessageBox.Show(owner, reason + "\n\n専用デスクトップを作成せず、登録項目を通常起動しますか？\n配置復元・重複起動防止・監視・一括終了は行いません。必要なら Win+Tab で先に移動してください。",
+            "作業ワークスペース（制限モード）", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return "Cancelled";
+        var failures = new List<string>();
+        int launched = 0;
+        foreach (var target in workspace.Targets)
+        {
+            try { using var process = WorkspaceCard.Launch(target); launched++; }
+            catch (Exception e) { failures.Add(target + ": " + e.Message); }
+        }
+        if (failures.Count > 0) MessageBox.Show(owner, $"起動要求: {launched}/{workspace.Targets.Length} 件\n" + string.Join("\n", failures), "制限モードの起動結果", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        return launched > 0 ? "Launched" : "Failed";
     }
     static bool IsTarget(string target) => Path.IsPathFullyQualified(target) ||
         (Uri.TryCreate(target, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https");

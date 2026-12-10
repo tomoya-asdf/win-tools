@@ -62,7 +62,7 @@ static class NativeSettings
         var workspaceControls = p.Controls.Cast<Control>().Skip(workspaceSettingsStart).ToArray();
         void RefreshWorkspaceControls()
         {
-            foreach (var control in workspaceControls) control.Visible = VirtualDesktopControl.IsSupported;
+            foreach (var control in workspaceControls) control.Visible = true;
         }
         RefreshWorkspaceControls();
         owner.WorkspaceAvailabilityChanged += RefreshWorkspaceControls;

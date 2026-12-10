@@ -187,7 +187,7 @@ sealed class Launcher : Form, IMessageFilter
         tabs.DrawItem+=(_,e)=>NativeUi.DrawTab(tabs,e,dark);
         var page=new TabPage("ツール検索"); tabs.TabPages.Add(page); tabs.TabPages.Add(new TabPage("ファイル検索"));tabs.TabPages.Add(new TabPage("Grep検索"));tabs.TabPages.AddRange([clipboardPage,historyPage,settingsPage]);
         var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(12)};grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.Controls.Add(grid);
-        var top=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3};top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));input.PlaceholderText="ツール名・キーワードで検索";input.Margin=new Padding(0,8,8,12);top.Controls.Add(input,0,0);top.Controls.Add(category,1,0);top.Controls.Add(back,2,0);grid.Controls.Add(top,0,0);category.Items.AddRange(new object[]{"すべて","一覧作成","一時保存","Windows ツール","アプリ","Excel マクロ"});if(VirtualDesktopControl.IsSupported)category.Items.Add("作業ワークスペース");category.SelectedIndex=0;
+        var top=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3};top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));input.PlaceholderText="ツール名・キーワードで検索";input.Margin=new Padding(0,8,8,12);top.Controls.Add(input,0,0);top.Controls.Add(category,1,0);top.Controls.Add(back,2,0);grid.Controls.Add(top,0,0);category.Items.AddRange(new object[]{"すべて","一覧作成","一時保存","Windows ツール","アプリ","Excel マクロ"});category.Items.Add("作業ワークスペース");category.SelectedIndex=0;
         category.DropDownWidth = 190;
         list.Columns.Add("名前",490);list.Columns.Add("カテゴリ",180);list.Columns.Add("最終実行日時",190);
         new TableSort(list, (row,column) => column == 2 && row.Tag is Tool tool ? LastRun(tool) : null).Enable();
@@ -336,7 +336,7 @@ sealed class Launcher : Form, IMessageFilter
         return null;
     }
     string LastRunText(Tool t) => LastRun(t)?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "";
-    void Filter(){if(category.SelectedIndex<0)return;var words=input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);list.BeginUpdate();try{list.Items.Clear();foreach(var t in items){if(t.Kind=="Workspace"&&!VirtualDesktopControl.IsSupported)continue;if(folder==null&&category.SelectedIndex!=0&&t.Category!=(string?)category.SelectedItem)continue;if(!words.All(w=>($"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}").Contains(w,StringComparison.OrdinalIgnoreCase)))continue;list.Items.Add(new ListViewItem([t.Name,t.Category,LastRunText(t)]){Tag=t});}if(list.Items.Count>0)list.Items[0].Selected=true;}finally{list.EndUpdate();}back.Visible=folder!=null;category.Enabled=folder==null;status.Text=$"{list.Items.Count} 件";}
+    void Filter(){if(category.SelectedIndex<0)return;var words=input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);list.BeginUpdate();try{list.Items.Clear();foreach(var t in items){if(folder==null&&category.SelectedIndex!=0&&t.Category!=(string?)category.SelectedItem)continue;if(!words.All(w=>($"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}").Contains(w,StringComparison.OrdinalIgnoreCase)))continue;list.Items.Add(new ListViewItem([t.Name,t.Category,LastRunText(t)]){Tag=t});}if(list.Items.Count>0)list.Items[0].Selected=true;}finally{list.EndUpdate();}back.Visible=folder!=null;category.Enabled=folder==null;status.Text=$"{list.Items.Count} 件";}
     async void OpenTool()
     {
         if(busy||list.SelectedItems.Count==0||list.SelectedItems[0].Tag is not Tool t)return;
@@ -367,20 +367,7 @@ sealed class Launcher : Form, IMessageFilter
     internal event Action? WorkspaceAvailabilityChanged;
     internal void RefreshWorkspaceAvailability()
     {
-        const string workspaceCategory = "作業ワークスペース";
-        bool available = VirtualDesktopControl.IsSupported;
-        bool shown = category.Items.Contains(workspaceCategory);
-        if (available != shown)
-        {
-            if (available) category.Items.Add(workspaceCategory);
-            else
-            {
-                if (Equals(category.SelectedItem, workspaceCategory)) category.SelectedIndex = 0;
-                category.Items.Remove(workspaceCategory);
-                items.RemoveAll(t => t.Kind == "Workspace"); Filter();
-            }
-            ReloadCatalog();
-        }
+        // Catalog entries and settings are independent of private COM capability.
         WorkspaceAvailabilityChanged?.Invoke();
     }
     internal void ReloadCatalog()=>_ = LoadTools();

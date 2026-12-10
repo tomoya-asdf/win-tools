@@ -55,7 +55,7 @@ sealed class WorkspaceCard : Form
     {
         if (!await VirtualDesktopControl.EnsureAsync())
         { owner.RefreshWorkspaceAvailability(); throw new InvalidOperationException(VirtualDesktopControl.UnsupportedMessage); }
-        if (!VirtualDesktopControl.WritesAllowed) throw new InvalidOperationException("変更操作は未許可です。デスクトップ管理で 25H2 の試験操作を許可してください。");
+        if (!VirtualDesktopControl.WritesAllowed) throw new InvalidOperationException("変更操作は未許可です。デスクトップ管理で試験操作を許可してください。");
         var origin = await VirtualDesktopControl.CurrentAsync();
         var ids = await VirtualDesktopControl.ListAsync();
         foreach (var old in Active.Values.ToArray())
@@ -294,7 +294,7 @@ sealed class WorkspaceCard : Form
         if (!WorkspaceDesktop.IsCurrent(Handle) || !WorkspaceDesktop.TryId(Handle, out var actual) || actual != desktop)
             throw new InvalidOperationException("元の仮想デスクトップに戻って操作してください。デスクトップを削除した場合は Win Tools を再起動してください。");
     }
-    static Process? Launch(string target)
+    internal static Process? Launch(string target)
     {
         var start = new ProcessStartInfo(target) { UseShellExecute = true };
         if (!(Uri.TryCreate(target, UriKind.Absolute, out var url) && url.Scheme is "http" or "https"))

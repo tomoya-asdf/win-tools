@@ -9,10 +9,16 @@ static class NativeSmoke
         foreach (int build in new[] { 26100, 26200 })
             if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, build, 1234))) return false;
         if (VirtualDesktopControl.IsSupportedVersion(new Version(11, 0, 26100))) return false;
-        if (!VirtualDesktopControl.IsSupported && tools.Any(t => t.Kind == "Workspace")) return false;
         if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 22631, 3085))) return false;
         if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 22631, 3084))) return false;
         if (DesktopCompatibility.Select(new Version(10, 0, 26200), 1000).Writable) return false;
+        if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 26300, 9974))) return false;
+        if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 26300, 9549))) return false;
+        var p26 = DesktopCompatibility.Select(new Version(10, 0, 26300), 9974);
+        if (!p26.Readable || p26.Writable || p26.LegacySlots || !DesktopCompatibility.AllowsExperimentalWrites(p26)) return false;
+        if (DesktopCompatibility.AllowsExperimentalWrites(DesktopCompatibility.Select(new Version(10, 0, 27000), 0))) return false;
+        var catalogItem = Workspaces.Catalog([new Workspaces.Workspace(Guid.NewGuid(), "Saved workspace", ["https://example.invalid/"])]).Single();
+        if (catalogItem.Kind != "Workspace" || catalogItem.Name != "Saved workspace") return false;
         if (!DesktopVerification.Smoke() || !VirtualDesktopControl.Smoke()) return false;
         var oldPlacement = System.Text.Json.JsonSerializer.Deserialize<WorkspaceDesktop.Placement>("{\"Monitor\":\"DISPLAY1\",\"X\":0,\"Y\":0,\"Width\":800,\"Height\":600,\"Maximized\":true}");
         if (oldPlacement is not { Maximized: true, Minimized: false }) return false;

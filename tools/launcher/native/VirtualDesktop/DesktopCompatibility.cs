@@ -12,6 +12,9 @@ static class DesktopCompatibility
         (10, 0, 26100) => new("Win11-24H2", false, true, true),
         // 25H2 uses the 24H2 slots in published implementations; keep it a separate candidate.
         (10, 0, 26200) => new("Win11-25H2 (experimental)", false, true, false),
+        // KB5121794: 24H2/25H2/26H2 share system files; 26300 read slots also reported by waku.
+        // Only a candidate: mutation requires explicit session consent, not just a successful probe.
+        (10, 0, 26300) when revision >= 9550 => new("Win11-26H2 (experimental)", false, true, false),
         _ => new("Official-only", false, false, false)
     };
     internal static int Revision
@@ -19,5 +22,6 @@ static class DesktopCompatibility
         get { try { return Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "UBR", -1) is int v ? v : -1; } catch { return -1; } }
     }
     internal static Profile Current => OperatingSystem.IsWindows() ? Select(Environment.OSVersion.Version, Revision) : new("Official-only", false, false, false);
+    internal static bool AllowsExperimentalWrites(Profile profile) => profile.Readable && !profile.Writable;
     internal static bool IsMutation(string op) => op is "create" or "rename" or "switch" or "remove" or "reorder" or "move";
 }

@@ -15,10 +15,10 @@ static class VirtualDesktopControl
     static bool quarantined;
     static volatile bool experimentalWrites;
     internal static bool WritesAllowed => DesktopCompatibility.Current.Writable ||
-        (Environment.OSVersion.Version.Build == 26200 && experimentalWrites && !blocked);
+        (DesktopCompatibility.AllowsExperimentalWrites(DesktopCompatibility.Current) && experimentalWrites && !blocked);
     internal static bool EnableExperimentalWrites()
     {
-        if (Environment.OSVersion.Version.Build != 26200 || !IsSupported) return false;
+        if (!DesktopCompatibility.AllowsExperimentalWrites(DesktopCompatibility.Current) || !IsSupported) return false;
         experimentalWrites = true; return true;
     }
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> capabilities = new();
@@ -49,17 +49,20 @@ static class VirtualDesktopControl
     {
         get
         {
-            return "この Windows 環境では作業ワークスペース機能を利用できません。\n" +
-                "対応候補: 23H2 (22631.3085+), 24H2 (26100), 25H2 (26200)。\n" +
+            return "この Windows 環境では専用の仮想デスクトップ管理を利用できません。\n" +
+                "対応候補: 23H2 (22631.3085+), 24H2 (26100), 25H2 (26200)、26H2 (26300.9550+)。\n" +
                 $"現在の OS ビルド: {Environment.OSVersion.Version.Build}\n" +
                 (MeetsMinimumRequirements ? $"互換性確認: {failure}\n管理ボタンから再判定できます。異常終了後は Explorer または Win Tools の再起動が必要な場合があります。\n" : "") +
-                "その他の Win Tools 機能は引き続き利用できます。";
+                "登録済みワークスペースとその他の Win Tools 機能は引き続き利用できます。";
         }
     }
     internal sealed class HelperFailure(string message, bool unknown = false, bool fatal = true) : InvalidOperationException(message)
     { internal bool Unknown => unknown; internal bool Fatal => fatal; }
     internal static string Diagnostics => $"OS {Environment.OSVersion.Version.Build}.{DesktopCompatibility.Revision} / {DesktopCompatibility.Current.Name}\n" +
-        "Private IID: 53F5CA0B-158F-4124-900C-057158060B27\n" +
+        $"Private IID (candidate, not detected): {(MeetsMinimumRequirements ? "53F5CA0B-158F-4124-900C-057158060B27" : "none")}\n" +
+        $"Private API: {(!MeetsMinimumRequirements ? "OS profile unavailable" : blocked ? "blocked: " + failure : compatible == true ? "read probe passed" : "not yet verified")}\n" +
+        "Official API: window enumeration / window desktop ID / own-window move (independent of private API)\n" +
+        "Private operations:\n" +
         string.Join("\n", new[] { "list", "current", "name", "create", "rename", "switch", "remove", "reorder", "move", "pin" }.Select(op =>
             $"{op}: {(op == "pin" || !MeetsMinimumRequirements || blocked || DesktopCompatibility.IsMutation(op) && !WritesAllowed ? "Unavailable" : capabilities.GetValueOrDefault(op, "Unknown"))}")) + "\n" + string.Join("\n", diagnosticHistory);
     internal static Task<bool> EnsureAsync(bool retry = false) => Task.Run(() => EnsureCompatible(retry));
@@ -96,7 +99,7 @@ static class VirtualDesktopControl
         start.ArgumentList.Add("--desktop-helper");
         foreach (var arg in args) start.ArgumentList.Add(arg);
         start.Environment.Remove("WINTOOLS_DESKTOP_EXPERIMENTAL");
-        if (experimentalWrites && Environment.OSVersion.Version.Build == 26200) start.Environment["WINTOOLS_DESKTOP_EXPERIMENTAL"] = "1";
+        if (experimentalWrites && DesktopCompatibility.AllowsExperimentalWrites(DesktopCompatibility.Current)) start.Environment["WINTOOLS_DESKTOP_EXPERIMENTAL"] = "1";
         using var child = Process.Start(start) ?? throw new HelperFailure("互換性確認プロセスを起動できません。");
         var output = child.StandardOutput.ReadToEndAsync();
         using var timeout = new CancellationTokenSource(timeoutMs);
@@ -174,7 +177,7 @@ static class VirtualDesktopControl
         {
             // Do not silently retry a possibly completed mutating command.
             if (!EnsureCompatible()) throw new HelperFailure(UnsupportedMessage);
-            if (DesktopCompatibility.IsMutation(args[0]) && !WritesAllowed) throw new HelperFailure("変更操作は未対応または未許可です。25H2 は管理画面から試験的な操作を許可してください。", false, false);
+            if (DesktopCompatibility.IsMutation(args[0]) && !WritesAllowed) throw new HelperFailure("変更操作は未対応または未許可です。管理画面から試験的な操作を許可してください。", false, false);
             try
             {
                 var result = Invoke<T>(TimeoutMs, args);
