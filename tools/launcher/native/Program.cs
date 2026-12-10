@@ -33,7 +33,7 @@ static class Program
                 NativeTemporary.Clear(args.Length == 2 ? args[1] : NativeSetup.CopyFolder());
                 return 0;
             }
-            if (args is ["--folder-logs"] or ["--file-monitor"] or ["--work-logs"] or ["--file-inventory"] or ["--sheet-inventory"] or ["--ocr"])
+            if (args is ["--folder-compare"] or ["--folder-logs"] or ["--file-monitor"] or ["--work-logs"] or ["--file-inventory"] or ["--sheet-inventory"] or ["--ocr"])
                 return NativeTools.RunStandalone(args[0]);
             if (args.Length != 0 && args is not ["--background"])
                 throw new ArgumentException("未対応の起動引数です。");
@@ -90,6 +90,22 @@ sealed class Launcher : Form, IMessageFilter
     internal void RequestExit() => ExitRequested?.Invoke();
     internal void RequestRestart() => RestartRequested?.Invoke();
     internal void HideToTray(){ dismiss.Stop(); Hide(); }
+    internal void Reopen()
+    {
+        // Keep the resident services and workspace cards, but recreate the launcher window.
+        if (!Enabled || busy || OwnedForms.Any(f => f.Visible)) { Reveal(); return; }
+        HideToTray();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        RecreateHandle();
+        if (palette.Choice("StartLocation", "Cursor", "Center", "Cursor", "Last") == "Center")
+        {
+            if (expanded) ToggleExpanded();
+            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            NativeUi.FitToArea(this, area);
+            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+        }
+        Reveal();
+    }
     internal void Reveal(){
         if (!Visible)
         {
@@ -104,6 +120,13 @@ sealed class Launcher : Form, IMessageFilter
             }
             Show();
         }
+        try
+        {
+            if (Enabled && !OwnedForms.Any(f => f.Visible) && !WorkspaceDesktop.IsCurrent(Handle))
+                WorkspaceDesktop.MoveOwnWindow(Handle, WorkspaceDesktop.Current());
+        }
+        catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidOperationException or InvalidCastException)
+        { Trace.WriteLine(e.Message); }
         if(WindowState==FormWindowState.Minimized) WindowState=FormWindowState.Normal;
         var active = OwnedForms.LastOrDefault(f => f.Visible) ?? this;
         active.Activate();
@@ -160,6 +183,11 @@ sealed class Launcher : Form, IMessageFilter
         grid.Controls.Add(list,0,1);
         var footer=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};
         footer.Controls.Add(Button("開く",OpenTool));footer.Controls.Add(Button("更新",()=>_ = LoadTools()));
+        footer.Controls.Add(Button("独自ツールの管理", () =>
+        {
+            try { NativeSettings.CustomTools(this); }
+            catch (Exception e) { MessageBox.Show(this, e.Message, "独自ツールの管理"); }
+        }));
         footer.Controls.Add(Button("作業ワークスペース管理", () =>
         {
             try { Workspaces.Manage(this); }

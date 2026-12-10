@@ -1,0 +1,153 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace WinTools;
+
+static class WorkspaceDesktop
+{
+    [ComImport, Guid("A5CD92FF-29BE-454C-8D04-D82879FB3F1B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDesktopManager
+    {
+        [PreserveSig] int IsWindowOnCurrentVirtualDesktop(nint window, [MarshalAs(UnmanagedType.Bool)] out bool current);
+        [PreserveSig] int GetWindowDesktopId(nint window, out Guid desktop);
+        [PreserveSig] int MoveWindowToDesktop(nint window, in Guid desktop);
+    }
+    static T WithManager<T>(Func<IDesktopManager, T> action)
+    {
+        var type = Type.GetTypeFromCLSID(new Guid("AA509086-5CA9-4C25-8F95-589D3C07B48A"), throwOnError: true)!;
+        var manager = (IDesktopManager)Activator.CreateInstance(type)!;
+        try { return action(manager); }
+        finally { Marshal.ReleaseComObject(manager); }
+    }
+    internal static Guid Id(nint window) => WithManager(m =>
+    {
+        Marshal.ThrowExceptionForHR(m.GetWindowDesktopId(window, out var desktop));
+        if (desktop == Guid.Empty) throw new InvalidOperationException("仮想デスクトップを識別できません。");
+        return desktop;
+    });
+    internal static bool IsCurrent(nint window) => WithManager(m => m.IsWindowOnCurrentVirtualDesktop(window, out var current) == 0 && current);
+    internal static void MoveOwnWindow(nint window, Guid desktop) => WithManager(m =>
+    { Marshal.ThrowExceptionForHR(m.MoveWindowToDesktop(window, in desktop)); return true; });
+    sealed class Probe : Form
+    {
+        protected override bool ShowWithoutActivation => true;
+    }
+    internal static Guid Current()
+    {
+        var foreground = GetForegroundWindow();
+        if (foreground != 0)
+        {
+            try { if (IsCurrent(foreground)) return Id(foreground); }
+            catch (Exception e) when (e is COMException or InvalidOperationException) { }
+        }
+        using var probe = new Probe { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None,
+            StartPosition = FormStartPosition.Manual, Location = Screen.PrimaryScreen?.WorkingArea.Location ?? Point.Empty,
+            ClientSize = new Size(1, 1), Opacity = 0 };
+        probe.Show();
+        return Id(probe.Handle);
+    }
+
+    internal sealed record Window(nint Handle, uint Pid, long Started, string Title)
+    {
+        public string Caption => $"{Title} (PID {Pid})";
+    }
+    internal sealed record Placement(string Monitor, int X, int Y, int Width, int Height, bool Maximized, string? TitleHint = null, string? ExecutableHint = null);
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct NativePoint { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] struct WindowPlacement
+    {
+        public int Length, Flags, Show;
+        public NativePoint Min, Max;
+        public Rect Normal;
+    }
+    delegate bool EnumProc(nint window, nint data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, nint data);
+    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll")] static extern nint GetWindow(nint window, uint command);
+    [DllImport("user32.dll")] static extern int GetWindowLongW(nint window, int index);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(nint window, StringBuilder text, int length);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(nint window, uint attribute, out int value, int size);
+    [DllImport("user32.dll")] static extern bool GetWindowPlacement(nint window, ref WindowPlacement placement);
+    [DllImport("user32.dll")] static extern bool SetWindowPlacement(nint window, in WindowPlacement placement);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool PostMessage(nint window, uint message, nint wparam, nint lparam);
+
+    static long Started(uint pid)
+    {
+        try { using var process = Process.GetProcessById((int)pid); return process.StartTime.ToUniversalTime().Ticks; }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return 0; }
+    }
+    internal static string? Executable(Window w)
+    {
+        try { using var process = Process.GetProcessById((int)w.Pid); return process.MainModule?.FileName; }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
+    }
+    internal static bool Same(Window w) => GetWindowThreadProcessId(w.Handle, out var pid) != 0 && pid == w.Pid && Started(pid) == w.Started;
+    internal static bool InDesktop(Window w, Guid desktop)
+    {
+        if (!Same(w)) return false;
+        try { return Id(w.Handle) == desktop; }
+        catch (Exception e) when (e is COMException or InvalidOperationException) { return false; }
+    }
+    internal static List<Window> Windows(Guid desktop)
+    {
+        var windows = new List<Window>();
+        WithManager(manager => EnumWindows((handle, _) =>
+        {
+            if (!IsWindowVisible(handle) || GetWindow(handle, 4) != 0 || (GetWindowLongW(handle, -20) & 0x80) != 0 ||
+                (DwmGetWindowAttribute(handle, 14, out var cloaked, sizeof(int)) == 0 && cloaked != 0)) return true;
+            GetWindowThreadProcessId(handle, out var pid);
+            if (pid == (uint)Environment.ProcessId || pid == 0) return true;
+            if (manager.GetWindowDesktopId(handle, out var id) != 0 || id != desktop) return true;
+            var title = new StringBuilder(512);
+            if (GetWindowText(handle, title, title.Capacity) == 0) return true;
+            var started = Started(pid);
+            if (started != 0) windows.Add(new(handle, pid, started, title.ToString()));
+            return true;
+        }, 0));
+        return windows;
+    }
+    internal static Placement Capture(Window w, Guid desktop)
+    {
+        if (!InDesktop(w, desktop)) throw new InvalidOperationException("選択したウィンドウが見つかりません。");
+        var native = new WindowPlacement { Length = Marshal.SizeOf<WindowPlacement>() };
+        if (!GetWindowPlacement(w.Handle, ref native)) throw new InvalidOperationException("ウィンドウ配置を取得できません。");
+        var screen = Screen.FromHandle(w.Handle);
+        // WINDOWPLACEMENT uses workspace coordinates for non-tool windows.
+        return new(screen.DeviceName, native.Normal.Left - screen.Bounds.Left, native.Normal.Top - screen.Bounds.Top,
+            native.Normal.Right - native.Normal.Left, native.Normal.Bottom - native.Normal.Top,
+            native.Show == 3 || (native.Show == 2 && (native.Flags & 2) != 0));
+    }
+    internal static void Restore(Window w, Guid desktop, Placement saved)
+    {
+        if (!InDesktop(w, desktop)) throw new InvalidOperationException("配置を復元するウィンドウが見つかりません。");
+        var screen = Screen.AllScreens.FirstOrDefault(x => x.DeviceName == saved.Monitor) ?? Screen.FromHandle(w.Handle);
+        var area = screen.WorkingArea;
+        int width = Math.Clamp(saved.Width, 1, area.Width), height = Math.Clamp(saved.Height, 1, area.Height);
+        int x = screen.Bounds.Left + Math.Clamp(saved.X, 0, area.Width - width);
+        int y = screen.Bounds.Top + Math.Clamp(saved.Y, 0, area.Height - height);
+        var native = new WindowPlacement { Length = Marshal.SizeOf<WindowPlacement>() };
+        if (!GetWindowPlacement(w.Handle, ref native)) throw new InvalidOperationException("現在の配置を取得できません。");
+        native.Normal = new Rect { Left = x, Top = y, Right = x + width, Bottom = y + height };
+        native.Flags = 4; // WPF_ASYNCWINDOWPLACEMENT: don't block on another UI thread.
+        native.Show = saved.Maximized ? 3 : 1;
+        if (!SetWindowPlacement(w.Handle, in native)) throw new InvalidOperationException("ウィンドウ配置を復元できません。");
+    }
+    internal static bool RequestClose(Window w, Guid desktop) => InDesktop(w, desktop) && PostMessage(w.Handle, 0x0010, 0, 0);
+
+    [StructLayout(LayoutKind.Sequential)] struct Keyboard { public ushort Key, Scan; public uint Flags, Time; public nuint Extra; }
+    [StructLayout(LayoutKind.Sequential)] struct Mouse { public int X, Y; public uint Data, Flags, Time; public nuint Extra; }
+    [StructLayout(LayoutKind.Explicit)] struct InputData { [FieldOffset(0)] public Keyboard Key; [FieldOffset(0)] public Mouse Mouse; }
+    [StructLayout(LayoutKind.Sequential)] struct Input { public uint Type; public InputData Data; }
+    [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, Input[] input, int size);
+    internal static void OpenTaskView()
+    {
+        static Input Key(ushort key, uint flags = 0) => new() { Type = 1, Data = new() { Key = new() { Key = key, Flags = flags } } };
+        var size = Marshal.SizeOf<Input>();
+        if (SendInput(4, [Key(0x5B, 1), Key(9), Key(9, 2), Key(0x5B, 3)], size) == 4) return;
+        SendInput(2, [Key(9, 2), Key(0x5B, 3)], size);
+        throw new InvalidOperationException("タスクビューを開けませんでした。Win+Tab を押してください。");
+    }
+}

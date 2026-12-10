@@ -26,8 +26,23 @@ static class NativeSmoke
             var left=Directory.CreateDirectory(Path.Combine(root,"left")).FullName;
             var right=Directory.CreateDirectory(Path.Combine(root,"right")).FullName;
             var src=Path.Combine(left,"test.txt");File.WriteAllText(src,"abc");File.WriteAllText(Path.Combine(right,"test.txt"),"xyz");
-            if(NativeTools.CompareCore(left,right,false).Count!=0)return false;
-            if(NativeTools.CompareCore(left,right,true).Single()[0]!="DifferentContent")return false;
+            List<string[]> Compare(bool hash, bool timestamp = false, int tolerance = 0) =>
+                FolderComparison.Compare(left, right, new(hash, timestamp, tolerance, false, false), CancellationToken.None);
+            if (Compare(false).Count != 0 || Compare(true).Single()[0] != "DifferentContent") return false;
+            var stamp = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(src, stamp);
+            File.SetLastWriteTimeUtc(Path.Combine(right, "test.txt"), stamp.AddSeconds(2));
+            if (Compare(false, true).Single()[0] != "DifferentTimestamp" || Compare(false, true, 2).Count != 0) return false;
+            if (FolderComparison.CsvCell("=1+1") != "\"'=1+1\"" || FolderComparison.CsvCell("a,\"b") != "\"a,\"\"b\"") return false;
+            const string legacy = "{\"Id\":\"01234567-89ab-cdef-0123-456789abcdef\",\"Name\":\"Legacy\",\"Targets\":[\"https://example.invalid/\"]}";
+            var workspace = System.Text.Json.JsonSerializer.Deserialize<Workspaces.Workspace>(legacy);
+            if (workspace is not { Name: "Legacy", Layout: null } || workspace.Targets.Length != 1) return false;
+            using (var cancelled = new CancellationTokenSource())
+            {
+                cancelled.Cancel();
+                try { FolderComparison.Compare(left, right, new(false, false, 0, false, false), cancelled.Token); return false; }
+                catch (OperationCanceledException) { }
+            }
             return TemporaryCopies(root, left, src) && NativeInventory.Smoke(root) && UpdateRollback(root);
         }finally{if(Directory.Exists(root))Directory.Delete(root,true);}
     }

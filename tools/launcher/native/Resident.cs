@@ -70,13 +70,15 @@ static class Resident
         using var tray = new NotifyIcon { Icon = Program.AppIcon.Value, Text = "Win Tools", ContextMenuStrip = menu };
         using var stop = new CancellationTokenSource();
         _ = form.Handle;
-        void Reveal()
+        using var dispatcher = new Control();
+        _ = dispatcher.Handle; // Stable across launcher handle recreation.
+        void Reveal(bool reopen = false)
         {
-            form.Reveal();
+            if (reopen) form.Reopen(); else form.Reveal();
             var active = form.OwnedForms.LastOrDefault(f => f.Visible) ?? form;
             if (!SetForegroundWindow(active.Handle)) FlashWindow(active.Handle, true);
         }
-        using var hotkey = new LaunchHotkey(Reveal);
+        using var hotkey = new LaunchHotkey(() => Reveal(reopen: true));
         form.ChangeLaunchHotkey = hotkey.Change;
         string? hotkeyError = null;
         try { hotkey.Restore(); }
@@ -133,7 +135,7 @@ static class Resident
         updateTimer.Start();
         expiryTimer.Start();
         ExpireCopies();
-        var server = Task.Run(() => Listen(form, Reveal, stop.Token));
+        var server = Task.Run(() => Listen(dispatcher, () => Reveal(reopen: true), stop.Token));
         try
         {
             if (!background) Reveal();
@@ -144,12 +146,13 @@ static class Resident
         finally
         {
             tray.Visible = false;
+            WorkspaceCard.DisposeAll();
             stop.Cancel();
             server.GetAwaiter().GetResult();
         }
     }
 
-    static async Task Listen(Launcher form, Action reveal, CancellationToken stop)
+    static async Task Listen(Control dispatcher, Action reveal, CancellationToken stop)
     {
         while (!stop.IsCancellationRequested)
         {
@@ -166,7 +169,7 @@ static class Resident
                 byte[] command = new byte[1];
                 if (await pipe.ReadAsync(command, timeout.Token) == 1 && command[0] == 1)
                 {
-                    form.BeginInvoke(reveal);
+                    dispatcher.BeginInvoke(reveal);
                     await pipe.WriteAsync(new byte[] { 1 }, timeout.Token);
                 }
             }

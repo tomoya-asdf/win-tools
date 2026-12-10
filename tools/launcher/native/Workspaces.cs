@@ -5,28 +5,19 @@ namespace WinTools;
 static class Workspaces
 {
     static readonly string Store = Path.Combine(Program.UserDir, "Workspaces.json");
-    sealed record Workspace(Guid Id, string Name, string[] Targets);
-
-    static List<Workspace> Read() => File.Exists(Store)
+    internal sealed record Workspace(Guid Id, string Name, string[] Targets, Dictionary<string, WorkspaceDesktop.Placement>? Layout = null);
+    internal static List<Workspace> Read() => File.Exists(Store)
         ? JsonSerializer.Deserialize<List<Workspace>>(File.ReadAllText(Store), Program.Json) ?? []
         : [];
-
+    internal static void SaveAll(List<Workspace> items) => NativeSettings.Atomic(Store, JsonSerializer.Serialize(items));
     internal static IEnumerable<Tool> Catalog() => Read().Select(workspace =>
         new Tool(workspace.Name, "Workspace", workspace.Id.ToString(), string.Join(' ', workspace.Targets), workspace.Id.ToString()));
-
-    internal static void Run(Launcher owner, string id)
+    internal static string Run(Launcher owner, string id)
     {
         var workspace = Read().Find(item => item.Id == Guid.Parse(id)) ??
             throw new InvalidOperationException("ワークスペースが見つかりません。ツール一覧を更新してください。");
-        var errors = new List<string>();
-        foreach (var target in workspace.Targets)
-        {
-            try { NativeTools.Run(owner, new Tool(workspace.Name, "CustomTool", target)); }
-            catch (Exception e) { errors.Add(target + "\n" + e.Message); }
-        }
-        if (errors.Count > 0) throw new IOException($"{errors.Count} 件を開けませんでした。\n\n" + string.Join("\n\n", errors));
+        return WorkspaceCard.Open(owner, workspace) ? "Launched" : "Cancelled";
     }
-
     static bool IsTarget(string target) => Path.IsPathFullyQualified(target) ||
         (Uri.TryCreate(target, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https");
 
@@ -73,7 +64,7 @@ static class Workspaces
         }
         void Save(List<Workspace> updated, Guid? id)
         {
-            NativeSettings.Atomic(Store, JsonSerializer.Serialize(updated));
+            SaveAll(updated);
             items = updated;
             Refresh(id);
             owner.ReloadCatalog();
@@ -93,7 +84,8 @@ static class Workspaces
         {
             if (editing is not Guid id || MessageBox.Show(dialog, "このワークスペースを削除しますか？", dialog.Text,
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            Save(items.Where(item => item.Id != id).ToList(), null);
+            if (WorkspaceCard.IsOpen(id)) throw new InvalidOperationException("先にワークスペースを終了してください。");
+            Save(Read().Where(item => item.Id != id).ToList(), null);
             status.Text = "削除しました。";
         }));
         editActions.Controls.Add(ActionButton("アプリ・ファイルを追加", () =>
@@ -114,7 +106,11 @@ static class Workspaces
             if (paths.FirstOrDefault(path => !IsTarget(path)) is { } invalid)
                 throw new ArgumentException("絶対パスまたは HTTP(S) URL を指定してください。\n" + invalid);
             var id = editing ?? Guid.NewGuid();
-            var updated = items.Where(item => item.Id != id).Append(new Workspace(id, title, paths)).ToList();
+            if (WorkspaceCard.IsOpen(id)) throw new InvalidOperationException("編集するには先にワークスペースを終了してください。");
+            var current = Read();
+            var layout = current.Find(item => item.Id == id)?.Layout?.Where(entry => paths.Contains(entry.Key, StringComparer.Ordinal))
+                .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
+            var updated = current.Where(item => item.Id != id).Append(new Workspace(id, title, paths, layout)).ToList();
             Save(updated, id);
             status.Text = "保存しました。";
         }));
