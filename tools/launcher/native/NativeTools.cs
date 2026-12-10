@@ -68,7 +68,7 @@ static class NativeTools
             case "FileInventory": return LaunchStandalone("--file-inventory");
             case "SheetInventory": return LaunchStandalone("--sheet-inventory");
             case "FileMonitor": return LaunchStandalone("--file-monitor");
-            case "Workspace": return Workspaces.Run(owner, t.Path);
+            case "Workspace": throw new InvalidOperationException("Workspace operations must be awaited by the launcher.");
             case "Ocr": return LaunchStandalone("--ocr");
             case "ExcelMacro": case "UserApp": case "CustomTool":
                 if(t.Kind=="CustomTool"&&Uri.TryCreate(t.Path,UriKind.Absolute,out var uri)&&(uri.Scheme is "http" or "https")){Program.Open(t.Path);return "Launched";}
@@ -112,6 +112,7 @@ static class NativeTools
                     rows.Enqueue(entry);
                     if (rows.Count > 100000) rows.Dequeue();
                     Row(view,entry,entry);
+                    view.Items[view.Items.Count - 1].ToolTipText = string.Join(Environment.NewLine, entry);
                     if (view.Items.Count > 1000) view.Items.RemoveAt(0);
                 }
             }
@@ -135,8 +136,10 @@ static class NativeTools
     static void Monitor()
     {
         using var dialog = Dialog(null,"ファイル操作監視");
+        dialog.ClientSize = new Size(1220, 760);
         var bar = Bar(dialog);
-        var folder = new TextBox { Width=290 };
+        bar.WrapContents = true;
+        var folder = new TextBox { Width=360 };
         var sub = new CheckBox { Text="サブフォルダ",AutoSize=true };
         bar.Controls.Add(folder);
         bar.Controls.Add(sub);
@@ -159,6 +162,20 @@ static class NativeTools
         var stop = Launcher.Button("停止");
         bar.Controls.AddRange([start,stop]);
         var log = new CaptureLog(dialog,bar,"時刻","操作","パス","変更前のパス");
+        var view = dialog.Controls.OfType<ListView>().Single();
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+        layout.RowStyles.Add(new(SizeType.AutoSize)); layout.RowStyles.Add(new(SizeType.Percent, 100));
+        dialog.Controls.Remove(bar); dialog.Controls.Remove(view); bar.Dock = DockStyle.Fill; view.Dock = DockStyle.Fill;
+        layout.Controls.Add(bar, 0, 0); layout.Controls.Add(view, 0, 1); dialog.Controls.Add(layout);
+        view.ShowItemToolTips = true;
+        void FitColumns()
+        {
+            view.Columns[0].Width = TextRenderer.MeasureText("2026-12-10 00:00:00.000 +09:00", view.Font).Width + 16;
+            view.Columns[1].Width = TextRenderer.MeasureText("Overflow", view.Font).Width + 20;
+            int remaining = Math.Max(360, view.ClientSize.Width - view.Columns[0].Width - view.Columns[1].Width - SystemInformation.VerticalScrollBarWidth - 8);
+            view.Columns[2].Width = remaining / 2; view.Columns[3].Width = remaining - remaining / 2;
+        }
+        view.ClientSizeChanged += (_, _) => FitColumns(); dialog.Shown += (_, _) => FitColumns();
         var stateLabel = new Label { AutoSize = true, Padding = new Padding(5,8,0,0) };
         bar.Controls.Add(stateLabel);
         void Flush(int limit)

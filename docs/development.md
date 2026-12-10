@@ -17,14 +17,16 @@ Windows x64 / .NET 10 SDK でリポジトリ直下の `Build-WinTools.bat` を�
 
 ## リリース
 
-ランチャーの `WinTools.Launcher.csproj` の Version とタグを一致させます。テスト後、変更をコミットし、対象ブランチと注釈付きタグを push します（v2.6.1 の例）。
+ランチャーの `WinTools.Launcher.csproj` の Version とタグを一致させます。テスト後、変更をコミットし、対象ブランチと注釈付きタグを push します（v2.7.0 の例）。
 
 ```powershell
 git push origin main
-git tag -a v2.6.1 -m "Release v2.6.1"
-git push origin v2.6.1
+git tag -a v2.7.0 -m "Release v2.7.0"
+git push origin v2.7.0
 ```
 
 `.github/workflows/search-release.yml` が `v*` タグで Windows x64 のビルド、検索・ランチャーのスモークテスト、`WinTools-win-x64.zip` の GitHub Release 公開を行います。Actions の成功と Release の ZIP を確認してください。既に公開したタグは上書きせず、次のバージョンを使用します。
 
 仮想デスクトップの非公開 COM API は `DesktopHelper.cs` に分離し、`--desktop-helper` 経由で呼び出します。`--self-test` は実際の COM を使わず、最低ビルド判定と子プロセスの成功・COM エラー・異常終了・タイムアウトを確認します。実機では [回帰試験](../tests/launcher/Workspace-Manual-Test.md) を実施してください。
+
+仮想デスクトップの ABI 更新・診断・テスト手順は [virtual-desktop.md](virtual-desktop.md) を参照。

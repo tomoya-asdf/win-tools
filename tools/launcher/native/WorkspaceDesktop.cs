@@ -23,16 +23,22 @@ static class WorkspaceDesktop
     internal static Guid Id(nint window) => WithManager(m =>
     {
         Marshal.ThrowExceptionForHR(m.GetWindowDesktopId(window, out var desktop));
-        if (desktop == Guid.Empty) throw new InvalidOperationException("仮想デスクトップを識別できません。");
+        if (desktop == Guid.Empty || desktop == new Guid("BB64D5B7-4DE3-4AB2-A87C-DB7601AEA7DC") || desktop == new Guid("C2DDEA68-66F2-4CF9-8264-1BFD00FBBBAC"))
+            throw new InvalidOperationException("仮想デスクトップへの単一所属が未確認です（固定ウィンドウを含む）。");
         return desktop;
     });
-    internal static bool IsCurrent(nint window) => WithManager(m => m.IsWindowOnCurrentVirtualDesktop(window, out var current) == 0 && current);
+    internal static bool TryId(nint window, out Guid id)
+    {
+        try { id = Id(window); return true; }
+        catch (Exception e) when (e is COMException or InvalidOperationException or InvalidCastException) { id = Guid.Empty; return false; }
+    }
+    internal static bool IsCurrent(nint window)
+    {
+        try { return WithManager(m => m.IsWindowOnCurrentVirtualDesktop(window, out var current) == 0 && current); }
+        catch (Exception e) when (e is COMException or InvalidCastException) { return false; }
+    }
     internal static void MoveOwnWindow(nint window, Guid desktop) => WithManager(m =>
     { Marshal.ThrowExceptionForHR(m.MoveWindowToDesktop(window, in desktop)); return true; });
-    sealed class Probe : Form
-    {
-        protected override bool ShowWithoutActivation => true;
-    }
     internal static Guid Current()
     {
         var foreground = GetForegroundWindow();
@@ -41,18 +47,16 @@ static class WorkspaceDesktop
             try { if (IsCurrent(foreground)) return Id(foreground); }
             catch (Exception e) when (e is COMException or InvalidOperationException) { }
         }
-        using var probe = new Probe { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None,
-            StartPosition = FormStartPosition.Manual, Location = Screen.PrimaryScreen?.WorkingArea.Location ?? Point.Empty,
-            ClientSize = new Size(1, 1), Opacity = 0 };
-        probe.Show();
-        return Id(probe.Handle);
+        foreach (var candidate in Windows())
+            if (IsCurrent(candidate.Handle) && TryId(candidate.Handle, out var currentId)) return currentId;
+        throw new InvalidOperationException("現在のデスクトップ ID を確認できません。時間をおいて開き直してください。");
     }
 
     internal sealed record Window(nint Handle, uint Pid, long Started, string Title)
     {
         public string Caption => $"{Title} (PID {Pid})";
     }
-    internal sealed record Placement(string Monitor, int X, int Y, int Width, int Height, bool Maximized, string? TitleHint = null, string? ExecutableHint = null);
+    internal sealed record Placement(string Monitor, int X, int Y, int Width, int Height, bool Maximized, string? TitleHint = null, string? ExecutableHint = null, bool Minimized = false);
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] struct NativePoint { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] struct WindowPlacement
@@ -65,6 +69,8 @@ static class WorkspaceDesktop
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, nint data);
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll")] static extern nint GetAncestor(nint window, uint flags);
+    internal static bool IsMovableRoot(Window window) => Same(window) && IsWindowVisible(window.Handle) && GetAncestor(window.Handle, 3) == window.Handle && TryId(window.Handle, out _);
     [DllImport("user32.dll")] static extern nint GetWindow(nint window, uint command);
     [DllImport("user32.dll")] static extern int GetWindowLongW(nint window, int index);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out uint pid);
@@ -85,29 +91,30 @@ static class WorkspaceDesktop
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
     }
     internal static bool IsProcess(uint pid,long started) => started != 0 && Started(pid)==started;
-    internal static bool Same(Window w) => GetWindowThreadProcessId(w.Handle, out var pid) != 0 && pid == w.Pid && Started(pid) == w.Started;
+    internal static bool Same(Window w) => GetWindowThreadProcessId(w.Handle, out var pid) != 0 && pid == w.Pid && w.Started != 0 && Started(pid) == w.Started;
     internal static bool InDesktop(Window w, Guid desktop)
     {
-        if (!Same(w)) return false;
-        try { return Id(w.Handle) == desktop; }
-        catch (Exception e) when (e is COMException or InvalidOperationException) { return false; }
+        return Same(w) && TryId(w.Handle, out var id) && id == desktop;
     }
-    internal static List<Window> Windows(Guid desktop)
+    internal static List<Window> Windows(Guid? desktop = null)
     {
         var windows = new List<Window>();
-        WithManager(manager => EnumWindows((handle, _) =>
+        IDesktopManager? manager = null;
+        bool Visit(nint handle, nint _)
         {
             if (!IsWindowVisible(handle) || GetWindow(handle, 4) != 0 || (GetWindowLongW(handle, -20) & 0x80) != 0 ||
                 (DwmGetWindowAttribute(handle, 14, out var cloaked, sizeof(int)) == 0 && (cloaked & ~2) != 0)) return true;
             GetWindowThreadProcessId(handle, out var pid);
             if (pid == (uint)Environment.ProcessId || pid == 0) return true;
-            if (manager.GetWindowDesktopId(handle, out var id) != 0 || id != desktop) return true;
+            if (desktop.HasValue && (manager!.GetWindowDesktopId(handle, out var id) < 0 || id != desktop.Value)) return true;
             var title = new StringBuilder(512);
             if (GetWindowText(handle, title, title.Capacity) == 0) return true;
             var started = Started(pid);
             if (started != 0) windows.Add(new(handle, pid, started, title.ToString()));
             return true;
-        }, 0));
+        }
+        if (desktop.HasValue) WithManager(m => { manager = m; return EnumWindows(Visit, 0); });
+        else EnumWindows(Visit, 0);
         return windows;
     }
     // Explorer may reuse its process and HWND; only an unambiguous current folder is a candidate.
@@ -157,7 +164,7 @@ static class WorkspaceDesktop
         // WINDOWPLACEMENT uses workspace coordinates for non-tool windows.
         return new(screen.DeviceName, native.Normal.Left - screen.Bounds.Left, native.Normal.Top - screen.Bounds.Top,
             native.Normal.Right - native.Normal.Left, native.Normal.Bottom - native.Normal.Top,
-            native.Show == 3 || (native.Show == 2 && (native.Flags & 2) != 0));
+            native.Show == 3 || (native.Show == 2 && (native.Flags & 2) != 0), Minimized: native.Show is 2 or 6 or 7);
     }
     internal static void Restore(Window w, Guid desktop, Placement saved)
     {
@@ -170,8 +177,8 @@ static class WorkspaceDesktop
         var native = new WindowPlacement { Length = Marshal.SizeOf<WindowPlacement>() };
         if (!GetWindowPlacement(w.Handle, ref native)) throw new InvalidOperationException("現在の配置を取得できません。");
         native.Normal = new Rect { Left = x, Top = y, Right = x + width, Bottom = y + height };
-        native.Flags = 4; // WPF_ASYNCWINDOWPLACEMENT: don't block on another UI thread.
-        native.Show = saved.Maximized ? 3 : 1;
+        native.Flags = 4 | (saved.Minimized && saved.Maximized ? 2 : 0); // WPF_ASYNCWINDOWPLACEMENT: don't block on another UI thread.
+        native.Show = saved.Minimized ? 2 : saved.Maximized ? 3 : 1;
         if (!SetWindowPlacement(w.Handle, in native)) throw new InvalidOperationException("ウィンドウ配置を復元できません。");
     }
     internal static bool RequestClose(Window w, Guid desktop) => InDesktop(w, desktop) && PostMessage(w.Handle, 0x0010, 0, 0);

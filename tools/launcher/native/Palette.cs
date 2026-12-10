@@ -73,6 +73,13 @@ sealed class Palette
             { System.Diagnostics.Trace.WriteLine(e.Message); }
         }
     }
+    internal static void SaveWorkspaceOpacity(int percent)
+    {
+        var data = File.Exists(UserPath) ? Parse(File.ReadAllText(UserPath)) : new Palette().values;
+        data["SchemaVersion"] = 1;
+        data["WorkspaceOpacityPercent"] = Math.Clamp(percent, 50, 100);
+        NativeSettings.Atomic(UserPath, Serialize(data));
+    }
     public int Int(string key,int fallback,int min,int max) => values.TryGetValue(key,out var value) && value is int n && n>=min && n<=max ? n : fallback;
     public bool Bool(string key,bool fallback) => values.TryGetValue(key,out var value) && value is bool b ? b : fallback;
     public string Choice(string key,string fallback,params string[] choices) => values.TryGetValue(key,out var value) && value is string s && choices.Contains(s) ? s : fallback;
