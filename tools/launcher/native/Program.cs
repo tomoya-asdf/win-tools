@@ -78,6 +78,11 @@ static class Catalog
 sealed class Launcher : Form, IMessageFilter
 {
     readonly Palette palette=new(); readonly TabControl tabs=new(){Dock=DockStyle.Fill,DrawMode=TabDrawMode.OwnerDrawFixed,SizeMode=TabSizeMode.Fixed,Multiline=true}; readonly TextBox input=new(){Dock=DockStyle.Fill}; readonly ListView list=new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly ComboBox category=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=145}; readonly Label status=new(){AutoSize=true}; readonly Button back=new(){Text="上の階層へ",AutoSize=true};
+    readonly System.Windows.Forms.Timer workspaceStatusTimer = new() { Interval = 5000 };
+    readonly ImageList workspaceStatusImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit };
+    bool workspaceStatusBusy;
+    Dictionary<Guid, Workspaces.DesktopBinding>? workspaceBindings;
+    HashSet<Guid>? workspaceDesktops;
     readonly int configuredWidth, configuredHeight;
     Rectangle? restoredBounds;
     bool expanded;
@@ -190,7 +195,17 @@ sealed class Launcher : Form, IMessageFilter
         var top=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3};top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));input.PlaceholderText="ツール名・キーワードで検索";input.Margin=new Padding(0,8,8,12);top.Controls.Add(input,0,0);top.Controls.Add(category,1,0);top.Controls.Add(back,2,0);grid.Controls.Add(top,0,0);category.Items.AddRange(new object[]{"すべて","一覧作成","一時保存","Windows ツール","アプリ","Excel マクロ"});category.Items.Add("作業ワークスペース");category.SelectedIndex=0;
         category.DropDownWidth = 190;
         list.Columns.Add("名前",490);list.Columns.Add("カテゴリ",180);list.Columns.Add("最終実行日時",190);
-        new TableSort(list, (row,column) => column == 2 && row.Tag is Tool tool ? LastRun(tool) : null).Enable();
+        foreach (var (key, color) in new[] { ("running", Color.FromArgb(32, 166, 80)), ("unknown", Color.Gray) })
+        {
+            using var dot = new Bitmap(16, 16);
+            using (var g = Graphics.FromImage(dot)) { g.SmoothingMode = SmoothingMode.AntiAlias; using var brush = new SolidBrush(color); g.FillEllipse(brush, 3, 3, 10, 10); }
+            workspaceStatusImages.Images.Add(key, (Image)dot.Clone());
+        }
+        list.SmallImageList = workspaceStatusImages; list.ShowItemToolTips = true;
+        new TableSort(list, (row,column) => row.Tag is Tool tool ? column switch { 0 => (IComparable)tool.Name, 2 => (IComparable?)LastRun(tool), _ => null } : null).Enable();
+        workspaceStatusTimer.Tick += (_, _) => _ = RefreshWorkspaceIndicators();
+        VisibleChanged += (_, _) => { if (Visible) { workspaceStatusTimer.Start(); _ = RefreshWorkspaceIndicators(); } else workspaceStatusTimer.Stop(); };
+        Disposed += (_, _) => { workspaceStatusTimer.Dispose(); workspaceStatusImages.Dispose(); };
         grid.Controls.Add(list,0,1);
         var footer=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};
         footer.Controls.Add(Button("開く",OpenTool));footer.Controls.Add(Button("更新",()=>_ = LoadTools()));
@@ -219,11 +234,11 @@ sealed class Launcher : Form, IMessageFilter
         tabs.HandleCreated+=(_,_)=>FitTabMetrics();tabs.FontChanged+=(_,_)=>FitTabMetrics();tabs.DpiChangedAfterParent+=(_,_)=>FitTabMetrics();
         input.TextChanged+=(_,_)=>Filter();category.SelectedIndexChanged+=(_,_)=>Filter();list.ItemActivate+=(_,_)=>OpenTool();back.Click+=(_,_)=>{var parent=folder==null?null:Path.GetDirectoryName(folder);folder=string.Equals(parent,Program.UserTools,StringComparison.OrdinalIgnoreCase)?null:parent;items=[];input.Clear();_=LoadTools();};
         input.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){OpenTool();e.SuppressKeyPress=true;}else if((e.KeyCode is Keys.Up or Keys.Down) && list.Items.Count>0){int i=list.SelectedIndices.Count>0?list.SelectedIndices[0]:0;i=Math.Clamp(i+(e.KeyCode==Keys.Down?1:-1),0,list.Items.Count-1);list.Items[i].Selected=true;list.Items[i].EnsureVisible();e.SuppressKeyPress=true;}};
-        tabs.SelectedIndexChanged+=(_,_)=>InitTab();KeyDown+=(_,e)=>{if(e.Control&&e.KeyCode==Keys.F){if(tabs.SelectedIndex==0)input.Focus();else tabs.SelectedTab?.Controls.OfType<SearchPanel>().FirstOrDefault()?.FocusSearch();e.SuppressKeyPress=true;}};
+        tabs.SelectedIndexChanged+=(_,_)=>{InitTab(); _ = RefreshWorkspaceIndicators();};KeyDown+=(_,e)=>{if(e.Control&&e.KeyCode==Keys.F){if(tabs.SelectedIndex==0)input.Focus();else tabs.SelectedTab?.Controls.OfType<SearchPanel>().FirstOrDefault()?.FocusSearch();e.SuppressKeyPress=true;}};
         Shown+=(_,_)=>{shown=true;if(dragEnabled){Application.AddMessageFilter(this);dragFilterRegistered=true;}FitTabMetrics();input.Focus();if(Environment.GetEnvironmentVariable("WINTOOLS_STARTUP_TRACE")=="1")Debug.WriteLine($"[WinTools startup] Window shown: {Program.Startup.ElapsedMilliseconds} ms");_=LoadTools();};
         dismiss.Tick+=(_,_)=>CheckDismiss();
         Deactivate+=(_,_)=>{if(shown&&palette.Bool("CloseOnDeactivate",false))dismiss.Start();};
-        Activated+=(_,_)=>dismiss.Stop();
+        Activated+=(_,_)=>{dismiss.Stop(); _ = RefreshWorkspaceIndicators();};
         FormClosed+=(_,_)=>{RemoveDragFilter();if(!shown)return;try{Directory.CreateDirectory(Program.UserDir);File.WriteAllText(Path.Combine(Program.UserDir,"WindowState.json"),JsonSerializer.Serialize(new{X=(restoredBounds??Bounds).X,Y=(restoredBounds??Bounds).Y,Width=(restoredBounds??Bounds).Width,Height=(restoredBounds??Bounds).Height,ConfiguredWidth=configuredWidth,ConfiguredHeight=configuredHeight}));}catch{}};
         SizeChanged+=(_,_)=>Round();list.ClientSizeChanged+=(_,_)=>FitToolColumns();FitToolColumns();Round();Theme(this);if(dragEnabled)AttachDragTree(this);ResumeLayout(true);
     }
@@ -326,6 +341,7 @@ sealed class Launcher : Form, IMessageFilter
                 if (!latest.TryGetValue(key, out var previous) || time > previous) latest[key] = time;
             items=result;
             Filter();
+            _ = RefreshWorkspaceIndicators();
         }
         catch (Exception e) { if (!IsDisposed && version==revision) status.Text=e.Message; }
     }
@@ -336,7 +352,41 @@ sealed class Launcher : Form, IMessageFilter
         return null;
     }
     string LastRunText(Tool t) => LastRun(t)?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "";
-    void Filter(){if(category.SelectedIndex<0)return;var words=input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);list.BeginUpdate();try{list.Items.Clear();foreach(var t in items){if(folder==null&&category.SelectedIndex!=0&&t.Category!=(string?)category.SelectedItem)continue;if(!words.All(w=>($"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}").Contains(w,StringComparison.OrdinalIgnoreCase)))continue;list.Items.Add(new ListViewItem([t.Name,t.Category,LastRunText(t)]){Tag=t});}if(list.Items.Count>0)list.Items[0].Selected=true;}finally{list.EndUpdate();}back.Visible=folder!=null;category.Enabled=folder==null;status.Text=$"{list.Items.Count} 件";}
+    void Filter(){if(category.SelectedIndex<0)return;var words=input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);list.BeginUpdate();try{list.Items.Clear();foreach(var t in items){if(folder==null&&category.SelectedIndex!=0&&t.Category!=(string?)category.SelectedItem)continue;if(!words.All(w=>($"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}").Contains(w,StringComparison.OrdinalIgnoreCase)))continue;var row=new ListViewItem([t.Name,t.Category,LastRunText(t)]){Tag=t}; ApplyWorkspaceIndicator(row); list.Items.Add(row);}if(list.Items.Count>0)list.Items[0].Selected=true;}finally{list.EndUpdate();}back.Visible=folder!=null;category.Enabled=folder==null;status.Text=$"{list.Items.Count} 件";}
+    void ApplyWorkspaceIndicator(ListViewItem row)
+    {
+        if (row.Tag is not Tool { Kind: "Workspace" } tool || !Guid.TryParse(tool.Path, out var id)) return;
+        var state = workspaceBindings == null ? WorkspaceRunState.State.Unknown : WorkspaceRunState.Get(id, workspaceBindings, workspaceDesktops);
+        if (state == WorkspaceRunState.State.Stopped) row.ImageIndex = -1;
+        else row.ImageKey = state == WorkspaceRunState.State.Running ? "running" : "unknown";
+        string text = tool.Name + (state == WorkspaceRunState.State.Running ? "  [起動中]" : state == WorkspaceRunState.State.Unknown ? "  [未確認]" : "");
+        if (row.Text != text) row.Text = text;
+        row.ToolTipText = state switch { WorkspaceRunState.State.Running => "起動中：関連付け済みの仮想デスクトップを確認", WorkspaceRunState.State.Stopped => "未起動：専用デスクトップなし", _ => "状態未確認：互換性または GUID を確認できません" };
+    }
+    async Task RefreshWorkspaceIndicators()
+    {
+        if (IsDisposed || Disposing || !Visible || tabs.SelectedIndex != 0 || busy || workspaceStatusBusy || !list.Items.Cast<ListViewItem>().Any(row => row.Tag is Tool { Kind: "Workspace" })) return;
+        workspaceStatusBusy = true;
+        try
+        {
+            var snapshot = await Task.Run(() =>
+            {
+                var bindings = Workspaces.ReadDesktops();
+                HashSet<Guid>? ids = null;
+                if (bindings.Values.Any(b => b.Desktop != Guid.Empty) && VirtualDesktopControl.IsSupported)
+                    try { ids = VirtualDesktopControl.List().ToHashSet(); } catch (Exception) { /* unknown, not stopped */ }
+                return (bindings, ids);
+            });
+            if (IsDisposed) return;
+            workspaceBindings = snapshot.bindings; workspaceDesktops = snapshot.ids;
+        }
+        catch (Exception) { workspaceBindings = null; workspaceDesktops = null; }
+        finally { workspaceStatusBusy = false; }
+        if (IsDisposed || Disposing) return;
+        list.BeginUpdate();
+        try { foreach (ListViewItem row in list.Items) ApplyWorkspaceIndicator(row); }
+        finally { list.EndUpdate(); }
+    }
     async void OpenTool()
     {
         if(busy||list.SelectedItems.Count==0||list.SelectedItems[0].Tag is not Tool t)return;
@@ -362,13 +412,17 @@ sealed class Launcher : Form, IMessageFilter
             }
             catch (Exception e) { status.Text="履歴保存失敗: "+e.Message; }
             busy=false;
+            _ = RefreshWorkspaceIndicators();
         }
     }
+    internal event Action? WorkspaceOpacityChanged;
+    internal void NotifyWorkspaceOpacityChanged() => WorkspaceOpacityChanged?.Invoke();
     internal event Action? WorkspaceAvailabilityChanged;
     internal void RefreshWorkspaceAvailability()
     {
         // Catalog entries and settings are independent of private COM capability.
         WorkspaceAvailabilityChanged?.Invoke();
+        _ = RefreshWorkspaceIndicators();
     }
     internal void ReloadCatalog()=>_ = LoadTools();
     internal void ResetSearchViews(){foreach(var page in new[]{tabs.TabPages[1],tabs.TabPages[2]}){foreach(Control c in page.Controls.Cast<Control>().ToArray())c.Dispose();}}

@@ -107,7 +107,7 @@ static class DesktopHelper
     static void Release(object obj) => Marshal.ReleaseComObject(obj);
     static T Use<T>(Func<Manager,T> action)
     {
-        var profile = DesktopCompatibility.Current;
+        var profile = DesktopCompatibility.ForHelper;
         if (!profile.Readable) throw new NotSupportedException("Unsupported private desktop ABI.");
         var shell = (IServiceProvider)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("C2F03A33-21F5-47FA-B4BB-156362A2F239"), true)!)!;
         try
@@ -121,6 +121,26 @@ static class DesktopHelper
     }
     static T WithDesktop<T>(Manager manager, Guid id, Func<IDesktop,T> action)
     {
+        // On unregistered builds avoid the late FindDesktop slot; enumerate via the
+        // same early slots checked by the explicit trial instead.
+        if (DesktopCompatibility.CanTryCurrent)
+        {
+            manager.GetDesktops(out var array);
+            try
+            {
+                array.GetCount(out int count);
+                if (count is < 1 or > 10000) throw new InvalidOperationException("Invalid desktop count.");
+                var iid = typeof(IDesktop).GUID;
+                for (int i = 0; i < count; i++)
+                {
+                    array.GetAt(i, ref iid, out var item);
+                    try { var candidate = (IDesktop)item; if (candidate.GetId() == id) return action(candidate); }
+                    finally { Release(item); }
+                }
+                throw new InvalidOperationException("Desktop not found.");
+            }
+            finally { Release(array); }
+        }
         var desktop = manager.FindDesktop(ref id);
         try { return action(desktop); } finally { Release(desktop); }
     }
@@ -186,11 +206,13 @@ static class DesktopHelper
         var ids = List(m); var current = Current(m);
         if (count != ids.Length || ids.Contains(Guid.Empty) || ids.Distinct().Count() != ids.Length || !ids.Contains(current))
             throw new InvalidOperationException("仮想デスクトップ一覧と現在のデスクトップが一致しません。");
-        foreach (var id in ids) WithDesktop(m, id, d =>
-        {
-            if (d.GetId() != id) throw new InvalidOperationException("仮想デスクトップ ID が一致しません。");
-            return true;
-        });
+        // Do not invoke FindDesktop on an unknown ABI during the initial read probe.
+        if (!DesktopCompatibility.CanTryCurrent)
+            foreach (var id in ids) WithDesktop(m, id, d =>
+            {
+                if (d.GetId() != id) throw new InvalidOperationException("仮想デスクトップ ID が一致しません。");
+                return true;
+            });
         return true;
     });
     [DllImport("combase.dll", ExactSpelling = true)] static extern nint WindowsGetStringRawBuffer(nint value, out uint length);
@@ -211,7 +233,7 @@ static class DesktopHelper
         using var output = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false));
         try
         {
-            if (args.Length > 0 && DesktopCompatibility.IsMutation(args[0]) && !DesktopCompatibility.Current.Writable && !(DesktopCompatibility.AllowsExperimentalWrites(DesktopCompatibility.Current) && Environment.GetEnvironmentVariable("WINTOOLS_DESKTOP_EXPERIMENTAL") == "1"))
+            if (args.Length > 0 && DesktopCompatibility.IsMutation(args[0]) && !DesktopCompatibility.ForHelper.Writable && !(DesktopCompatibility.AllowsExperimentalWrites(DesktopCompatibility.ForHelper) && Environment.GetEnvironmentVariable("WINTOOLS_DESKTOP_EXPERIMENTAL") == "1"))
                 throw new NotSupportedException("Private mutation is not enabled for this build.");
             object result = args switch
             {

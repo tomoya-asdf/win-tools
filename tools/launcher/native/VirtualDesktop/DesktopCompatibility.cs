@@ -22,6 +22,14 @@ static class DesktopCompatibility
         get { try { return Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "UBR", -1) is int v ? v : -1; } catch { return -1; } }
     }
     internal static Profile Current => OperatingSystem.IsWindows() ? Select(Environment.OSVersion.Version, Revision) : new("Official-only", false, false, false);
+    // Unknown future builds are never selected automatically. An explicit opt-in
+    // selects the compiled modern ABI only; no arbitrary GUID or slot overrides.
+    internal static bool CanTryUnknown(Version v, int revision) =>
+        v.Major == 10 && v.Minor == 0 && v.Build >= 26100 && !Select(v, revision).Readable;
+    internal static Profile WithTrial(Profile known, bool trial) => !known.Readable && trial
+        ? new("Modern ABI (unverified build)", false, true, false) : known;
+    internal static bool CanTryCurrent => OperatingSystem.IsWindows() && CanTryUnknown(Environment.OSVersion.Version, Revision);
+    internal static Profile ForHelper => WithTrial(Current, CanTryCurrent && Environment.GetEnvironmentVariable("WINTOOLS_DESKTOP_TRIAL") == "1");
     internal static bool AllowsExperimentalWrites(Profile profile) => profile.Readable && !profile.Writable;
     internal static bool IsMutation(string op) => op is "create" or "rename" or "switch" or "remove" or "reorder" or "move";
 }

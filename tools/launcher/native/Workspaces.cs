@@ -54,7 +54,7 @@ static class Workspaces
     internal static async Task Manage(Launcher owner)
     {
         // Configuration remains accessible even if private desktop API is blocked.
-        await VirtualDesktopControl.EnsureAsync(true);
+        await VirtualDesktopControl.EnsureAsync();
         var items = Read();
         using var dialog = new Form { Text = "作業ワークスペースの管理", StartPosition = FormStartPosition.CenterParent,
             ClientSize = new Size(1080, 660), MinimumSize = new Size(650, 420), Font = owner.Font };
@@ -162,7 +162,7 @@ static class Workspaces
         selectionActions.Controls.Add(AsyncButton("デスクトップ管理", async () => { if (await DesktopManagement.Show(dialog)) dialog.Close(); }));
         selectionActions.Controls.Add(AsyncButton("互換性・診断", async () =>
         {
-            await VirtualDesktopControl.EnsureAsync(true);
+            await VirtualDesktopControl.EnsureAsync();
             using var diagnostic = new Form { Text = "仮想デスクトップ診断", ClientSize = new Size(680, 480), StartPosition = FormStartPosition.CenterParent, Font = dialog.Font };
             diagnostic.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, Text = VirtualDesktopControl.Diagnostics.Replace("\n", Environment.NewLine) });
             NativeUi.FitToScreen(diagnostic, dialog); diagnostic.ShowDialog(dialog);

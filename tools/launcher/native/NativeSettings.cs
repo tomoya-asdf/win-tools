@@ -43,7 +43,7 @@ static class NativeSettings
         Action(startupActions,"スタートアップに登録・更新",()=>{using var key=Registry.CurrentUser.CreateSubKey(RunKey);key.SetValue(RunName,StartupCommand,RegistryValueKind.String);StartupStatus();});
         Action(startupActions,"スタートアップを解除",()=>{using var key=Registry.CurrentUser.OpenSubKey(RunKey,true);key?.DeleteValue(RunName,false);StartupStatus();});
         void SettingRow(string label,Control field){var row=new TableLayoutPanel{ColumnCount=2,RowCount=1,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=new Padding(3,2,3,2)};row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,190));row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));row.Controls.Add(new Label{Text=label,AutoSize=true,Anchor=AnchorStyles.Left},0,0);field.Anchor=AnchorStyles.Left;row.Controls.Add(field,1,0);p.Controls.Add(row);}
-        void Number(string key,string label,int def,int min,int max){var field=new WheelSafeNumber{Minimum=min,Maximum=max,Value=palette.Int(key,def,min,max),Width=120};SettingRow(label,field);fields[key]=()=>(int)field.Value;restore.Add(saved=>field.Value=saved.Int(key,def,min,max));}
+        WheelSafeNumber Number(string key,string label,int def,int min,int max){var field=new WheelSafeNumber{Minimum=min,Maximum=max,Value=palette.Int(key,def,min,max),Width=120};SettingRow(label,field);fields[key]=()=>(int)field.Value;restore.Add(saved=>field.Value=saved.Int(key,def,min,max));return field;}
         void Bool(string key,string label,bool def){var field=new CheckBox{Text=label,Checked=palette.Bool(key,def),AutoSize=true};p.Controls.Add(field);fields[key]=()=>field.Checked;restore.Add(saved=>field.Checked=saved.Bool(key,def));}
         void Choice(string key,string label,string def,string[] choices,string[] captions){var field=new WheelSafeChoice{DropDownStyle=ComboBoxStyle.DropDownList,Width=220};field.Items.AddRange(captions);field.SelectedIndex=Array.IndexOf(choices,palette.Choice(key,def,choices));SettingRow(label,field);fields[key]=()=>choices[field.SelectedIndex];restore.Add(saved=>field.SelectedIndex=Array.IndexOf(choices,saved.Choice(key,def,choices)));}
         var resetSetup = NativeSetup.Build(owner, p, () =>
@@ -57,7 +57,10 @@ static class NativeSettings
         int workspaceSettingsStart = p.Controls.Count;
         p.Controls.Add(NativeUi.Heading("ワークスペース表示"));
         Number("WorkspaceCornerRadius", "角丸 (px)", 16, 0, 32);
-        Number("WorkspaceOpacityPercent", "不透明度 (%)", 96, 50, 100);
+        var workspaceOpacity = Number("WorkspaceOpacityPercent", "不透明度 (%)", 96, 50, 100);
+        void SyncWorkspaceOpacity() => workspaceOpacity.Value = new Palette().Int("WorkspaceOpacityPercent", 96, 50, 100);
+        owner.WorkspaceOpacityChanged += SyncWorkspaceOpacity;
+        p.Disposed += (_, _) => owner.WorkspaceOpacityChanged -= SyncWorkspaceOpacity;
         // Keep the fields for settings round-trips; update visibility after a probe or operation failure.
         var workspaceControls = p.Controls.Cast<Control>().Skip(workspaceSettingsStart).ToArray();
         void RefreshWorkspaceControls()

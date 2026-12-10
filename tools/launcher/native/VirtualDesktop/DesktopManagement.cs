@@ -58,12 +58,24 @@ static class DesktopManagement
         actions.Controls.Add(name);
         Add(actions, "再取得", Refresh);
         Add(actions, "再判定", async () => { await VirtualDesktopControl.EnsureAsync(true); await Refresh(); });
-        if (DesktopCompatibility.AllowsExperimentalWrites(DesktopCompatibility.Current))
+        if (VirtualDesktopControl.CanTryUnknown)
+            Add(actions, "未登録ビルドを試験", async () =>
+            {
+                if (!Confirm("未登録の Windows ビルドに既存の Modern ABI を試します。読み取りでも ABI が異なると Explorer の異常や意図しない動作が起こり得ます。作業を保存し、テスト用環境で実行してください。試験しますか？")) return;
+                if (!await Task.Run(VirtualDesktopControl.EnableUnknownTrial)) throw new InvalidOperationException("読み取りの互換性を確認できません。診断を確認してください。");
+                await Refresh();
+            });
+        if (DesktopCompatibility.AllowsExperimentalWrites(VirtualDesktopControl.Profile) || VirtualDesktopControl.CanTryUnknown)
+        {
             Add(actions, "試験操作を許可", async () =>
             {
-                if (Confirm("この OS の非公開 API は実機未検証です。Explorer が不安定になる可能性があります。このセッションだけ変更操作を許可しますか？"))
-                { if (!await VirtualDesktopControl.EnsureAsync() || !VirtualDesktopControl.EnableExperimentalWrites()) throw new InvalidOperationException("互換性を確認できません。"); await Refresh(); }
+                if (!await VirtualDesktopControl.EnsureAsync()) throw new InvalidOperationException("先に読み取りの互換性を確認してください。");
+                if (!Confirm("非公開 API の変更操作は未検証のものも含みます。読み取りの成功は安全性を保証しません。許可は同一 OS・シェル・ABI 環境でのみ保存します。試験操作を許可しますか？")) return;
+                if (!await Task.Run(VirtualDesktopControl.EnableExperimentalWrites)) throw new InvalidOperationException("互換性を確認できません。");
+                await Refresh();
             });
+            Add(actions, "試験許可を解除", async () => { await Task.Run(VirtualDesktopControl.DisableTrial); await Refresh(); });
+        }
         Add(actions, "作成", async () => { var id = await VirtualDesktopControl.CreateAsync(); if (!string.IsNullOrWhiteSpace(name.Text)) await VirtualDesktopControl.RenameAsync(id, name.Text.Trim()); await Refresh(); }, true);
         Add(actions, "切替", async () =>
         {

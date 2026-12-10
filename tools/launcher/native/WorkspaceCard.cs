@@ -116,7 +116,6 @@ sealed class WorkspaceCard : Form
         var palette = new Palette();
         Text = "Win Tools | " + workspace.Name; Font = owner.Font; AutoScaleMode = AutoScaleMode.Font; ShowInTaskbar = true; // Shell must register a normal top-level window for the official desktop API.
         FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; Padding = new Padding(10);
-        Opacity = palette.Int("WorkspaceOpacityPercent", 96, 50, 100) / 100d;
         monitorName = Screen.FromPoint(Cursor.Position).DeviceName;
         stack.RowStyles.Add(new(SizeType.AutoSize)); stack.RowStyles.Add(new(SizeType.Absolute, 44));
         stack.RowStyles.Add(new(SizeType.AutoSize)); stack.RowStyles.Add(new(SizeType.Percent, 100)); stack.RowStyles.Add(new(SizeType.Absolute, 64));
@@ -125,7 +124,7 @@ sealed class WorkspaceCard : Form
         stack.Controls.Add(nameLabel, 0, 1);
         buttons.Controls.AddRange([
             Launcher.Button("一覧・移動", () => _ = Perform(Browse)),
-            Launcher.Button("設定", () => _ = Perform(() => { WorkspaceAppearance.Edit(this, () => { foreach(var card in Active.Values.ToArray()) card.ApplyAppearance(); }); return Task.CompletedTask; })),
+            Launcher.Button("設定", () => _ = Perform(() => { WorkspaceAppearance.Edit(this, () => { foreach(var card in Active.Values.ToArray()) card.ApplyAppearance(); owner.NotifyWorkspaceOpacityChanged(); }); return Task.CompletedTask; }, requiresDesktop: false)),
             Launcher.Button("終了", () => _ = Perform(() => StopOrRestart(false))),
             Launcher.Button("再起動", () => _ = Perform(() => StopOrRestart(true))),
             Launcher.Button("配置・関連付け", () => _ = Perform(() => { SaveLayout(); return Task.CompletedTask; })),
@@ -148,6 +147,7 @@ sealed class WorkspaceCard : Form
     void ApplyAppearance()
     {
         appearance = WorkspaceAppearance.Read(); TopMost = !busy && appearance.TopMost;
+        Opacity = new Palette().Int("WorkspaceOpacityPercent", 96, 50, 100) / 100d;
         var area = Screen.AllScreens.FirstOrDefault(x => x.DeviceName == monitorName)?.WorkingArea ?? Screen.FromPoint(Cursor.Position).WorkingArea;
         var scale = DeviceDpi / 96f;
         int width = Math.Min(Math.Max((int)(appearance.Width * scale), (int)(560 * scale)), Math.Max(100, area.Width - 24));
@@ -276,13 +276,13 @@ sealed class WorkspaceCard : Form
         if (disposing && !IsDisposed) { monitor.Stop(); monitor.Dispose(); lifetime.Cancel(); lifetime.Dispose(); nameFont?.Dispose(); }
         base.Dispose(disposing);
     }
-    async Task Perform(Func<Task> action)
+    async Task Perform(Func<Task> action, bool requiresDesktop = true)
     {
         if (busy || IsDisposed) return;
         busy = true; buttons.Enabled = false; TopMost = false; status.Text = "処理中…";
         try
         {
-            if (!await VirtualDesktopControl.EnsureAsync()) throw new InvalidOperationException(VirtualDesktopControl.UnsupportedMessage);
+            if (requiresDesktop && !await VirtualDesktopControl.EnsureAsync()) throw new InvalidOperationException(VirtualDesktopControl.UnsupportedMessage);
             await action();
         }
         catch (OperationCanceledException) when (IsDisposed || Disposing) { }

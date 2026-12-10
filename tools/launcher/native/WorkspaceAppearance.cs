@@ -14,7 +14,7 @@ sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int
     internal static void Edit(Form owner, Action apply)
     {
         var a = Read();
-        using var d = new Form { Text = "ワークスペース操作画面の設定", StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(640, 480), Font = owner.Font };
+        using var d = new Form { Text = "ワークスペース操作画面の設定", StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(640, 540), Font = owner.Font };
         var p = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(12) };
         d.Controls.Add(p);
         var corner = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180 };
@@ -23,6 +23,10 @@ sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int
         var top = new CheckBox { Text = "常に最前面", Checked = a.TopMost, AutoSize = true };
         var width = new NumericUpDown { Minimum = 320, Maximum = 1000, Value = a.Width };
         var height = new NumericUpDown { Minimum = 240, Maximum = 800, Value = a.Height };
+        double originalOpacity = owner.Opacity;
+        bool savedOpacity = false;
+        var opacity = new NumericUpDown { Minimum = 50, Maximum = 100, Increment = 5, Value = new Palette().Int("WorkspaceOpacityPercent", 96, 50, 100), Width = 120 };
+        opacity.ValueChanged += (_, _) => owner.Opacity = (double)opacity.Value / 100;
         Font selected = new(a.NameFont,a.NameSize,FontStyle.Bold);
         int? color = a.NameColor;
         void Row(string name, Control field)
@@ -30,7 +34,7 @@ sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int
             var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
             row.Controls.Add(new Label { Text = name, AutoSize = true, MinimumSize = new Size(180, 0), TextAlign = ContentAlignment.MiddleLeft }); row.Controls.Add(field); p.Controls.Add(row);
         }
-        Row("表示位置",corner); p.Controls.Add(top); Row("幅 (px)",width); Row("高さ (px)",height);
+        Row("表示位置",corner); p.Controls.Add(top); Row("幅 (px)",width); Row("高さ (px)",height); Row("不透明度 (%) 100=不透明", opacity);
         var font = Launcher.Button($"{selected.Name} / {selected.Size:g} pt");
         font.Click += (_,_) => { using var picker = new FontDialog { Font = selected, MinSize = 10, MaxSize = 40, FontMustExist = true };
             if (picker.ShowDialog(d) == DialogResult.OK) { var old = selected; selected = (Font)picker.Font.Clone(); old.Dispose(); font.Text = $"{selected.Name} / {selected.Size:g} pt"; } };
@@ -42,11 +46,11 @@ sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int
         p.Controls.Add(Launcher.Button("色を既定に戻す", () => { color = null; paint.Text = "テーマ既定"; }));
         p.Controls.Add(Launcher.Button("保存", () =>
         {
-            try { NativeSettings.Atomic(Store,JsonSerializer.Serialize(new WorkspaceAppearance(values[corner.SelectedIndex],top.Checked,(int)width.Value,(int)height.Value,selected.Name,selected.Size,color))); apply(); d.Close(); }
+            try { Palette.SaveWorkspaceOpacity((int)opacity.Value); NativeSettings.Atomic(Store,JsonSerializer.Serialize(new WorkspaceAppearance(values[corner.SelectedIndex],top.Checked,(int)width.Value,(int)height.Value,selected.Name,selected.Size,color))); savedOpacity = true; apply(); d.Close(); }
             catch (Exception e) { MessageBox.Show(d,e.Message,d.Text); }
         }));
         NativeUi.Apply(d,new Palette().Dark); NativeUi.FitToScreen(d,owner);
         bool wasTop = owner.TopMost; owner.TopMost = false;
-        try { d.ShowDialog(owner); } finally { if (!owner.IsDisposed) owner.TopMost = wasTop; selected.Dispose(); }
+        try { d.ShowDialog(owner); } finally { if (!owner.IsDisposed) { owner.TopMost = wasTop; if (!savedOpacity) owner.Opacity = originalOpacity; } selected.Dispose(); }
     }
 }
