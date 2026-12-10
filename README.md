@@ -1,6 +1,6 @@
 # win-tools
 
-Windows 10/11 x64 向けツール集（v2.6.0）。作業ワークスペースのみ Windows 11 24H2 / 25H2（ビルド 26100 / 26200）に限定します。
+Windows 10/11 x64 向けツール集（v2.6.1）。作業ワークスペースは Windows 11 24H2（ビルド 26100）以上で、初回利用時の互換性確認に成功した環境で利用できます。
 
 [Releases](https://github.com/tomoya-asdf/win-tools/releases) の ZIP を展開し、直下の `WinTools.Launcher.exe` を実行します。ソースから作る場合は Windows x64 と .NET 10 SDK で `Build-WinTools.bat` を実行し、`bin/WinTools.Launcher.exe` を起動します。
 

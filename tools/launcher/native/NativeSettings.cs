@@ -58,9 +58,15 @@ static class NativeSettings
         p.Controls.Add(NativeUi.Heading("ワークスペース表示"));
         Number("WorkspaceCornerRadius", "角丸 (px)", 16, 0, 32);
         Number("WorkspaceOpacityPercent", "不透明度 (%)", 96, 50, 100);
-        // Keep the fields for settings round-trips, but do not expose workspace controls on unsupported OS builds.
-        if (!VirtualDesktopControl.IsSupported)
-            for (int i = workspaceSettingsStart; i < p.Controls.Count; i++) p.Controls[i].Visible = false;
+        // Keep the fields for settings round-trips; update visibility after a probe or operation failure.
+        var workspaceControls = p.Controls.Cast<Control>().Skip(workspaceSettingsStart).ToArray();
+        void RefreshWorkspaceControls()
+        {
+            foreach (var control in workspaceControls) control.Visible = VirtualDesktopControl.IsSupported;
+        }
+        RefreshWorkspaceControls();
+        owner.WorkspaceAvailabilityChanged += RefreshWorkspaceControls;
+        p.Disposed += (_, _) => owner.WorkspaceAvailabilityChanged -= RefreshWorkspaceControls;
         p.Controls.Add(NativeUi.Heading("ウィンドウ"));
         Number("WindowWidth","幅",1300,700,2400); Number("WindowHeight","高さ",800,460,1600);
         Choice("StartLocation","起動位置","Cursor",["Center","Cursor","Last"],["中央","マウス位置","前回位置"]);

@@ -28,7 +28,9 @@ static class Workspaces
     }
     static bool EnsureSupported(Launcher owner)
     {
-        if (VirtualDesktopControl.IsSupported) return true;
+        bool supported = VirtualDesktopControl.EnsureCompatible();
+        owner.RefreshWorkspaceAvailability();
+        if (supported) return true;
         MessageBox.Show(owner, VirtualDesktopControl.UnsupportedMessage, "作業ワークスペースの管理",
             MessageBoxButtons.OK, MessageBoxIcon.Information);
         return false;

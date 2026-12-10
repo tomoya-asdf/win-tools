@@ -17,6 +17,11 @@ static class Program
     internal static readonly Lazy<Icon> AppIcon = new(() => System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? SystemIcons.Application);
     [STAThread] static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "--desktop-helper")
+        {
+            try { return DesktopHelper.Run(args[1..]); }
+            catch (Exception) { return 4; } // Never enter the resident launcher or show a dialog.
+        }
         ApplicationConfiguration.Initialize();
         Application.AddMessageFilter(new EscapeWindows());
         try
@@ -192,6 +197,7 @@ sealed class Launcher : Form, IMessageFilter
         {
             try { Workspaces.Manage(this); }
             catch (Exception e) { MessageBox.Show(this, e.Message, "作業ワークスペースの管理"); }
+            finally { RefreshWorkspaceAvailability(); }
         }));
         footer.Controls.Add(status);grid.Controls.Add(footer,0,2);
         // Auto-sized outer rows reserve enough height for the heading and the close button at any font size.
@@ -323,7 +329,7 @@ sealed class Launcher : Form, IMessageFilter
         return null;
     }
     string LastRunText(Tool t) => LastRun(t)?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "";
-    void Filter(){if(category.SelectedIndex<0)return;var words=input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);list.BeginUpdate();try{list.Items.Clear();foreach(var t in items){if(folder==null&&category.SelectedIndex!=0&&t.Category!=(string?)category.SelectedItem)continue;if(!words.All(w=>($"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}").Contains(w,StringComparison.OrdinalIgnoreCase)))continue;list.Items.Add(new ListViewItem([t.Name,t.Category,LastRunText(t)]){Tag=t});}if(list.Items.Count>0)list.Items[0].Selected=true;}finally{list.EndUpdate();}back.Visible=folder!=null;category.Enabled=folder==null;status.Text=$"{list.Items.Count} 件";}
+    void Filter(){if(category.SelectedIndex<0)return;var words=input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);list.BeginUpdate();try{list.Items.Clear();foreach(var t in items){if(t.Kind=="Workspace"&&!VirtualDesktopControl.IsSupported)continue;if(folder==null&&category.SelectedIndex!=0&&t.Category!=(string?)category.SelectedItem)continue;if(!words.All(w=>($"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}").Contains(w,StringComparison.OrdinalIgnoreCase)))continue;list.Items.Add(new ListViewItem([t.Name,t.Category,LastRunText(t)]){Tag=t});}if(list.Items.Count>0)list.Items[0].Selected=true;}finally{list.EndUpdate();}back.Visible=folder!=null;category.Enabled=folder==null;status.Text=$"{list.Items.Count} 件";}
     void OpenTool()
     {
         if(busy||list.SelectedItems.Count==0||list.SelectedItems[0].Tag is not Tool t)return;
@@ -335,7 +341,7 @@ sealed class Launcher : Form, IMessageFilter
             outcome=NativeTools.Run(this,t);status.Text=t.Name+": "+outcome;
             if(wasTopMost && outcome=="Launched")HideToTray();
         }
-        catch(Exception e){error=e.Message;MessageBox.Show(this,error,"Win Tools");}
+        catch(Exception e){error=e.Message;MessageBox.Show(this,error,"Win Tools");if(t.Kind=="Workspace")RefreshWorkspaceAvailability();}
         finally
         {
             if(wasTopMost)TopMost=true;
@@ -350,6 +356,25 @@ sealed class Launcher : Form, IMessageFilter
             catch (Exception e) { status.Text="履歴保存失敗: "+e.Message; }
             busy=false;
         }
+    }
+    internal event Action? WorkspaceAvailabilityChanged;
+    internal void RefreshWorkspaceAvailability()
+    {
+        const string workspaceCategory = "作業ワークスペース";
+        bool available = VirtualDesktopControl.IsSupported;
+        bool shown = category.Items.Contains(workspaceCategory);
+        if (available != shown)
+        {
+            if (available) category.Items.Add(workspaceCategory);
+            else
+            {
+                if (Equals(category.SelectedItem, workspaceCategory)) category.SelectedIndex = 0;
+                category.Items.Remove(workspaceCategory);
+                items.RemoveAll(t => t.Kind == "Workspace"); Filter();
+            }
+            ReloadCatalog();
+        }
+        WorkspaceAvailabilityChanged?.Invoke();
     }
     internal void ReloadCatalog()=>_ = LoadTools();
     internal void ResetSearchViews(){foreach(var page in new[]{tabs.TabPages[1],tabs.TabPages[2]}){foreach(Control c in page.Controls.Cast<Control>().ToArray())c.Dispose();}}

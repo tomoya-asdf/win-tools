@@ -45,6 +45,8 @@ sealed class WorkspaceCard : Form
 
     internal static bool Open(Launcher owner, Workspaces.Workspace workspace)
     {
+        if (!VirtualDesktopControl.EnsureCompatible())
+        { owner.RefreshWorkspaceAvailability(); throw new InvalidOperationException(VirtualDesktopControl.UnsupportedMessage); }
         var origin = VirtualDesktopControl.Current();
         var ids = VirtualDesktopControl.List();
         foreach (var old in Active.Values.ToArray())
@@ -150,7 +152,7 @@ sealed class WorkspaceCard : Form
     }
     async Task WaitForDesktop()
     {
-        for (int i=0;i<40;i++) { if (VirtualDesktopControl.Current()==desktop && WorkspaceDesktop.IsCurrent(Handle)) return; await Task.Delay(100,lifetime.Token); }
+        for (int i=0;i<40;i++) { if (WorkspaceDesktop.Id(Handle)==desktop && WorkspaceDesktop.IsCurrent(Handle)) return; await Task.Delay(100,lifetime.Token); }
         throw new InvalidOperationException("仮想デスクトップへの移動を確認できませんでした。");
     }
     string? SelectedTarget => targets.SelectedItems.Count == 1 ? targets.SelectedItems[0].Tag as string : null;
@@ -234,14 +236,18 @@ sealed class WorkspaceCard : Form
     {
         if (busy || IsDisposed) return;
         busy = true; buttons.Enabled = false;
-        try { await action(); }
+        try
+        {
+            if (!VirtualDesktopControl.EnsureCompatible()) throw new InvalidOperationException(VirtualDesktopControl.UnsupportedMessage);
+            await action();
+        }
         catch (OperationCanceledException) when (IsDisposed || Disposing) { }
         catch (Exception e) { if (!IsDisposed) status.Text = e.Message; }
-        finally { if (!IsDisposed) { busy = false; buttons.Enabled = true; } }
+        finally { if (!owner.IsDisposed) owner.RefreshWorkspaceAvailability(); if (!IsDisposed) { busy = false; buttons.Enabled = true; } }
     }
     void CheckDesktop()
     {
-        if (VirtualDesktopControl.Current() != desktop || !WorkspaceDesktop.IsCurrent(Handle) || WorkspaceDesktop.Id(Handle) != desktop)
+        if (!WorkspaceDesktop.IsCurrent(Handle) || WorkspaceDesktop.Id(Handle) != desktop)
             throw new InvalidOperationException("元の仮想デスクトップに戻って操作してください。デスクトップを削除した場合は Win Tools を再起動してください。");
     }
     static Process? Launch(string target)
