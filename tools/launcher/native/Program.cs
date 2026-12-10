@@ -111,7 +111,7 @@ sealed class Launcher : Form, IMessageFilter
         }
         Reveal();
     }
-    internal void Reveal(){
+    internal async void Reveal(){
         if (!Visible)
         {
             if (palette.Choice("StartLocation", "Cursor", "Center", "Cursor", "Last") == "Cursor")
@@ -128,10 +128,16 @@ sealed class Launcher : Form, IMessageFilter
         try
         {
             if (Enabled && !OwnedForms.Any(f => f.Visible) && !WorkspaceDesktop.IsCurrent(Handle))
-                WorkspaceDesktop.MoveOwnWindow(Handle, WorkspaceDesktop.Current());
+            {
+                Guid current;
+                try { current = WorkspaceDesktop.Current(); }
+                catch (InvalidOperationException) when (VirtualDesktopControl.IsSupported) { current = await VirtualDesktopControl.CurrentAsync(); }
+                if (!IsDisposed && Visible && Enabled && !OwnedForms.Any(f => f.Visible)) WorkspaceDesktop.MoveOwnWindow(Handle, current);
+            }
         }
         catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidOperationException or InvalidCastException)
         { Trace.WriteLine(e.Message); }
+        if (IsDisposed || !Visible) return;
         if(WindowState==FormWindowState.Minimized) WindowState=FormWindowState.Normal;
         var active = OwnedForms.LastOrDefault(f => f.Visible) ?? this;
         active.Activate();
@@ -193,11 +199,12 @@ sealed class Launcher : Form, IMessageFilter
             try { NativeSettings.CustomTools(this); }
             catch (Exception e) { MessageBox.Show(this, e.Message, "独自ツールの管理"); }
         }));
-        footer.Controls.Add(Button("作業ワークスペースの管理", () =>
+        footer.Controls.Add(Button("作業ワークスペースの管理", async () =>
         {
-            try { Workspaces.Manage(this); }
+            if (busy) return;
+            try { busy = true; await Workspaces.Manage(this); }
             catch (Exception e) { MessageBox.Show(this, e.Message, "作業ワークスペースの管理"); }
-            finally { RefreshWorkspaceAvailability(); }
+            finally { busy = false; RefreshWorkspaceAvailability(); }
         }));
         footer.Controls.Add(status);grid.Controls.Add(footer,0,2);
         // Auto-sized outer rows reserve enough height for the heading and the close button at any font size.
@@ -330,7 +337,7 @@ sealed class Launcher : Form, IMessageFilter
     }
     string LastRunText(Tool t) => LastRun(t)?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "";
     void Filter(){if(category.SelectedIndex<0)return;var words=input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);list.BeginUpdate();try{list.Items.Clear();foreach(var t in items){if(t.Kind=="Workspace"&&!VirtualDesktopControl.IsSupported)continue;if(folder==null&&category.SelectedIndex!=0&&t.Category!=(string?)category.SelectedItem)continue;if(!words.All(w=>($"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}").Contains(w,StringComparison.OrdinalIgnoreCase)))continue;list.Items.Add(new ListViewItem([t.Name,t.Category,LastRunText(t)]){Tag=t});}if(list.Items.Count>0)list.Items[0].Selected=true;}finally{list.EndUpdate();}back.Visible=folder!=null;category.Enabled=folder==null;status.Text=$"{list.Items.Count} 件";}
-    void OpenTool()
+    async void OpenTool()
     {
         if(busy||list.SelectedItems.Count==0||list.SelectedItems[0].Tag is not Tool t)return;
         if(t.Kind=="AppFolder"){folder=t.Path;items=[];input.Clear();_=LoadTools();return;}
@@ -338,7 +345,7 @@ sealed class Launcher : Form, IMessageFilter
         bool wasTopMost=TopMost;
         try{
             if(wasTopMost)TopMost=false;
-            outcome=NativeTools.Run(this,t);status.Text=t.Name+": "+outcome;
+            outcome=t.Kind=="Workspace" ? await Workspaces.Run(this,t.Path) : NativeTools.Run(this,t);status.Text=t.Name+": "+outcome;
             if(wasTopMost && outcome=="Launched")HideToTray();
         }
         catch(Exception e){error=e.Message;MessageBox.Show(this,error,"Win Tools");if(t.Kind=="Workspace")RefreshWorkspaceAvailability();}

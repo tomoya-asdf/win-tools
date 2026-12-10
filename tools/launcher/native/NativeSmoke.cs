@@ -4,13 +4,18 @@ static class NativeSmoke
     internal static bool Run(List<Tool> tools)
     {
         // Test the minimum OS requirement and isolated IPC without invoking private Explorer COM.
-        foreach (int build in new[] { 19045, 22000, 22621, 22631, 26099 })
+        foreach (int build in new[] { 19045, 22000, 22621, 22631, 26099, 26101, 26300, 27000 })
             if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, build))) return false;
-        foreach (int build in new[] { 26100, 26101, 26200, 26300, 27000 })
+        foreach (int build in new[] { 26100, 26200 })
             if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, build, 1234))) return false;
         if (VirtualDesktopControl.IsSupportedVersion(new Version(11, 0, 26100))) return false;
         if (!VirtualDesktopControl.IsSupported && tools.Any(t => t.Kind == "Workspace")) return false;
-        if (!VirtualDesktopControl.Smoke()) return false;
+        if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 22631, 3085))) return false;
+        if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 22631, 3084))) return false;
+        if (DesktopCompatibility.Select(new Version(10, 0, 26200), 1000).Writable) return false;
+        if (!DesktopVerification.Smoke() || !VirtualDesktopControl.Smoke()) return false;
+        var oldPlacement = System.Text.Json.JsonSerializer.Deserialize<WorkspaceDesktop.Placement>("{\"Monitor\":\"DISPLAY1\",\"X\":0,\"Y\":0,\"Width\":800,\"Height\":600,\"Maximized\":true}");
+        if (oldPlacement is not { Maximized: true, Minimized: false }) return false;
         string[] kinds=["FolderCompare","WorkLogs","FolderLogs","TemporaryCopy","TemporaryClear","FileMonitor","FileInventory","SheetInventory","Ocr"];
         if(!kinds.All(k=>tools.Any(t=>t.Kind==k)))return false;
         if(tools.Any(t=>t.Kind is "TemporaryWatch" or "ClipboardHistory" or "ExecutionHistory"))return false;

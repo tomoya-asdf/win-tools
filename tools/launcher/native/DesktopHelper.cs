@@ -14,7 +14,7 @@ static class DesktopHelper
     [ComImport, Guid("3F07F4BE-B107-441A-AF0F-39D82529072C"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IDesktop
     {
-        void Reserved();
+        bool IsViewVisible(nint view);
         Guid GetId();
         [PreserveSig] int GetName(out nint name);
     }
@@ -25,51 +25,111 @@ static class DesktopHelper
         void GetAt(int index, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out object value);
     }
     [ComImport, Guid("53F5CA0B-158F-4124-900C-057158060B27"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IManager
+    interface IManager23
     {
         int GetCount();
-        void ReservedMove();
-        void ReservedCanMove();
+        void MoveViewToDesktop(nint view, IDesktop desktop);
+        bool CanViewMoveDesktops(nint view);
         IDesktop GetCurrentDesktop();
         void GetDesktops(out IObjects desktops);
-        void ReservedAdjacent();
+        [PreserveSig] int GetAdjacentDesktop(IDesktop from, int direction, out IDesktop desktop);
         void SwitchDesktop(IDesktop desktop);
-        void ReservedSwitchAndMove();
         IDesktop CreateDesktop();
-        void ReservedMoveDesktop();
+        void MoveDesktop(IDesktop desktop, int index);
         void RemoveDesktop(IDesktop desktop, IDesktop fallback);
         IDesktop FindDesktop(ref Guid id);
-        void ReservedIncludeExclude();
+        void GetDesktopSwitchIncludeExcludeViews(IDesktop desktop, out IObjects include, out IObjects exclude);
         void SetDesktopName(IDesktop desktop, nint hstring);
+    }
+    [ComImport, Guid("53F5CA0B-158F-4124-900C-057158060B27"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IManager24
+    {
+        int GetCount();
+        void MoveViewToDesktop(nint view, IDesktop desktop);
+        bool CanViewMoveDesktops(nint view);
+        IDesktop GetCurrentDesktop();
+        void GetDesktops(out IObjects desktops);
+        [PreserveSig] int GetAdjacentDesktop(IDesktop from, int direction, out IDesktop desktop);
+        void SwitchDesktop(IDesktop desktop);
+        void SwitchDesktopAndMoveForegroundView(IDesktop desktop);
+        IDesktop CreateDesktop();
+        void MoveDesktop(IDesktop desktop, int index);
+        void RemoveDesktop(IDesktop desktop, IDesktop fallback);
+        IDesktop FindDesktop(ref Guid id);
+        void GetDesktopSwitchIncludeExcludeViews(IDesktop desktop, out IObjects include, out IObjects exclude);
+        void SetDesktopName(IDesktop desktop, nint hstring);
+    }
+    // GetViewForHwnd returns an interface pointer. We never invoke IApplicationView's vtable.
+    [ComImport, Guid("1841C6D7-4F9D-42C0-AF41-8747538F10E5"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IViews
+    {
+        void GetViews(out IObjects views);
+        void GetViewsByZOrder(out IObjects views);
+        void GetViewsByAppUserModelId([MarshalAs(UnmanagedType.LPWStr)] string id, out IObjects views);
+        void GetViewForHwnd(nint window, out nint view);
+    }
+    sealed class Manager(object raw, bool old, IServiceProvider shell)
+    {
+        IManager23 V23 => (IManager23)raw;
+        IManager24 V24 => (IManager24)raw;
+        internal int GetCount() => old ? V23.GetCount() : V24.GetCount();
+        internal void MoveViewToDesktop(nint view, IDesktop desktop) { if (old) V23.MoveViewToDesktop(view, desktop); else V24.MoveViewToDesktop(view, desktop); }
+        internal bool CanViewMoveDesktops(nint view) => old ? V23.CanViewMoveDesktops(view) : V24.CanViewMoveDesktops(view);
+        internal IDesktop GetCurrentDesktop() => old ? V23.GetCurrentDesktop() : V24.GetCurrentDesktop();
+        internal void GetDesktops(out IObjects desktops) { if (old) V23.GetDesktops(out desktops); else V24.GetDesktops(out desktops); }
+        internal void SwitchDesktop(IDesktop desktop) { if (old) V23.SwitchDesktop(desktop); else V24.SwitchDesktop(desktop); }
+        internal IDesktop CreateDesktop() => old ? V23.CreateDesktop() : V24.CreateDesktop();
+        internal void MoveDesktop(IDesktop desktop, int index) { if (old) V23.MoveDesktop(desktop, index); else V24.MoveDesktop(desktop, index); }
+        internal void RemoveDesktop(IDesktop desktop, IDesktop fallback) { if (old) V23.RemoveDesktop(desktop, fallback); else V24.RemoveDesktop(desktop, fallback); }
+        internal IDesktop FindDesktop(ref Guid id) => old ? V23.FindDesktop(ref id) : V24.FindDesktop(ref id);
+        internal void SetDesktopName(IDesktop desktop, nint hstring) { if (old) V23.SetDesktopName(desktop, hstring); else V24.SetDesktopName(desktop, hstring); }
+        internal void MoveWindow(nint window, IDesktop desktop)
+        {
+            var iid = typeof(IViews).GUID; var service = iid;
+            var views = (IViews)shell.QueryService(ref service, ref iid);
+            try
+            {
+                views.GetViewForHwnd(window, out var view);
+                if (view == 0) throw new InvalidOperationException("Window has no application view.");
+                try
+                {
+                    if (!CanViewMoveDesktops(view)) throw new InvalidOperationException("Window cannot be moved.");
+                    MoveViewToDesktop(view, desktop);
+                }
+                finally { Marshal.Release(view); }
+            }
+            finally { Release(views); }
+        }
     }
     [DllImport("combase.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     static extern int WindowsCreateString(string source, uint length, out nint value);
     [DllImport("combase.dll", ExactSpelling = true)] static extern int WindowsDeleteString(nint value);
     static void Release(object obj) => Marshal.ReleaseComObject(obj);
-    static T Use<T>(Func<IManager,T> action)
+    static T Use<T>(Func<Manager,T> action)
     {
-        if (!VirtualDesktopControl.MeetsMinimumRequirements) throw new NotSupportedException("Windows build 26100 以上が必要です。");
+        var profile = DesktopCompatibility.Current;
+        if (!profile.Readable) throw new NotSupportedException("Unsupported private desktop ABI.");
         var shell = (IServiceProvider)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("C2F03A33-21F5-47FA-B4BB-156362A2F239"), true)!)!;
         try
         {
             var service = new Guid("C5E0CDCA-7B6E-41B2-9FC4-D93975CC467B");
-            var iid = typeof(IManager).GUID;
-            var manager = (IManager)shell.QueryService(ref service, ref iid);
-            try { return action(manager); } finally { Release(manager); }
+            var iid = typeof(IManager24).GUID;
+            var raw = shell.QueryService(ref service, ref iid);
+            try { return action(new Manager(raw, profile.LegacySlots, shell)); } finally { Release(raw); }
         }
         finally { Release(shell); }
     }
-    static T WithDesktop<T>(IManager manager, Guid id, Func<IDesktop,T> action)
+    static T WithDesktop<T>(Manager manager, Guid id, Func<IDesktop,T> action)
     {
         var desktop = manager.FindDesktop(ref id);
         try { return action(desktop); } finally { Release(desktop); }
     }
-    static Guid Current(IManager manager)
+    static Guid Current(Manager manager)
     {
         var current = manager.GetCurrentDesktop();
         try { return current.GetId(); } finally { Release(current); }
     }
-    static Guid[] List(IManager manager)
+    static Guid[] List(Manager manager)
     {
         manager.GetDesktops(out var array);
         try
@@ -88,25 +148,27 @@ static class DesktopHelper
     }
     static Guid Current() => Use(Current);
     static Guid[] List() => Use(List);
-    static void Name(IManager manager, IDesktop desktop, string name)
+    static void Name(Manager manager, IDesktop desktop, string name)
     {
         Marshal.ThrowExceptionForHR(WindowsCreateString(name, (uint)name.Length, out var value));
         try { manager.SetDesktopName(desktop, value); } finally { WindowsDeleteString(value); }
     }
     static void Switch(Guid id) => Use(m => WithDesktop(m,id,d => { m.SwitchDesktop(d); return true; }));
-    static Guid Create(string name) => Use(m =>
+    static Guid Create() => Use(m =>
     {
-        var origin = Current(m); var desktop = m.CreateDesktop();
-        try
-        {
-            Name(m,desktop,name); m.SwitchDesktop(desktop); return desktop.GetId();
-        }
-        catch
-        {
-            try { WithDesktop(m,origin,d => { m.RemoveDesktop(desktop,d); return true; }); } catch (Exception) { }
-            throw;
-        }
-        finally { Release(desktop); }
+        var desktop = m.CreateDesktop();
+        try { return desktop.GetId(); } finally { Release(desktop); }
+    });
+    static void Reorder(Guid id, int index) => Use(m =>
+    {
+        var ids = List(m);
+        if (index < 0 || index >= ids.Length) throw new ArgumentOutOfRangeException(nameof(index));
+        return WithDesktop(m, id, d => { m.MoveDesktop(d, index); return true; });
+    });
+    static void MoveWindow(Guid id, nint hwnd, uint pid, long started) => Use(m =>
+    {
+        if (!WorkspaceDesktop.IsMovableRoot(new(hwnd, pid, started, ""))) throw new InvalidOperationException("Window identity changed.");
+        return WithDesktop(m, id, d => { m.MoveWindow(hwnd, d); return true; });
     });
     static void Rename(Guid id,string name) => Use(m => WithDesktop(m,id,d => { Name(m,d,name); return true; }));
     static void Remove(Guid id, Guid preferredFallback) => Use(m =>
@@ -127,13 +189,19 @@ static class DesktopHelper
         foreach (var id in ids) WithDesktop(m, id, d =>
         {
             if (d.GetId() != id) throw new InvalidOperationException("仮想デスクトップ ID が一致しません。");
-            Marshal.ThrowExceptionForHR(d.GetName(out var name));
-            // An unnamed desktop may return a null HSTRING; that is valid.
-            if (name != 0) WindowsDeleteString(name);
             return true;
         });
         return true;
     });
+    [DllImport("combase.dll", ExactSpelling = true)] static extern nint WindowsGetStringRawBuffer(nint value, out uint length);
+    static string ReadName(Guid id) => Use(m => WithDesktop(m, id, d =>
+    {
+        Marshal.ThrowExceptionForHR(d.GetName(out var name));
+        try { return name == 0 ? "" : Marshal.PtrToStringUni(WindowsGetStringRawBuffer(name, out var length), checked((int)length)) ?? ""; }
+        finally { if (name != 0) WindowsDeleteString(name); }
+    }));
+    static object ReorderResult(Guid id, int index) { Reorder(id, index); return true; }
+    static object MoveResult(Guid id, nint hwnd, uint pid, long started) { MoveWindow(id, hwnd, pid, started); return true; }
     static object SwitchResult(Guid id) { Switch(id); return true; }
     static object RenameResult(Guid id, string name) { Rename(id, name); return true; }
     static object RemoveResult(Guid id, Guid fallback) { Remove(id, fallback); return true; }
@@ -143,12 +211,17 @@ static class DesktopHelper
         using var output = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false));
         try
         {
+            if (args.Length > 0 && DesktopCompatibility.IsMutation(args[0]) && !DesktopCompatibility.Current.Writable && !(Environment.OSVersion.Version.Build == 26200 && Environment.GetEnvironmentVariable("WINTOOLS_DESKTOP_EXPERIMENTAL") == "1"))
+                throw new NotSupportedException("Private mutation is not enabled for this build.");
             object result = args switch
             {
                 ["probe"] => Probe(),
                 ["list"] => List(),
                 ["current"] => Current(),
-                ["create", var name] => Create(name),
+                ["create"] => Create(),
+                ["name", var id] => ReadName(Guid.Parse(id)),
+                ["reorder", var id, var index] => ReorderResult(Guid.Parse(id), int.Parse(index)),
+                ["move", var id, var hwnd, var pid, var started] => MoveResult(Guid.Parse(id), (nint)long.Parse(hwnd), uint.Parse(pid), long.Parse(started)),
                 ["rename", var id, var name] => RenameResult(Guid.Parse(id), name),
                 ["switch", var id] => SwitchResult(Guid.Parse(id)),
                 ["remove", var id, var fallback] => RemoveResult(Guid.Parse(id), Guid.Parse(fallback)),
@@ -163,7 +236,7 @@ static class DesktopHelper
         }
         catch (Exception e)
         {
-            output.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { e.HResult, e.Message }));
+            output.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { e.HResult, Message = e.GetType().Name }));
             return 3;
         }
     }

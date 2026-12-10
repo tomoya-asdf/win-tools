@@ -26,31 +26,32 @@ static class Workspaces
         foreach (var workspace in Read())
             yield return new Tool(workspace.Name, "Workspace", workspace.Id.ToString(), string.Join(' ', workspace.Targets), workspace.Id.ToString());
     }
-    static bool EnsureSupported(Launcher owner)
+    static async Task<bool> EnsureSupported(Launcher owner)
     {
-        bool supported = VirtualDesktopControl.EnsureCompatible();
+        bool supported = await VirtualDesktopControl.EnsureAsync();
         owner.RefreshWorkspaceAvailability();
         if (supported) return true;
         MessageBox.Show(owner, VirtualDesktopControl.UnsupportedMessage, "作業ワークスペースの管理",
             MessageBoxButtons.OK, MessageBoxIcon.Information);
         return false;
     }
-    internal static string Run(Launcher owner, string id)
+    internal static async Task<string> Run(Launcher owner, string id)
     {
-        if (!EnsureSupported(owner)) return "Cancelled";
+        if (!await EnsureSupported(owner)) return "Cancelled";
         var workspace = Read().Find(item => item.Id == Guid.Parse(id)) ??
             throw new InvalidOperationException("ワークスペースが見つかりません。ツール一覧を更新してください。");
-        return WorkspaceCard.Open(owner, workspace) ? "Launched" : "Cancelled";
+        return await WorkspaceCard.Open(owner, workspace) ? "Launched" : "Cancelled";
     }
     static bool IsTarget(string target) => Path.IsPathFullyQualified(target) ||
         (Uri.TryCreate(target, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https");
 
-    internal static void Manage(Launcher owner)
+    internal static async Task Manage(Launcher owner)
     {
-        if (!EnsureSupported(owner)) return;
+        // Configuration remains accessible even if private desktop API is blocked.
+        await VirtualDesktopControl.EnsureAsync(true);
         var items = Read();
         using var dialog = new Form { Text = "作業ワークスペースの管理", StartPosition = FormStartPosition.CenterParent,
-            ClientSize = new Size(950, 560), MinimumSize = new Size(600, 360), Font = owner.Font };
+            ClientSize = new Size(1080, 660), MinimumSize = new Size(650, 420), Font = owner.Font };
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 3, RowCount = 6 };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 12));
@@ -60,12 +61,12 @@ static class Workspaces
         grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 70));
 
         var list = new ListBox { Dock = DockStyle.Fill, DisplayMember = nameof(Workspace.Name), IntegralHeight = false };
         var name = new TextBox { Dock = DockStyle.Fill };
         var targets = new TextBox { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Both, WordWrap = false };
-        var status = NativeUi.Description("");
+        var status = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Height = 62 };
         var selectionActions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         var editActions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         Guid? editing = null;
@@ -103,13 +104,20 @@ static class Workspaces
             catch (Exception e) { status.Text = e.Message; }
         });
 
+        Button AsyncButton(string label, Func<Task> action) => Launcher.Button(label, async () =>
+        {
+            grid.Enabled = false;
+            try { await action(); }
+            catch (Exception e) { if (!dialog.IsDisposed) status.Text = e.Message; }
+            finally { if (!dialog.IsDisposed) grid.Enabled = true; }
+        });
         list.SelectedIndexChanged += (_, _) => { if (!refreshing) Edit(list.SelectedItem as Workspace); };
         selectionActions.Controls.Add(ActionButton("新規", () => { list.ClearSelected(); Edit(null); name.Focus(); }));
-        selectionActions.Controls.Add(ActionButton("削除", () =>
+        selectionActions.Controls.Add(AsyncButton("削除", async () =>
         {
             if (editing is not Guid id || MessageBox.Show(dialog, "このワークスペースを削除しますか？", dialog.Text,
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            if (WorkspaceCard.IsOpen(id)) throw new InvalidOperationException("先にワークスペースを終了してください。");
+            if (await WorkspaceCard.IsOpen(id)) throw new InvalidOperationException("先にワークスペースを終了してください。");
             Save(Read().Where(item => item.Id != id).ToList(), null);
             status.Text = "削除しました。";
         }));
@@ -123,7 +131,7 @@ static class Workspaces
             using var picker = new FolderBrowserDialog();
             if (picker.ShowDialog(dialog) == DialogResult.OK) Append([picker.SelectedPath]);
         }));
-        editActions.Controls.Add(ActionButton("保存", () =>
+        editActions.Controls.Add(AsyncButton("保存", async () =>
         {
             var title = name.Text.Trim();
             var paths = targets.Lines.Select(line => line.Trim()).Where(line => line.Length != 0).Distinct(StringComparer.Ordinal).ToArray();
@@ -131,7 +139,7 @@ static class Workspaces
             if (paths.FirstOrDefault(path => !IsTarget(path)) is { } invalid)
                 throw new ArgumentException("絶対パスまたは HTTP(S) URL を指定してください。\n" + invalid);
             var id = editing ?? Guid.NewGuid();
-            if (WorkspaceCard.IsOpen(id)) throw new InvalidOperationException("編集するには先にワークスペースを終了してください。");
+            if (await WorkspaceCard.IsOpen(id)) throw new InvalidOperationException("編集するには先にワークスペースを終了してください。");
             var current = Read();
             var layout = current.Find(item => item.Id == id)?.Layout?.Where(entry => paths.Contains(entry.Key, StringComparer.Ordinal))
                 .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
@@ -140,6 +148,19 @@ static class Workspaces
             dialog.Close();
         }));
 
+        selectionActions.Controls.Add(ActionButton("不明な関連付けを解除", () =>
+        {
+            if (editing is not Guid id || !ReadDesktops().TryGetValue(id, out var binding) || binding.Desktop != Guid.Empty) return;
+            if (MessageBox.Show(dialog, "Win+Tab で前回の作成結果を確認しましたか？関連付けだけ解除し、デスクトップは削除しません。", dialog.Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes) BindDesktop(id, null);
+        }));
+        selectionActions.Controls.Add(AsyncButton("デスクトップ管理", async () => { if (await DesktopManagement.Show(dialog)) dialog.Close(); }));
+        selectionActions.Controls.Add(AsyncButton("互換性・診断", async () =>
+        {
+            await VirtualDesktopControl.EnsureAsync(true);
+            using var diagnostic = new Form { Text = "仮想デスクトップ診断", ClientSize = new Size(680, 480), StartPosition = FormStartPosition.CenterParent, Font = dialog.Font };
+            diagnostic.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, Text = VirtualDesktopControl.Diagnostics.Replace("\n", Environment.NewLine) });
+            NativeUi.FitToScreen(diagnostic, dialog); diagnostic.ShowDialog(dialog);
+        }));
         grid.Controls.Add(NativeUi.Heading("ワークスペース"), 0, 0);
         grid.Controls.Add(list, 0, 1); grid.SetRowSpan(list, 3);
         grid.Controls.Add(selectionActions, 0, 4);
@@ -150,8 +171,17 @@ static class Workspaces
         grid.Controls.Add(editActions, 2, 4);
         grid.Controls.Add(status, 0, 5); grid.SetColumnSpan(status, 3);
         dialog.Controls.Add(grid);
+        void FitActions()
+        {
+            int width = Math.Max(120, grid.ClientSize.Width - grid.Padding.Horizontal - 12);
+            selectionActions.MaximumSize = new Size(Math.Max(100, (int)(width * .28) - 12), 0);
+            editActions.MaximumSize = new Size(Math.Max(100, (int)(width * .72) - 12), 0);
+        }
+        grid.ClientSizeChanged += (_, _) => FitActions(); FitActions();
         Refresh(items.FirstOrDefault()?.Id);
         owner.Theme(dialog);
-        dialog.ShowDialog(owner);
+        NativeUi.FitToScreen(dialog, owner);
+        bool top = owner.TopMost; owner.TopMost = false;
+        try { dialog.ShowDialog(owner); } finally { if (!owner.IsDisposed) owner.TopMost = top; }
     }
 }

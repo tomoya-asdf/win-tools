@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace WinTools;
 
-sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int Width = 440, int Height = 340,
+sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int Width = 600, int Height = 460,
     string NameFont = "Yu Gothic UI", float NameSize = 17, int? NameColor = null)
 {
     static string Store => Path.Combine(Program.UserDir, "WorkspaceAppearance.json");
@@ -14,7 +14,7 @@ sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int
     internal static void Edit(Form owner, Action apply)
     {
         var a = Read();
-        using var d = new Form { Text = "ワークスペース操作画面の設定", StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(460, 340), Font = owner.Font };
+        using var d = new Form { Text = "ワークスペース操作画面の設定", StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(640, 480), Font = owner.Font };
         var p = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(12) };
         d.Controls.Add(p);
         var corner = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180 };
@@ -28,7 +28,7 @@ sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int
         void Row(string name, Control field)
         {
             var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-            row.Controls.Add(new Label { Text = name, Width = 135, TextAlign = ContentAlignment.MiddleLeft }); row.Controls.Add(field); p.Controls.Add(row);
+            row.Controls.Add(new Label { Text = name, AutoSize = true, MinimumSize = new Size(180, 0), TextAlign = ContentAlignment.MiddleLeft }); row.Controls.Add(field); p.Controls.Add(row);
         }
         Row("表示位置",corner); p.Controls.Add(top); Row("幅 (px)",width); Row("高さ (px)",height);
         var font = Launcher.Button($"{selected.Name} / {selected.Size:g} pt");
@@ -46,6 +46,7 @@ sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int
             catch (Exception e) { MessageBox.Show(d,e.Message,d.Text); }
         }));
         NativeUi.Apply(d,new Palette().Dark); NativeUi.FitToScreen(d,owner);
-        try { d.ShowDialog(owner); } finally { selected.Dispose(); }
+        bool wasTop = owner.TopMost; owner.TopMost = false;
+        try { d.ShowDialog(owner); } finally { if (!owner.IsDisposed) owner.TopMost = wasTop; selected.Dispose(); }
     }
 }
