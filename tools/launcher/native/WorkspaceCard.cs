@@ -13,7 +13,7 @@ sealed class WorkspaceCard : Form
     readonly System.Windows.Forms.Timer monitor = new() { Interval = 1500 };
     readonly ListView targets = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
     readonly Label nameLabel = new() { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
-    readonly TableLayoutPanel stack = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5 };
+    readonly TableLayoutPanel stack = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6 };
     readonly Label heading = NativeUi.Heading("● WIN TOOLS  /  作業ワークスペース");
     readonly Button toggle = Launcher.Button("縮小 ▲");
     readonly TableLayoutPanel nameRow = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
@@ -27,7 +27,11 @@ sealed class WorkspaceCard : Form
     readonly Dictionary<string, WorkspaceDesktop.Window> windows = new(TargetKey);
     readonly HashSet<string> closeApproved = new(TargetKey);
     readonly CancellationTokenSource lifetime = new();
-    readonly FlowLayoutPanel buttons = new() { AutoSize = true, Dock = DockStyle.Fill };
+    readonly TableLayoutPanel buttons = new() { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
+    readonly FlowLayoutPanel workspaceActions = new() { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
+    readonly FlowLayoutPanel layoutActions = new() { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
+    readonly FlowLayoutPanel itemActions = new() { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
+    readonly HashSet<string> requestedCommands = new(TargetKey);
     readonly TextBox status = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, TabStop = false, Margin = new Padding(3) };
     bool busy, allowClose;
     internal static void DisposeAll()
@@ -122,7 +126,8 @@ sealed class WorkspaceCard : Form
         FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; Padding = new Padding(10);
         monitorName = Screen.FromPoint(Cursor.Position).DeviceName;
         stack.RowStyles.Add(new(SizeType.AutoSize)); stack.RowStyles.Add(new(SizeType.Absolute, 44));
-        stack.RowStyles.Add(new(SizeType.AutoSize)); stack.RowStyles.Add(new(SizeType.Percent, 100)); stack.RowStyles.Add(new(SizeType.Absolute, 64));
+        stack.RowStyles.Add(new(SizeType.AutoSize)); stack.RowStyles.Add(new(SizeType.Percent, 100));
+        stack.RowStyles.Add(new(SizeType.AutoSize)); stack.RowStyles.Add(new(SizeType.Absolute, 64));
         stack.Controls.Add(heading, 0, 0);
         nameLabel.Text = workspace.Name; nameLabel.AccessibleName = "現在のワークスペース名: " + workspace.Name;
         nameRow.ColumnStyles.Add(new(SizeType.Percent, 100)); nameRow.ColumnStyles.Add(new(SizeType.AutoSize));
@@ -131,24 +136,28 @@ sealed class WorkspaceCard : Form
         toggle.Click += (_, _) => { if (!busy) { compact = !compact; ApplyAppearance(); } };
         nameRow.Controls.Add(nameLabel, 0, 0); nameRow.Controls.Add(toggle, 1, 0);
         stack.Controls.Add(nameRow, 0, 1);
-        buttons.Controls.AddRange([
+        workspaceActions.Controls.AddRange([
+            Launcher.Button("登録項目を編集", () => _ = Perform(() => { EditTargets(); return Task.CompletedTask; }, requiresDesktop: false)),
             Launcher.Button("一覧・移動", () => _ = Perform(Browse)),
-            Launcher.Button("設定", () => _ = Perform(() => { WorkspaceAppearance.Edit(this, () => { foreach(var card in Active.Values.ToArray()) card.ApplyAppearance(); owner.NotifyWorkspaceOpacityChanged(); }); return Task.CompletedTask; }, requiresDesktop: false)),
-            Launcher.Button("終了", () => _ = Perform(() => StopOrRestart(false))),
+            Launcher.Button("表示設定", () => _ = Perform(() => { WorkspaceAppearance.Edit(this, () => { foreach(var card in Active.Values.ToArray()) card.ApplyAppearance(); owner.NotifyWorkspaceOpacityChanged(); }); return Task.CompletedTask; }, requiresDesktop: false)),
             Launcher.Button("再起動", () => _ = Perform(() => StopOrRestart(true))),
+            Launcher.Button("終了", () => _ = Perform(() => StopOrRestart(false)))]);
+        layoutActions.Controls.AddRange([
             Launcher.Button("配置保存", () => _ = Perform(() => { SaveApprovedLayout(); return Task.CompletedTask; })),
             Launcher.Button("再配置", () => _ = Perform(() => { RestoreApprovedLayout(); return Task.CompletedTask; })),
-            Launcher.Button("配置・関連付け", () => _ = Perform(() => { SaveLayout(); return Task.CompletedTask; })),
+            Launcher.Button("配置・関連付け", () => _ = Perform(() => { SaveLayout(); return Task.CompletedTask; }))]);
+        itemActions.Controls.AddRange([
             Launcher.Button("開く", () => _ = Perform(OpenSelected)),
             Launcher.Button("閉じる", () => _ = Perform(CloseSelected))]);
-        buttons.WrapContents = true;
+        buttons.ColumnStyles.Add(new(SizeType.Percent, 100));
+        buttons.RowStyles.Add(new(SizeType.AutoSize)); buttons.RowStyles.Add(new(SizeType.AutoSize));
+        buttons.Controls.Add(workspaceActions, 0, 0); buttons.Controls.Add(layoutActions, 0, 1);
         stack.Controls.Add(buttons, 0, 2);
         targets.Columns.Add("登録項目", 260); targets.Columns.Add("状態", 115);
-        foreach (var target in workspace.Targets)
-            targets.Items.Add(new ListViewItem([target,"未確認"]) { Tag = target, ToolTipText = target });
+        RefreshTargetRows();
         targets.ShowItemToolTips = true;
         targets.DoubleClick += (_, _) => { if (!busy && SelectedTarget is string target) ShowMessage(target, "登録項目"); };
-        stack.Controls.Add(targets, 0, 3); stack.Controls.Add(status, 0, 4); Controls.Add(stack);
+        stack.Controls.Add(targets, 0, 3); stack.Controls.Add(itemActions, 0, 4); stack.Controls.Add(status, 0, 5); Controls.Add(stack);
         NativeUi.Apply(this, palette.Dark);
         monitor.Tick += (_,_) => MonitorTargets();
         Shown += (_,_) => PositionCard(); SizeChanged += (_,_) => PositionCard();
@@ -171,7 +180,7 @@ sealed class WorkspaceCard : Form
         try
         {
             // Keep all controls alive (including monitoring), but give hidden rows no space.
-            heading.Visible = buttons.Visible = targets.Visible = status.Visible = !compact;
+            heading.Visible = buttons.Visible = targets.Visible = itemActions.Visible = status.Visible = !compact;
             stack.RowStyles[0].SizeType = compact ? SizeType.Absolute : SizeType.AutoSize;
             stack.RowStyles[0].Height = 0;
             stack.RowStyles[1].Height = headerHeight;
@@ -179,7 +188,9 @@ sealed class WorkspaceCard : Form
             stack.RowStyles[2].Height = 0;
             stack.RowStyles[3].SizeType = compact ? SizeType.Absolute : SizeType.Percent;
             stack.RowStyles[3].Height = compact ? 0 : 100;
-            stack.RowStyles[4].Height = compact ? 0 : Math.Max(64 * scale, Font.Height * 3 + 8);
+            stack.RowStyles[4].SizeType = compact ? SizeType.Absolute : SizeType.AutoSize;
+            stack.RowStyles[4].Height = 0;
+            stack.RowStyles[5].Height = compact ? 0 : Math.Max(64 * scale, Font.Height * 3 + 8);
             stack.AutoScrollPosition = Point.Empty;
             stack.AutoScrollMinSize = Size.Empty;
             stack.AutoScroll = !compact;
@@ -194,12 +205,14 @@ sealed class WorkspaceCard : Form
         }
         int width = Math.Min(Math.Max((int)(appearance.Width * scale), (int)(560 * scale)), Math.Max(100, area.Width - 24));
         ClientSize = new Size(width, Math.Min((int)(appearance.Height * scale), Math.Max(100, area.Height - 24)));
-        buttons.MaximumSize = new Size(Math.Max(100,ClientSize.Width-Padding.Horizontal-12),0);
+        var actionWidth = new Size(Math.Max(100, ClientSize.Width - Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 8), 0);
+        foreach (var group in new[] { workspaceActions, layoutActions, itemActions }) group.MaximumSize = actionWidth;
         stack.PerformLayout();
-        int needed = Padding.Vertical + (int)stack.RowStyles[1].Height + (int)stack.RowStyles[4].Height + buttons.GetPreferredSize(buttons.MaximumSize).Height + Font.Height * 3 + 120;
+        int actionHeight = workspaceActions.GetPreferredSize(actionWidth).Height + layoutActions.GetPreferredSize(actionWidth).Height + itemActions.GetPreferredSize(actionWidth).Height;
+        int needed = Padding.Vertical + (int)stack.RowStyles[1].Height + (int)stack.RowStyles[5].Height + actionHeight + Font.Height * 3 + 120;
         ClientSize = new Size(width, Math.Min(Math.Max(ClientSize.Height, needed), Math.Max(100, area.Height - 24)));
         stack.AutoScroll = true; stack.AutoScrollMinSize = new Size(0, Math.Max(0, needed - Padding.Vertical));
-        targets.Columns[1].Width = TextRenderer.MeasureText("関連付け未承認", Font).Width + 24;
+        targets.Columns[1].Width = Math.Max(TextRenderer.MeasureText("関連付け未承認", Font).Width, TextRenderer.MeasureText("実行要求済み", Font).Width) + 24;
         targets.Columns[0].Width = Math.Max(100, targets.ClientSize.Width - targets.Columns[1].Width - SystemInformation.VerticalScrollBarWidth - 8);
         PositionCard();
     }
@@ -235,6 +248,76 @@ sealed class WorkspaceCard : Form
         throw new InvalidOperationException("仮想デスクトップへの移動を確認できませんでした。");
     }
     string? SelectedTarget => targets.SelectedItems.Count == 1 ? targets.SelectedItems[0].Tag as string : null;
+    void RefreshTargetRows()
+    {
+        var selected = SelectedTarget;
+        targets.BeginUpdate();
+        try
+        {
+            targets.Items.Clear();
+            foreach (var target in workspace.Targets)
+            {
+                var row = new ListViewItem([target, "未確認"]) { Tag = target, ToolTipText = target };
+                targets.Items.Add(row);
+                if (TargetKey.Equals(target, selected)) row.Selected = true;
+            }
+        }
+        finally { targets.EndUpdate(); }
+    }
+
+    void EditTargets()
+    {
+        var initial = Workspaces.Read().Find(item => item.Id == workspace.Id)
+            ?? throw new InvalidOperationException("ワークスペースの登録が見つかりません。");
+        using var dialog = new Form { Text = $"登録項目を編集: {initial.Name}", Font = Font, StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(800, 490), MinimumSize = new Size(430, 300), MinimizeBox = false };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 4 };
+        grid.ColumnStyles.Add(new(SizeType.Percent, 100));
+        grid.RowStyles.Add(new(SizeType.AutoSize)); grid.RowStyles.Add(new(SizeType.Percent, 100));
+        grid.RowStyles.Add(new(SizeType.AutoSize)); grid.RowStyles.Add(new(SizeType.AutoSize));
+        var note = NativeUi.Description(WorkspaceTargets.InputHint + "\n保存しても項目を自動で開いたり、削除した項目のウィンドウを閉じたりしません。\n" + WorkspaceTargets.CommandHint);
+        grid.ClientSizeChanged += (_, _) => note.MaximumSize = new Size(Math.Max(120, grid.ClientSize.Width - 30), 0);
+        var input = new TextBox { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Both, WordWrap = false,
+            Lines = initial.Targets, AccessibleName = "登録項目（1 行に 1 件）" };
+        var add = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+        var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
+        WorkspaceTargets.AddButtons(dialog, add, input, (label, action) => Launcher.Button(label, action));
+        var cancel = Launcher.Button("キャンセル", () => dialog.DialogResult = DialogResult.Cancel);
+        var save = Launcher.Button("保存", () =>
+        {
+            try
+            {
+                var next = WorkspaceTargets.Parse(input.Lines);
+                var all = Workspaces.Read();
+                int index = all.FindIndex(item => item.Id == workspace.Id);
+                if (index < 0 || !all[index].Targets.SequenceEqual(initial.Targets, TargetKey))
+                    throw new InvalidOperationException("登録内容が変更されました。この画面を閉じて開き直してください。");
+                if (!next.SequenceEqual(initial.Targets, TargetKey))
+                {
+                    var updated = Workspaces.WithTargets(all[index], next);
+                    all[index] = updated;
+                    Workspaces.SaveAll(all);
+                    workspace = updated;
+                    var retained = next.ToHashSet(TargetKey);
+                    foreach (var key in windows.Keys.Where(key => !retained.Contains(key)).ToArray()) windows.Remove(key);
+                    foreach (var key in pending.Keys.Where(key => !retained.Contains(key)).ToArray()) pending.Remove(key);
+                    closeApproved.IntersectWith(retained);
+                    previouslyConfirmed.IntersectWith(retained);
+                    requestedCommands.IntersectWith(retained);
+                    RefreshTargetRows();
+                    MonitorTargets(true);
+                    owner.ReloadCatalog();
+                }
+                dialog.DialogResult = DialogResult.OK;
+            }
+            catch (Exception e) { MessageBox.Show(dialog, e.Message, dialog.Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        });
+        footer.Controls.AddRange([cancel, save]); dialog.CancelButton = cancel;
+        grid.Controls.Add(note, 0, 0); grid.Controls.Add(input, 0, 1); grid.Controls.Add(add, 0, 2); grid.Controls.Add(footer, 0, 3);
+        dialog.Controls.Add(grid); NativeUi.Apply(dialog, new Palette().Dark); NativeUi.FitToScreen(dialog, this);
+        status.Text = dialog.ShowDialog(this) == DialogResult.OK ? "登録項目を保存しました。新しい項目は「開く」で実行できます。" : "登録項目は変更していません。";
+    }
+
     async Task OpenSelected()
     {
         if (SelectedTarget is not string target) throw new InvalidOperationException("登録項目を選択してください。");
@@ -282,12 +365,12 @@ sealed class WorkspaceCard : Form
             }
             // Exact executable or previously saved executable+title may be discovered later or opened manually.
             // These associations are advisory only: bulk shutdown never closes them without approval.
-            if (workspace.Targets.Any(t=>!windows.ContainsKey(t)&&!pending.ContainsKey(t)))
+            if (workspace.Targets.Any(t=>!WorkspaceTargets.IsCommand(t)&&!windows.ContainsKey(t)&&!pending.ContainsKey(t)))
             {
                 var candidates = WorkspaceDesktop.Windows(desktop);
                 var exe = candidates.ToDictionary(w=>w.Handle,WorkspaceDesktop.Executable);
                 var folders = WorkspaceDesktop.ExplorerFolders();
-                foreach(var target in workspace.Targets.Where(t=>!windows.ContainsKey(t)&&!pending.ContainsKey(t)))
+                foreach(var target in workspace.Targets.Where(t=>!WorkspaceTargets.IsCommand(t)&&!windows.ContainsKey(t)&&!pending.ContainsKey(t)))
                 {
                     var saved = workspace.Layout?.GetValueOrDefault(target);
                     bool isExe = Path.GetExtension(target).Equals(".exe",StringComparison.OrdinalIgnoreCase);
@@ -302,7 +385,7 @@ sealed class WorkspaceCard : Form
             foreach(ListViewItem item in targets.Items)
             {
                 string target = (string)item.Tag!;
-                string text = windows.ContainsKey(target) ? closeApproved.Contains(target) ? "起動中" : "関連付け未承認" : pending.ContainsKey(target) ? "起動確認中" : previouslyConfirmed.Contains(target) ? "終了" : "未確認";
+                string text = windows.ContainsKey(target) ? closeApproved.Contains(target) ? "起動中" : "関連付け未承認" : pending.ContainsKey(target) ? "起動確認中" : previouslyConfirmed.Contains(target) ? "終了" : requestedCommands.Contains(target) ? "実行要求済み" : "未確認";
                 if(item.SubItems[1].Text!=text) item.SubItems[1].Text=text;
             }
         }
@@ -316,7 +399,7 @@ sealed class WorkspaceCard : Form
     async Task Perform(Func<Task> action, bool requiresDesktop = true)
     {
         if (busy || IsDisposed) return;
-        busy = true; buttons.Enabled = false; toggle.Enabled = false; TopMost = false; status.Text = "処理中…";
+        busy = true; buttons.Enabled = itemActions.Enabled = false; toggle.Enabled = false; TopMost = false; status.Text = "処理中…";
         try
         {
             if (requiresDesktop && !await VirtualDesktopControl.EnsureAsync()) throw new InvalidOperationException(VirtualDesktopControl.UnsupportedMessage);
@@ -324,7 +407,7 @@ sealed class WorkspaceCard : Form
         }
         catch (OperationCanceledException) when (IsDisposed || Disposing) { }
         catch (Exception e) { if (!IsDisposed) status.Text = e.Message; }
-        finally { if (!owner.IsDisposed) owner.RefreshWorkspaceAvailability(); if (!IsDisposed) { busy = false; buttons.Enabled = true; toggle.Enabled = true; TopMost = appearance.TopMost; } }
+        finally { if (!owner.IsDisposed) owner.RefreshWorkspaceAvailability(); if (!IsDisposed) { busy = false; buttons.Enabled = itemActions.Enabled = true; toggle.Enabled = true; TopMost = appearance.TopMost; } }
     }
     void CheckDesktop()
     {
@@ -333,6 +416,7 @@ sealed class WorkspaceCard : Form
     }
     internal static Process? Launch(string target)
     {
+        if (WorkspaceTargets.IsCommand(target)) return Process.Start(WorkspaceTargets.CommandStartInfo(target));
         var start = new ProcessStartInfo(target) { UseShellExecute = true };
         if (!(Uri.TryCreate(target, UriKind.Absolute, out var url) && url.Scheme is "http" or "https"))
         {
@@ -347,6 +431,7 @@ sealed class WorkspaceCard : Form
         var token = lifetime.Token;
         var attempts = new List<(string Target, int? Pid, long Started)>();
         var failures = new List<string>();
+        int commandRequests = 0;
         CheckDesktop();
         MonitorTargets(true);
         var before = WorkspaceDesktop.Windows(desktop).Select(w => w.Handle).ToHashSet();
@@ -363,6 +448,14 @@ sealed class WorkspaceCard : Form
                     continue;
                 }
                 if (pending.ContainsKey(target)) continue;
+                if (WorkspaceTargets.IsCommand(target))
+                {
+                    // A shell may exit immediately or spawn another process. Do not infer window ownership from its PID.
+                    using var command = Launch(target);
+                    requestedCommands.Add(target);
+                    commandRequests++;
+                    continue;
+                }
                 long requested = DateTime.UtcNow.AddSeconds(-1).Ticks; // Allow for Windows process timestamp granularity.
                 using var process = Launch(target);
                 long started = 0;
@@ -374,7 +467,7 @@ sealed class WorkspaceCard : Form
                 attempts.Add((target, process?.Id, started >= requested ? started : 0));
                 if (process != null && started >= requested) pending[target] = ((uint)process.Id,started);
             }
-            catch (Exception e) { failures.Add(target + ": " + e.Message); }
+            catch (Exception e) { failures.Add(WorkspaceTargets.FailureLabel(target) + ": " + e.Message); }
         }
         var placements = workspace.Layout == null ? new Dictionary<string, WorkspaceDesktop.Placement>(TargetKey) : new Dictionary<string, WorkspaceDesktop.Placement>(workspace.Layout, TargetKey);
         var deadline = Stopwatch.StartNew();
@@ -403,7 +496,9 @@ sealed class WorkspaceCard : Form
             }
         }
         MonitorTargets(true);
-        status.Text = $"関連付け {windows.Count}/{workspace.Targets.Length} 件" + (attempts.Count > 0 ? "。未関連付けは「現在状態を保存」で選択できます。" : "。");
+        status.Text = $"関連付け {windows.Count}/{workspace.Targets.Length} 件。" +
+            (commandRequests > 0 ? $" コマンド実行要求 {commandRequests} 件（完了・終了コードは未確認）。" : "") +
+            (attempts.Count > 0 ? " 未関連付けの項目は「配置・関連付け」で指定できます。" : "");
         if (failures.Count > 0)
         {
             status.Text += $" 起動・復元エラー {failures.Count} 件。";
@@ -570,8 +665,9 @@ sealed class WorkspaceCard : Form
             .Where(w => WorkspaceDesktop.InDesktop(w, desktop)).DistinctBy(w => w.Handle).ToArray();
         string action = restart ? "再起動" : "終了";
         bool saveOnExit = WorkspaceAppearance.Read().SaveLayoutOnExit;
+        string commandNote = restart && workspace.Targets.Any(WorkspaceTargets.IsCommand) ? "\n登録コマンドも再実行します。" : "";
         string saveNote = saveOnExit ? "\n終了要求の前に承認済みウィンドウの配置を保存します。" : "";
-        if (MessageBox.Show(this, $"「{workspace.Name}」を{action}しますか？\n関連付け済みの {tracked.Length} 個のウィンドウに通常の終了を要求します。\n手動選択した窓と、新規起動を確認できた窓だけが対象です。終了時は仮想デスクトップも削除します。未関連付けのウィンドウは Windows により別のデスクトップに移されます。{saveNote}",
+        if (MessageBox.Show(this, $"「{workspace.Name}」を{action}しますか？\n関連付け済みの {tracked.Length} 個のウィンドウに通常の終了を要求します。\n手動選択した窓と、新規起動を確認できた窓だけが対象です。終了時は仮想デスクトップも削除します。未関連付けのウィンドウは Windows により別のデスクトップに移されます。{saveNote}{commandNote}",
             Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         CheckDesktop();
         if (saveOnExit)
@@ -589,7 +685,7 @@ sealed class WorkspaceCard : Form
         while (tracked.Any(WorkspaceDesktop.Same) && timer.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(250, token);
         if (tracked.Any(WorkspaceDesktop.Same))
             throw new InvalidOperationException("閉じていないウィンドウがあります。アプリ側の保存確認を済ませてから、もう一度実行してください。");
-        windows.Clear(); closeApproved.Clear(); pending.Clear();
+        windows.Clear(); closeApproved.Clear(); pending.Clear(); requestedCommands.Clear();
         if (restart) await LaunchTargets(); else { await VirtualDesktopControl.RemoveAsync(desktop,origin); Workspaces.BindDesktop(workspace.Id,null); allowClose = true; Close(); }
     }
 }

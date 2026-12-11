@@ -195,7 +195,7 @@ sealed class Launcher : Form, IMessageFilter
         var top=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3};top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));input.PlaceholderText="ツール名・キーワードで検索";input.Margin=new Padding(0,8,8,12);top.Controls.Add(input,0,0);top.Controls.Add(category,1,0);top.Controls.Add(back,2,0);grid.Controls.Add(top,0,0);category.Items.AddRange(new object[]{"すべて","一覧作成","一時保存","Windows ツール","アプリ","Excel マクロ"});category.Items.Add("作業ワークスペース");category.SelectedIndex=0;
         category.DropDownWidth = 190;
         list.Columns.Add("名前",490);list.Columns.Add("カテゴリ",180);list.Columns.Add("最終実行日時",190);
-        foreach (var (key, color) in new[] { ("running", Color.FromArgb(32, 166, 80)), ("unknown", Color.Gray) })
+        foreach (var (key, color) in new[] { ("running", Color.FromArgb(32, 166, 80)), ("stopped", Color.FromArgb(234, 179, 8)), ("unknown", Color.Gray) })
         {
             using var dot = new Bitmap(16, 16);
             using (var g = Graphics.FromImage(dot)) { g.SmoothingMode = SmoothingMode.AntiAlias; using var brush = new SolidBrush(color); g.FillEllipse(brush, 3, 3, 10, 10); }
@@ -357,11 +357,16 @@ sealed class Launcher : Form, IMessageFilter
     {
         if (row.Tag is not Tool { Kind: "Workspace" } tool || !Guid.TryParse(tool.Path, out var id)) return;
         var state = workspaceBindings == null ? WorkspaceRunState.State.Unknown : WorkspaceRunState.Get(id, workspaceBindings, workspaceDesktops);
-        if (state == WorkspaceRunState.State.Stopped) row.ImageIndex = -1;
-        else row.ImageKey = state == WorkspaceRunState.State.Running ? "running" : "unknown";
-        string text = tool.Name + (state == WorkspaceRunState.State.Running ? "  [起動中]" : state == WorkspaceRunState.State.Unknown ? "  [未確認]" : "");
+        var (key, caption) = state switch
+        {
+            WorkspaceRunState.State.Running => ("running", "起動中"),
+            WorkspaceRunState.State.Stopped => ("stopped", "停止中"),
+            _ => ("unknown", "未確認")
+        };
+        if (row.ImageKey != key) row.ImageKey = key;
+        string text = $"{tool.Name}  [{caption}]";
         if (row.Text != text) row.Text = text;
-        row.ToolTipText = state switch { WorkspaceRunState.State.Running => "起動中：関連付け済みの仮想デスクトップを確認", WorkspaceRunState.State.Stopped => "未起動：専用デスクトップなし", _ => "状態未確認：互換性または GUID を確認できません" };
+        row.ToolTipText = state switch { WorkspaceRunState.State.Running => "起動中：関連付け済みの仮想デスクトップを確認", WorkspaceRunState.State.Stopped => "停止中：専用デスクトップなし", _ => "状態未確認：互換性または GUID を確認できません" };
     }
     async Task RefreshWorkspaceIndicators()
     {

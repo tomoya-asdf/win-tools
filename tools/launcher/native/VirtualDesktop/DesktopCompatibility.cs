@@ -17,6 +17,9 @@ static class DesktopCompatibility
         (10, 0, 26300) when revision >= 9550 => new("Win11-26H2 (experimental)", false, true, false),
         _ => new("Official-only", false, false, false)
     };
+    internal static bool BelowWorkspaceMinimum(Version version, int revision) =>
+        version.Major < 10 || (version.Major == 10 && version.Minor == 0 &&
+            (version.Build < 22631 || version.Build == 22631 && revision is >= 0 and < 3085));
     internal static int Revision
     {
         get { try { return Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "UBR", -1) is int v ? v : -1; } catch { return -1; } }

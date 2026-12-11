@@ -11,6 +11,11 @@ static class NativeSmoke
         if (VirtualDesktopControl.IsSupportedVersion(new Version(11, 0, 26100))) return false;
         if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 22631, 3085))) return false;
         if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 22631, 3084))) return false;
+        if (!DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 22621), 9999) ||
+            !DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 22631), 3084) ||
+            DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 22631), 3085) ||
+            DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 22631), -1) ||
+            DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 26100), 0)) return false;
         if (DesktopCompatibility.Select(new Version(10, 0, 26200), 1000).Writable) return false;
         if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 26300, 9974))) return false;
         if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 26300, 9549))) return false;
@@ -46,6 +51,20 @@ static class NativeSmoke
         var movedPlacement = oldPlacement with { X = 42, Minimized = true };
         var mergedLayout = Workspaces.MergeLayout(layoutWorkspace, new Dictionary<string, WorkspaceDesktop.Placement> { ["a"] = movedPlacement, ["unregistered"] = movedPlacement }).Layout!;
         if (mergedLayout.Count != 2 || mergedLayout["a"] != movedPlacement || mergedLayout["b"] != oldPlacement || originalLayout["a"] != oldPlacement) return false;
+        const string command = "cmd: echo \"hello world\" & echo done";
+        var editedTargets = WorkspaceTargets.Parse(["https://example.invalid/", command, "", command]);
+        if (!editedTargets.SequenceEqual(new[] { "https://example.invalid/", command }) ||
+            WorkspaceTargets.IsValid("cmd: ") || WorkspaceTargets.IsValid("cmd: echo a\necho b") ||
+            WorkspaceTargets.IsValid("relative.exe") || !WorkspaceTargets.IsValid(@"C:\Windows\notepad.exe")) return false;
+        var startInfo = WorkspaceTargets.CommandStartInfo(command);
+        if (startInfo.UseShellExecute || Path.GetFileName(startInfo.FileName) != "cmd.exe" ||
+            startInfo.Arguments != "/d /s /c \"echo \"hello world\" & echo done\"") return false;
+        var editedWorkspace = Workspaces.WithTargets(layoutWorkspace, ["b", command]);
+        if (editedWorkspace.Id != wid || editedWorkspace.Layout is not { Count: 1 } ||
+            editedWorkspace.Layout["b"] != oldPlacement || originalLayout.Count != 2 ||
+            Workspaces.Catalog([editedWorkspace]).Single().Keywords!.Contains(command, StringComparison.Ordinal)) return false;
+        var commandRoundTrip = System.Text.Json.JsonSerializer.Deserialize<Workspaces.Workspace>(System.Text.Json.JsonSerializer.Serialize(editedWorkspace));
+        if (commandRoundTrip == null || !commandRoundTrip.Targets.SequenceEqual(editedWorkspace.Targets)) return false;
         string[] kinds=["FolderCompare","WorkLogs","FolderLogs","TemporaryCopy","TemporaryClear","FileMonitor","FileInventory","SheetInventory","Ocr"];
         if(!kinds.All(k=>tools.Any(t=>t.Kind==k)))return false;
         if(tools.Any(t=>t.Kind is "TemporaryWatch" or "ClipboardHistory" or "ExecutionHistory"))return false;

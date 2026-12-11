@@ -29,11 +29,18 @@ static class Workspaces
             if (current.Targets.Contains(pair.Key, StringComparer.Ordinal)) layout[pair.Key] = pair.Value;
         return current with { Layout = layout };
     }
+    // Retain layout only for exact, unchanged registrations.
+    internal static Workspace WithTargets(Workspace current, string[] targets) => current with
+    {
+        Targets = targets,
+        Layout = current.Layout?.Where(pair => targets.Contains(pair.Key, StringComparer.Ordinal))
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
+    };
     internal static IEnumerable<Tool> Catalog() => Catalog(Read());
     internal static IEnumerable<Tool> Catalog(IEnumerable<Workspace> workspaces)
     {
         foreach (var workspace in workspaces)
-            yield return new Tool(workspace.Name, "Workspace", workspace.Id.ToString(), string.Join(' ', workspace.Targets), workspace.Id.ToString());
+            yield return new Tool(workspace.Name, "Workspace", workspace.Id.ToString(), string.Join(' ', workspace.Targets.Where(target => !WorkspaceTargets.IsCommand(target))), workspace.Id.ToString());
     }
     internal static async Task<string> Run(Launcher owner, string id)
     {
@@ -45,21 +52,19 @@ static class Workspaces
             return await WorkspaceCard.Open(owner, workspace) ? "Launched" : "Cancelled";
         string reason = supported ? "専用デスクトップの変更操作は未許可です。管理画面で試験操作を許可できます。" : VirtualDesktopControl.UnsupportedMessage;
         // Never implicitly fall back after a mutation failure or bind the current desktop.
-        if (MessageBox.Show(owner, reason + "\n\n専用デスクトップを作成せず、登録項目を通常起動しますか？\n配置復元・重複起動防止・監視・一括終了は行いません。必要なら Win+Tab で先に移動してください。",
+        string commandNote = workspace.Targets.Any(WorkspaceTargets.IsCommand) ? "\n登録コマンドも実行します。" : "";
+        if (MessageBox.Show(owner, reason + "\n\n専用デスクトップを作成せず、登録項目を通常起動しますか？\n配置復元・重複起動防止・監視・一括終了は行いません。必要なら Win+Tab で先に移動してください。" + commandNote,
             "作業ワークスペース（制限モード）", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return "Cancelled";
         var failures = new List<string>();
         int launched = 0;
         foreach (var target in workspace.Targets)
         {
             try { using var process = WorkspaceCard.Launch(target); launched++; }
-            catch (Exception e) { failures.Add(target + ": " + e.Message); }
+            catch (Exception e) { failures.Add(WorkspaceTargets.FailureLabel(target) + ": " + e.Message); }
         }
         if (failures.Count > 0) MessageBox.Show(owner, $"起動要求: {launched}/{workspace.Targets.Length} 件\n" + string.Join("\n", failures), "制限モードの起動結果", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         return launched > 0 ? "Launched" : "Failed";
     }
-    static bool IsTarget(string target) => Path.IsPathFullyQualified(target) ||
-        (Uri.TryCreate(target, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https");
-
     internal static async Task Manage(Launcher owner)
     {
         // Configuration remains accessible even if private desktop API is blocked.
@@ -110,8 +115,6 @@ static class Workspaces
             Refresh(id);
             owner.ReloadCatalog();
         }
-        void Append(IEnumerable<string> paths) => targets.Lines = targets.Lines
-            .Concat(paths).Select(line => line.Trim()).Where(line => line.Length != 0).ToArray();
         Button ActionButton(string label, Action action) => Launcher.Button(label, () =>
         {
             status.Text = "";
@@ -136,29 +139,18 @@ static class Workspaces
             Save(Read().Where(item => item.Id != id).ToList(), null);
             status.Text = "削除しました。";
         }));
-        editActions.Controls.Add(ActionButton("アプリ・ファイルを追加", () =>
-        {
-            using var picker = new OpenFileDialog { Multiselect = true, Filter = "すべてのファイル|*.*" };
-            if (picker.ShowDialog(dialog) == DialogResult.OK) Append(picker.FileNames);
-        }));
-        editActions.Controls.Add(ActionButton("フォルダを追加", () =>
-        {
-            using var picker = new FolderBrowserDialog();
-            if (picker.ShowDialog(dialog) == DialogResult.OK) Append([picker.SelectedPath]);
-        }));
+        WorkspaceTargets.AddButtons(dialog, editActions, targets, ActionButton);
         editActions.Controls.Add(AsyncButton("保存", async () =>
         {
             var title = name.Text.Trim();
-            var paths = targets.Lines.Select(line => line.Trim()).Where(line => line.Length != 0).Distinct(StringComparer.Ordinal).ToArray();
-            if (title.Length == 0 || paths.Length == 0) throw new ArgumentException("名前と起動する項目を入力してください。");
-            if (paths.FirstOrDefault(path => !IsTarget(path)) is { } invalid)
-                throw new ArgumentException("絶対パスまたは HTTP(S) URL を指定してください。\n" + invalid);
+            if (title.Length == 0) throw new ArgumentException("ワークスペース名を入力してください。");
+            var paths = WorkspaceTargets.Parse(targets.Lines);
             var id = editing ?? Guid.NewGuid();
             if (await WorkspaceCard.IsOpen(id)) throw new InvalidOperationException("編集するには先にワークスペースを終了してください。");
             var current = Read();
-            var layout = current.Find(item => item.Id == id)?.Layout?.Where(entry => paths.Contains(entry.Key, StringComparer.Ordinal))
-                .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
-            var updated = current.Where(item => item.Id != id).Append(new Workspace(id, title, paths, layout)).ToList();
+            var previous = current.Find(item => item.Id == id);
+            var entry = previous == null ? new Workspace(id, title, paths) : WithTargets(previous with { Name = title }, paths);
+            var updated = current.Where(item => item.Id != id).Append(entry).ToList();
             Save(updated, id);
             dialog.Close();
         }));
@@ -181,11 +173,21 @@ static class Workspaces
         grid.Controls.Add(selectionActions, 0, 4);
         grid.Controls.Add(NativeUi.Heading("名前"), 2, 0);
         grid.Controls.Add(name, 2, 1);
-        grid.Controls.Add(NativeUi.Description("アプリ・ファイル・フォルダの絶対パス、または URL を 1 行に 1 件入力"), 2, 2);
+        grid.Controls.Add(NativeUi.Description(WorkspaceTargets.InputHint), 2, 2);
         grid.Controls.Add(targets, 2, 3);
         grid.Controls.Add(editActions, 2, 4);
         grid.Controls.Add(status, 0, 5); grid.SetColumnSpan(status, 3);
-        dialog.Controls.Add(grid);
+        if (VirtualDesktopControl.WorkspaceMinimumNotice is { } minimumNotice)
+        {
+            var outer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            outer.ColumnStyles.Add(new(SizeType.Percent, 100));
+            outer.RowStyles.Add(new(SizeType.AutoSize)); outer.RowStyles.Add(new(SizeType.Percent, 100));
+            var notice = NativeUi.Description(minimumNotice);
+            notice.Margin = new Padding(12, 12, 12, 0);
+            outer.ClientSizeChanged += (_, _) => notice.MaximumSize = new Size(Math.Max(120, outer.ClientSize.Width - 24), 0);
+            outer.Controls.Add(notice, 0, 0); outer.Controls.Add(grid, 0, 1); dialog.Controls.Add(outer);
+        }
+        else dialog.Controls.Add(grid);
         void FitActions()
         {
             int width = Math.Max(120, grid.ClientSize.Width - grid.Padding.Horizontal - 12);

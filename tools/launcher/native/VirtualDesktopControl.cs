@@ -92,15 +92,26 @@ static class VirtualDesktopControl
     internal static bool MeetsMinimumRequirements => Profile.Readable;
     // Unknown is offered for explicit testing, not treated as proof of compatibility.
     internal static bool IsSupported => MeetsMinimumRequirements && !blocked && !savedFault;
+    internal static string? WorkspaceMinimumNotice
+    {
+        get
+        {
+            var version = Environment.OSVersion.Version;
+            int revision = DesktopCompatibility.Revision;
+            return DesktopCompatibility.BelowWorkspaceMinimum(version, revision)
+                ? $"この PC は作業ワークスペースの専用デスクトップ機能に対応していません。\n最低要件: Windows 11 23H2 (OS ビルド 22631.3085、.3085 を含む)\n現在: OS ビルド {version.Build}.{(revision >= 0 ? revision.ToString() : "不明")}\nWindows の更新をご確認ください。登録内容の編集は引き続き利用できます。"
+                : null;
+        }
+    }
     internal static string UnsupportedMessage
     {
         get
         {
-            return "この Windows 環境では専用の仮想デスクトップ管理を利用できません。\n" +
+            return WorkspaceMinimumNotice ?? ("この Windows 環境では専用の仮想デスクトップ管理を利用できません。\n" +
                 "対応候補: 23H2 (22631.3085+), 24H2 (26100), 25H2 (26200)、26H2 (26300.9550+)。26100 以上の未登録ビルドは管理画面から明示的に試験可能です。\n" +
-                $"現在の OS ビルド: {Environment.OSVersion.Version.Build}\n" +
+                $"現在の OS ビルド: {Environment.OSVersion.Version.Build}（UBR: {DesktopCompatibility.Revision}）\n" +
                 (MeetsMinimumRequirements ? $"互換性確認: {failure}\n管理ボタンから再判定できます。異常終了後は Explorer または Win Tools の再起動が必要な場合があります。\n" : "") +
-                "登録済みワークスペースとその他の Win Tools 機能は引き続き利用できます。";
+                "登録済みワークスペースの設定とその他の Win Tools 機能は引き続き利用できます。");
         }
     }
     internal sealed class HelperFailure(string message, bool unknown = false, bool fatal = true) : InvalidOperationException(message)
