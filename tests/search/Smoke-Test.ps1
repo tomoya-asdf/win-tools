@@ -1,10 +1,13 @@
 ﻿param([Parameter(Mandatory=$true)][string]$Engine)
 $ErrorActionPreference='Stop'
+& $Engine --self-test; if($LASTEXITCODE){throw 'schedule self-test failed'}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('wt-search-'+[guid]::NewGuid())
 $src=Join-Path $root 'src'; $base=Join-Path $root 'index'; New-Item -ItemType Directory $src,$base | Out-Null
 try {
   Set-Content -LiteralPath (Join-Path $src 'ECU-a.txt') -Value 'ECU torque 制御' -Encoding utf8
-  Set-Content -LiteralPath (Join-Path $src 'ECU-b.txt') -Value 'ECU brake' -Encoding utf8
+  Set-Content -LiteralPath (Join-Path $src 'ECU-b.txt') -Value @('ECU brake','second line') -Encoding utf8
+  [IO.File]::SetLastWriteTimeUtc((Join-Path $src 'ECU-a.txt'),[DateTime]::UtcNow.AddHours(-2))
+  [IO.File]::SetLastWriteTimeUtc((Join-Path $src 'ECU-b.txt'),[DateTime]::UtcNow.AddHours(-1))
   @{fileRoots=@($src);grepRoots=@($src);allowContentCache=$true;scanDelayMs=0} | ConvertTo-Json | Set-Content (Join-Path $base 'SearchSettings.json') -Encoding utf8
   # Old plaintext cache is derived data and must not survive upgrade.
   Set-Content -LiteralPath (Join-Path $base 'index.db') -Value 'legacy plaintext cache'
@@ -25,6 +28,12 @@ try {
     & $Engine query --base $base --request (Join-Path $root 'request.json') --output (Join-Path $root 'result.json')
     if($LASTEXITCODE){throw (Get-Content (Join-Path $root 'result.json') -Raw)}
     Get-Content (Join-Path $root 'result.json') -Raw | ConvertFrom-Json
+  }
+  foreach($mode in @('files','grep')) {
+    $recent=Query @{mode=$mode;query=''}
+    if($recent.rows.Count -ne 2 -or $recent.rows[0].name -ne 'ECU-b.txt' -or $recent.rows[1].name -ne 'ECU-a.txt'){throw "recent order/dedup failed: $mode"}
+    $empty=Query @{mode=$mode;query='  ';minBytes=999999}
+    if($empty.rows.Count -ne 0){throw "recent filter failed: $mode"}
   }
   $r=Query @{mode='files';query='ECU';extension='txt';sort='name';descending=$true}
   if($r.rows.Count -ne 2 -or $r.rows[0].name -ne 'ECU-b.txt'){throw 'sort/filter failed'}

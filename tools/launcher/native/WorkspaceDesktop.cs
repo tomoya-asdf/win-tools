@@ -160,6 +160,7 @@ static class WorkspaceDesktop
         if (!InDesktop(w, desktop)) throw new InvalidOperationException("選択したウィンドウが見つかりません。");
         var native = new WindowPlacement { Length = Marshal.SizeOf<WindowPlacement>() };
         if (!GetWindowPlacement(w.Handle, ref native)) throw new InvalidOperationException("ウィンドウ配置を取得できません。");
+        // MonitorFromWindow (used by Screen.FromHandle) uses the pre-minimized rectangle.
         var screen = Screen.FromHandle(w.Handle);
         // WINDOWPLACEMENT uses workspace coordinates for non-tool windows.
         return new(screen.DeviceName, native.Normal.Left - screen.Bounds.Left, native.Normal.Top - screen.Bounds.Top,
@@ -169,17 +170,22 @@ static class WorkspaceDesktop
     internal static void Restore(Window w, Guid desktop, Placement saved)
     {
         if (!InDesktop(w, desktop)) throw new InvalidOperationException("配置を復元するウィンドウが見つかりません。");
-        var screen = Screen.AllScreens.FirstOrDefault(x => x.DeviceName == saved.Monitor) ?? Screen.FromHandle(w.Handle);
-        var area = screen.WorkingArea;
-        int width = Math.Clamp(saved.Width, 1, area.Width), height = Math.Clamp(saved.Height, 1, area.Height);
-        int x = screen.Bounds.Left + Math.Clamp(saved.X, 0, area.Width - width);
-        int y = screen.Bounds.Top + Math.Clamp(saved.Y, 0, area.Height - height);
+        var screen = Screen.AllScreens.FirstOrDefault(x => x.DeviceName == saved.Monitor) ?? Screen.PrimaryScreen ?? Screen.FromHandle(w.Handle);
+        var bounds=RestoreBounds(saved,screen.Bounds,screen.WorkingArea);
+        int x=bounds.X,y=bounds.Y,width=bounds.Width,height=bounds.Height;
         var native = new WindowPlacement { Length = Marshal.SizeOf<WindowPlacement>() };
         if (!GetWindowPlacement(w.Handle, ref native)) throw new InvalidOperationException("現在の配置を取得できません。");
         native.Normal = new Rect { Left = x, Top = y, Right = x + width, Bottom = y + height };
         native.Flags = 4 | (saved.Minimized && saved.Maximized ? 2 : 0); // WPF_ASYNCWINDOWPLACEMENT: don't block on another UI thread.
         native.Show = saved.Minimized ? 2 : saved.Maximized ? 3 : 1;
         if (!SetWindowPlacement(w.Handle, in native)) throw new InvalidOperationException("ウィンドウ配置を復元できません。");
+    }
+    // WINDOWPLACEMENT uses workspace coordinates; offsets are relative to monitor bounds,
+    // not screen-coordinate WorkingArea.Left/Top. Keep legacy saved placements compatible.
+    internal static Rectangle RestoreBounds(Placement saved,Rectangle monitor,Rectangle work)
+    {
+        int width=Math.Clamp(saved.Width,1,work.Width),height=Math.Clamp(saved.Height,1,work.Height);
+        return new Rectangle(monitor.Left+Math.Clamp(saved.X,0,work.Width-width),monitor.Top+Math.Clamp(saved.Y,0,work.Height-height),width,height);
     }
     internal static bool RequestClose(Window w, Guid desktop) => InDesktop(w, desktop) && PostMessage(w.Handle, 0x0010, 0, 0);
 

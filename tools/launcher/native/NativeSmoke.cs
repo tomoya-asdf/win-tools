@@ -1,112 +1,157 @@
+using System.Runtime.CompilerServices;
+
 namespace WinTools;
 static class NativeSmoke
 {
+    static bool Fail([CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+    {
+        Console.Error.WriteLine($"Smoke assertion failed: NativeSmoke.{member} (line {line})");
+        return false;
+    }
+    static bool ShortcutSmoke()
+    {
+        var defaults = ShortcutSettings.Defaults();
+        if (!defaults.Matches(ShortcutSettings.Id.PaletteGlobal, Keys.Control | Keys.Shift | Keys.Space) ||
+            !defaults.Matches(ShortcutSettings.Id.Refresh, Keys.F5) || defaults.Matches(ShortcutSettings.Id.Launch, Keys.None)) return Fail();
+        var edited = ShortcutSettings.Create(new Dictionary<ShortcutSettings.Id, string> {
+            [ShortcutSettings.Id.PaletteGlobal] = "Alt+Ctrl+Q", [ShortcutSettings.Id.Refresh] = "", [ShortcutSettings.Id.Files] = "F8" });
+        if (edited.Text(ShortcutSettings.Id.PaletteGlobal) != "Ctrl+Alt+Q" || edited.Matches(ShortcutSettings.Id.Refresh, Keys.F5) ||
+            !edited.Matches(ShortcutSettings.Id.Files, Keys.F8) || edited.Matches(ShortcutSettings.Id.Files, Keys.Control | Keys.D2)) return Fail();
+        var serialized = edited.Serialize();
+        var read = ShortcutSettings.Read(serialized);
+        if (!Equals(Palette.Parse(serialized)["SchemaVersion"], 1) ||
+            ShortcutSettings.Bindings.Any(b => read[b.Id] != edited[b.Id])) return Fail();
+        bool RejectJson(string json)
+        {
+            try { ShortcutSettings.Read(json); return false; }
+            catch (InvalidDataException) { return true; }
+        }
+        if (!RejectJson("{}") || !RejectJson("{\"SchemaVersion\":2}")) return Fail();
+        bool Reject(ShortcutSettings.Id id, string key)
+        {
+            try { ShortcutSettings.Create(new Dictionary<ShortcutSettings.Id, string> { [id] = key }); return false; }
+            catch (ArgumentException) { return true; }
+        }
+        if (!Reject(ShortcutSettings.Id.Launch, "Ctrl+Shift+Space") || !Reject(ShortcutSettings.Id.Files, "Ctrl+1") ||
+            !Reject(ShortcutSettings.Id.Launch, "A") || !Reject(ShortcutSettings.Id.Files, "Alt+F4") ||
+            !Reject(ShortcutSettings.Id.Files, "Ctrl+V") || !Reject(ShortcutSettings.Id.Files, "Ctrl+Ctrl+Q")) return Fail();
+        return (WorkspaceStatusDrawing.MarkerColor("running") == Color.FromArgb(32, 166, 80) &&
+            WorkspaceStatusDrawing.MarkerColor("stopped") == Color.FromArgb(234, 179, 8) &&
+            WorkspaceStatusDrawing.MarkerColor("unknown") == Color.Gray && WorkspaceStatusDrawing.MarkerColor("") == null) || Fail();
+    }
     internal static bool Run(List<Tool> tools)
     {
+        if (!ShortcutSmoke()) return Fail();
         // Test the minimum OS requirement and isolated IPC without invoking private Explorer COM.
         foreach (int build in new[] { 19045, 22000, 22621, 22631, 26099, 26101, 26300, 27000 })
-            if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, build))) return false;
+            if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, build))) return Fail();
         foreach (int build in new[] { 26100, 26200 })
-            if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, build, 1234))) return false;
-        if (VirtualDesktopControl.IsSupportedVersion(new Version(11, 0, 26100))) return false;
-        if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 22631, 3085))) return false;
-        if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 22631, 3084))) return false;
+            if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, build, 1234))) return Fail();
+        if (VirtualDesktopControl.IsSupportedVersion(new Version(11, 0, 26100))) return Fail();
+        if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 22631, 3085))) return Fail();
+        if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 22631, 3084))) return Fail();
         if (!DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 22621), 9999) ||
             !DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 22631), 3084) ||
             DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 22631), 3085) ||
             DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 22631), -1) ||
-            DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 26100), 0)) return false;
-        if (DesktopCompatibility.Select(new Version(10, 0, 26200), 1000).Writable) return false;
-        if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 26300, 9974))) return false;
-        if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 26300, 9549))) return false;
+            DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 26100), 0)) return Fail();
+        if (DesktopCompatibility.Select(new Version(10, 0, 26200), 1000).Writable) return Fail();
+        if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 26300, 9974))) return Fail();
+        if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 26300, 9549))) return Fail();
         var p26 = DesktopCompatibility.Select(new Version(10, 0, 26300), 9974);
-        if (!p26.Readable || p26.Writable || p26.LegacySlots || !DesktopCompatibility.AllowsExperimentalWrites(p26)) return false;
-        if (DesktopCompatibility.AllowsExperimentalWrites(DesktopCompatibility.Select(new Version(10, 0, 27000), 0))) return false;
+        if (!p26.Readable || p26.Writable || p26.LegacySlots || !DesktopCompatibility.AllowsExperimentalWrites(p26)) return Fail();
+        if (DesktopCompatibility.AllowsExperimentalWrites(DesktopCompatibility.Select(new Version(10, 0, 27000), 0))) return Fail();
         var unknownVersion = new Version(10, 0, 27000);
-        if (!DesktopCompatibility.CanTryUnknown(unknownVersion, 1234) || DesktopCompatibility.CanTryUnknown(new Version(10, 0, 22000), 0)) return false;
-        if (DesktopCompatibility.CanTryUnknown(new Version(10, 0, 26300), 9974) || !DesktopCompatibility.CanTryUnknown(new Version(10, 0, 26300), 9549)) return false;
+        if (!DesktopCompatibility.CanTryUnknown(unknownVersion, 1234) || DesktopCompatibility.CanTryUnknown(new Version(10, 0, 22000), 0)) return Fail();
+        if (DesktopCompatibility.CanTryUnknown(new Version(10, 0, 26300), 9974) || !DesktopCompatibility.CanTryUnknown(new Version(10, 0, 26300), 9549)) return Fail();
         var unknown = DesktopCompatibility.Select(unknownVersion, 1234);
-        if (DesktopCompatibility.WithTrial(unknown, false).Readable || DesktopCompatibility.WithTrial(unknown, true) is not { Readable: true, Writable: false, LegacySlots: false }) return false;
+        if (DesktopCompatibility.WithTrial(unknown, false).Readable || DesktopCompatibility.WithTrial(unknown, true) is not { Readable: true, Writable: false, LegacySlots: false }) return Fail();
         var catalogItem = Workspaces.Catalog([new Workspaces.Workspace(Guid.NewGuid(), "Saved workspace", ["https://example.invalid/"])]).Single();
-        if (catalogItem.Kind != "Workspace" || catalogItem.Name != "Saved workspace") return false;
+        if (catalogItem.Kind != "Workspace" || catalogItem.Name != "Saved workspace") return Fail();
         var wid = Guid.NewGuid(); var desktop = Guid.NewGuid(); var map = new Dictionary<Guid, Workspaces.DesktopBinding>();
-        if (WorkspaceRunState.Get(wid, map, null) != WorkspaceRunState.State.Stopped) return false;
+        if (WorkspaceRunState.Get(wid, map, null) != WorkspaceRunState.State.Stopped) return Fail();
         map[wid] = new(desktop, Guid.Empty);
         if (WorkspaceRunState.Get(wid, map, null) != WorkspaceRunState.State.Unknown ||
             WorkspaceRunState.Get(wid, map, new HashSet<Guid> { desktop }) != WorkspaceRunState.State.Running ||
-            WorkspaceRunState.Get(wid, map, new HashSet<Guid>()) != WorkspaceRunState.State.Stopped) return false;
+            WorkspaceRunState.Get(wid, map, new HashSet<Guid>()) != WorkspaceRunState.State.Stopped) return Fail();
         map[Guid.NewGuid()] = new(desktop, Guid.Empty);
-        if (WorkspaceRunState.Get(wid, map, new HashSet<Guid> { desktop }) != WorkspaceRunState.State.Unknown) return false;
+        if (WorkspaceRunState.Get(wid, map, new HashSet<Guid> { desktop }) != WorkspaceRunState.State.Unknown) return Fail();
         map[wid] = new(Guid.Empty, Guid.Empty);
-        if (WorkspaceRunState.Get(wid, map, new HashSet<Guid> { desktop }) != WorkspaceRunState.State.Unknown) return false;
-        if (!DesktopVerification.Smoke() || !VirtualDesktopControl.Smoke()) return false;
+        if (WorkspaceRunState.Get(wid, map, new HashSet<Guid> { desktop }) != WorkspaceRunState.State.Unknown) return Fail();
+        if (!DesktopVerification.Smoke() || !VirtualDesktopControl.Smoke()) return Fail();
         var oldPlacement = System.Text.Json.JsonSerializer.Deserialize<WorkspaceDesktop.Placement>("{\"Monitor\":\"DISPLAY1\",\"X\":0,\"Y\":0,\"Width\":800,\"Height\":600,\"Maximized\":true}");
-        if (oldPlacement is not { Maximized: true, Minimized: false }) return false;
+        if (oldPlacement is not { Maximized: true, Minimized: false }) return Fail();
         var oldAppearance = System.Text.Json.JsonSerializer.Deserialize<WorkspaceAppearance>("{\"Corner\":\"TR\",\"Width\":600,\"Height\":460}");
-        if (oldAppearance is not { SaveLayoutOnExit: false, Corner: "TR" }) return false;
+        if (oldAppearance is not { SaveLayoutOnExit: false, Corner: "TR", Monitor: "Cursor" }) return Fail();
+        var secondary = new Rectangle(-1920,0,1920,1080);
+        var restored = WorkspaceDesktop.RestoreBounds(oldPlacement with { X=1900,Y=1200,Width=800,Height=600 },secondary,new Rectangle(-1920,0,1920,1040));
+        if(restored != new Rectangle(-800,440,800,600))return Fail();
         var savedAppearance = new WorkspaceAppearance(SaveLayoutOnExit: true);
-        if (System.Text.Json.JsonSerializer.Deserialize<WorkspaceAppearance>(System.Text.Json.JsonSerializer.Serialize(savedAppearance)) is not { SaveLayoutOnExit: true }) return false;
+        if (System.Text.Json.JsonSerializer.Deserialize<WorkspaceAppearance>(System.Text.Json.JsonSerializer.Serialize(savedAppearance)) is not { SaveLayoutOnExit: true }) return Fail();
         var originalLayout = new Dictionary<string, WorkspaceDesktop.Placement> { ["a"] = oldPlacement, ["b"] = oldPlacement };
         var layoutWorkspace = new Workspaces.Workspace(wid, "Layout test", ["a", "b"], originalLayout);
         var movedPlacement = oldPlacement with { X = 42, Minimized = true };
         var mergedLayout = Workspaces.MergeLayout(layoutWorkspace, new Dictionary<string, WorkspaceDesktop.Placement> { ["a"] = movedPlacement, ["unregistered"] = movedPlacement }).Layout!;
-        if (mergedLayout.Count != 2 || mergedLayout["a"] != movedPlacement || mergedLayout["b"] != oldPlacement || originalLayout["a"] != oldPlacement) return false;
+        if (mergedLayout.Count != 2 || mergedLayout["a"] != movedPlacement || mergedLayout["b"] != oldPlacement || originalLayout["a"] != oldPlacement) return Fail();
         const string command = "cmd: echo \"hello world\" & echo done";
         var editedTargets = WorkspaceTargets.Parse(["https://example.invalid/", command, "", command]);
         if (!editedTargets.SequenceEqual(new[] { "https://example.invalid/", command }) ||
             WorkspaceTargets.IsValid("cmd: ") || WorkspaceTargets.IsValid("cmd: echo a\necho b") ||
-            WorkspaceTargets.IsValid("relative.exe") || !WorkspaceTargets.IsValid(@"C:\Windows\notepad.exe")) return false;
+            WorkspaceTargets.IsValid("relative.exe") || !WorkspaceTargets.IsValid(@"C:\Windows\notepad.exe")) return Fail();
         var startInfo = WorkspaceTargets.CommandStartInfo(command);
         if (startInfo.UseShellExecute || Path.GetFileName(startInfo.FileName) != "cmd.exe" ||
-            startInfo.Arguments != "/d /s /c \"echo \"hello world\" & echo done\"") return false;
+            startInfo.Arguments != "/d /s /c \"echo \"hello world\" & echo done\"") return Fail();
         var editedWorkspace = Workspaces.WithTargets(layoutWorkspace, ["b", command]);
         if (editedWorkspace.Id != wid || editedWorkspace.Layout is not { Count: 1 } ||
             editedWorkspace.Layout["b"] != oldPlacement || originalLayout.Count != 2 ||
-            Workspaces.Catalog([editedWorkspace]).Single().Keywords!.Contains(command, StringComparison.Ordinal)) return false;
+            Workspaces.Catalog([editedWorkspace]).Single().Keywords!.Contains(command, StringComparison.Ordinal)) return Fail();
         var commandRoundTrip = System.Text.Json.JsonSerializer.Deserialize<Workspaces.Workspace>(System.Text.Json.JsonSerializer.Serialize(editedWorkspace));
-        if (commandRoundTrip == null || !commandRoundTrip.Targets.SequenceEqual(editedWorkspace.Targets)) return false;
+        if (commandRoundTrip == null || !commandRoundTrip.Targets.SequenceEqual(editedWorkspace.Targets)) return Fail();
         string[] kinds=["FolderCompare","WorkLogs","FolderLogs","TemporaryCopy","TemporaryClear","FileMonitor","FileInventory","SheetInventory","Ocr"];
-        if(!kinds.All(k=>tools.Any(t=>t.Kind==k)))return false;
-        if(tools.Any(t=>t.Kind is "TemporaryWatch" or "ClipboardHistory" or "ExecutionHistory"))return false;
+        if(!kinds.All(k=>tools.Any(t=>t.Kind==k)))return Fail();
+        if(tools.Any(t=>t.Kind is "TemporaryWatch" or "ClipboardHistory" or "ExecutionHistory"))return Fail();
         var migrated=Palette.ParseLegacy("@{\nSchemaVersion = 2\nTheme = 'Dark'\nShowInTaskbar = $true\nWindowWidth = 900\n}");
         var parsed=Palette.Parse(Palette.Serialize(migrated));
-        if(!Equals(parsed["Theme"],"Dark")||!Equals(parsed["ShowInTaskbar"],true)||!Equals(parsed["WindowWidth"],900))return false;
+        if(!Equals(parsed["Theme"],"Dark")||!Equals(parsed["ShowInTaskbar"],true)||!Equals(parsed["WindowWidth"],900))return Fail();
         var sample = System.Text.Encoding.Unicode.GetBytes("WinTools smoke test 定型文");
         var encrypted = UserDataProtection.Transform(sample, true);
-        if (sample.SequenceEqual(encrypted) || !sample.SequenceEqual(UserDataProtection.Transform(encrypted, false))) return false;
+        if (sample.SequenceEqual(encrypted) || !sample.SequenceEqual(UserDataProtection.Transform(encrypted, false))) return Fail();
         using var list = new ListView { View = View.Details };
         list.Columns.Add("Duration");
         var sorter = new TableSort(list, (row, _) => (IComparable?)TableSort.Number(row.Text));
         var two = new ListViewItem("2"); var ten = new ListViewItem("10");
         sorter.Set(0, false);
-        if(sorter.Compare(two, ten) >= 0)return false;
+        if(sorter.Compare(two, ten) >= 0)return Fail();
         sorter.Toggle(0);
-        if(sorter.Compare(two, ten) <= 0)return false;
-        if(!(TableSort.Timestamp("2026-12-09T10:00:00+09:00") < TableSort.Timestamp("2026-12-09T02:00:00+00:00")))return false;
+        if(sorter.Compare(two, ten) <= 0)return Fail();
+        if(!(TableSort.Timestamp("2026-12-09T10:00:00+09:00") < TableSort.Timestamp("2026-12-09T02:00:00+00:00")))return Fail();
         var root=Path.Combine(Path.GetTempPath(),"WinToolsNativeSmoke-"+Guid.NewGuid().ToString("N"));
         try{
-            if (!CompatibilityCache(root)) return false;
+            if (!CompatibilityCache(root)) return Fail();
             var left=Directory.CreateDirectory(Path.Combine(root,"left")).FullName;
             var right=Directory.CreateDirectory(Path.Combine(root,"right")).FullName;
             var src=Path.Combine(left,"test.txt");File.WriteAllText(src,"abc");File.WriteAllText(Path.Combine(right,"test.txt"),"xyz");
             List<string[]> Compare(bool hash, bool timestamp = false, int tolerance = 0) =>
                 FolderComparison.Compare(left, right, new(hash, timestamp, tolerance, false, false), CancellationToken.None);
-            if (Compare(false).Count != 0 || Compare(true).Single()[0] != "DifferentContent") return false;
+            if (Compare(false).Count != 0 || Compare(true).Single()[0] != "DifferentContent") return Fail();
             var stamp = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             File.SetLastWriteTimeUtc(src, stamp);
             File.SetLastWriteTimeUtc(Path.Combine(right, "test.txt"), stamp.AddSeconds(2));
-            if (Compare(false, true).Single()[0] != "DifferentTimestamp" || Compare(false, true, 2).Count != 0) return false;
-            if (FolderComparison.CsvCell("=1+1") != "\"'=1+1\"" || FolderComparison.CsvCell("a,\"b") != "\"a,\"\"b\"") return false;
+            if (Compare(false, true).Single()[0] != "DifferentTimestamp" || Compare(false, true, 2).Count != 0) return Fail();
+            if (FolderComparison.CsvCell("=1+1") != "\"'=1+1\"" || FolderComparison.CsvCell("a,\"b") != "\"a,\"\"b\"") return Fail();
             const string legacy = "{\"Id\":\"01234567-89ab-cdef-0123-456789abcdef\",\"Name\":\"Legacy\",\"Targets\":[\"https://example.invalid/\"]}";
             var workspace = System.Text.Json.JsonSerializer.Deserialize<Workspaces.Workspace>(legacy);
-            if (workspace is not { Name: "Legacy", Layout: null } || workspace.Targets.Length != 1) return false;
+            if (workspace is not { Name: "Legacy", Layout: null } || workspace.Targets.Length != 1) return Fail();
             using (var cancelled = new CancellationTokenSource())
             {
                 cancelled.Cancel();
-                try { FolderComparison.Compare(left, right, new(false, false, 0, false, false), cancelled.Token); return false; }
+                try { FolderComparison.Compare(left, right, new(false, false, 0, false, false), cancelled.Token); return Fail(); }
                 catch (OperationCanceledException) { }
             }
-            return TemporaryCopies(root, left, src) && NativeInventory.Smoke(root) && UpdateRollback(root);
+            if (!TemporaryCopies(root, left, src)) return Fail();
+            if (!NativeInventory.Smoke(root)) return Fail();
+            if (!UpdateRollback(root)) return Fail();
+            return true;
         }finally{if(Directory.Exists(root))Directory.Delete(root,true);}
     }
 
@@ -117,15 +162,15 @@ static class NativeSmoke
         var snapshot = new DesktopCompatibilityCache.Snapshot(identity, true, true, false, new() { ["list"] = "Available", ["create"] = "Unknown" }, DateTimeOffset.UtcNow);
         DesktopCompatibilityCache.Save(path, snapshot);
         var loaded = DesktopCompatibilityCache.Read(path, identity);
-        if (loaded is not { Trial: true, Writes: true } || loaded.Results["list"] != "Available" || !DesktopCompatibilityCache.RestoreWrites(loaded)) return false;
+        if (loaded is not { Trial: true, Writes: true } || loaded.Results["list"] != "Available" || !DesktopCompatibilityCache.RestoreWrites(loaded)) return Fail();
         if (DesktopCompatibilityCache.Read(path, identity with { Revision = 101 }) != null ||
             DesktopCompatibilityCache.Read(path, identity with { OS = "10.0.28000.0" }) != null ||
             DesktopCompatibilityCache.Read(path, identity with { Schema = 2 }) != null ||
-            DesktopCompatibilityCache.Read(path, identity with { Shell = "3.0" }) != null) return false;
+            DesktopCompatibilityCache.Read(path, identity with { Shell = "3.0" }) != null) return Fail();
         DesktopCompatibilityCache.Save(path, snapshot with { Faulted = true });
-        if (DesktopCompatibilityCache.RestoreWrites(DesktopCompatibilityCache.Read(path, identity))) return false;
+        if (DesktopCompatibilityCache.RestoreWrites(DesktopCompatibilityCache.Read(path, identity))) return Fail();
         File.WriteAllText(path, "invalid json");
-        return DesktopCompatibilityCache.Read(path, identity) == null;
+        return DesktopCompatibilityCache.Read(path, identity) == null || Fail();
     }
 
     static bool TemporaryCopies(string root, string folder, string source)
@@ -138,7 +183,7 @@ static class NativeSmoke
         var copiedFolder = NativeTemporary.Copy(folder, dest, store);
         var copiedElsewhere = NativeTemporary.Copy(source, other, store);
         if (first == again || File.ReadAllText(first) != "abc" ||
-            !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(first), @"^【一時保存】＜\d{14}＞")) return false;
+            !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(first), @"^【一時保存】＜\d{14}＞")) return Fail();
 
         var untracked = Path.Combine(dest, "【一時保存】＜20000101000000＞old.txt");
         File.WriteAllText(untracked, "old");
@@ -147,16 +192,16 @@ static class NativeSmoke
         File.Move(first, Path.Combine(root, "moved.txt"));
         File.WriteAllText(first, "replacement");
         File.SetAttributes(again, FileAttributes.ReadOnly);
-        if (NativeTemporary.DeleteCopies(null, DateTimeOffset.UtcNow.AddDays(-1), store).Length != 0 || !File.Exists(again)) return false;
+        if (NativeTemporary.DeleteCopies(null, DateTimeOffset.UtcNow.AddDays(-1), store).Length != 0 || !File.Exists(again)) return Fail();
         using (var held = File.OpenRead(again))
         {
-            if (NativeTemporary.DeleteCopies(dest, DateTimeOffset.MaxValue, store).Length != 1 || !File.Exists(again)) return false;
+            if (NativeTemporary.DeleteCopies(dest, DateTimeOffset.MaxValue, store).Length != 1 || !File.Exists(again)) return Fail();
         }
-        if (NativeTemporary.DeleteCopies(dest, DateTimeOffset.MaxValue, store).Length != 0) return false;
+        if (NativeTemporary.DeleteCopies(dest, DateTimeOffset.MaxValue, store).Length != 0) return Fail();
         if (File.Exists(again) || File.Exists(Path.Combine(copiedFolder, Path.GetFileName(source))) ||
             !File.Exists(added) || !File.Exists(untracked) || File.ReadAllText(first) != "replacement" ||
-            File.ReadAllText(source) != "abc" || !File.Exists(copiedElsewhere)) return false;
-        return NativeTemporary.DeleteCopies(null, DateTimeOffset.MaxValue, store).Length == 0 && !File.Exists(copiedElsewhere);
+            File.ReadAllText(source) != "abc" || !File.Exists(copiedElsewhere)) return Fail();
+        return (NativeTemporary.DeleteCopies(null, DateTimeOffset.MaxValue, store).Length == 0 && !File.Exists(copiedElsewhere)) || Fail();
     }
 
     static bool UpdateRollback(string root)
@@ -170,12 +215,12 @@ static class NativeSmoke
         File.WriteAllText(Path.Combine(root, launcher), "old");
         foreach (var name in new[] { search, catalog }) File.WriteAllText(Path.Combine(bin, name), "old");
         File.WriteAllText(Path.Combine(stage, launcher), "new");
-        try { ReleaseUpdate.ReplaceFiles(root, bin, stage, backup); return false; }
+        try { ReleaseUpdate.ReplaceFiles(root, bin, stage, backup); return Fail(); }
         catch (FileNotFoundException) { }
-        if (File.ReadAllText(Path.Combine(root, launcher)) != "old") return false;
+        if (File.ReadAllText(Path.Combine(root, launcher)) != "old") return Fail();
         foreach (var name in new[] { launcher, search, catalog }) File.WriteAllText(Path.Combine(stage, name), "new");
         ReleaseUpdate.ReplaceFiles(root, bin, stage, backup);
-        return File.ReadAllText(Path.Combine(root, launcher)) == "new" &&
-            new[] { search, catalog }.All(name => File.ReadAllText(Path.Combine(bin, name)) == "new");
+        return (File.ReadAllText(Path.Combine(root, launcher)) == "new" &&
+            new[] { search, catalog }.All(name => File.ReadAllText(Path.Combine(bin, name)) == "new")) || Fail();
     }
 }

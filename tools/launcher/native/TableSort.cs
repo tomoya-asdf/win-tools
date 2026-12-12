@@ -9,6 +9,12 @@ sealed class TableSort(ListView list, Func<ListViewItem, int, IComparable?>? key
     bool descending;
     string[]? captions;
 
+    internal void SetCaption(int index,string caption)
+    {
+        captions ??= list.Columns.Cast<ColumnHeader>().Select(c=>c.Text).ToArray();
+        captions[index]=caption;
+        list.Columns[index].Text=caption+(index==column?descending?" ▼":" ▲":"");
+    }
     internal void Enable() => list.ColumnClick += (_, e) => Toggle(e.Column);
     internal void Toggle(int index) => Set(index, column == index && !descending);
     internal void Set(int index, bool reverse, bool local = true)

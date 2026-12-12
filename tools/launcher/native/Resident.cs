@@ -78,13 +78,35 @@ static class Resident
             var active = form.OwnedForms.LastOrDefault(f => f.Visible) ?? form;
             if (!SetForegroundWindow(active.Handle)) FlashWindow(active.Handle, true);
         }
-        using var hotkey = new LaunchHotkey(() => Reveal(reopen: true));
-        form.ChangeLaunchHotkey = hotkey.Change;
+        using var commandPalette = new CommandPalette(form);
+        async void ShowPalette()
+        {
+            if(!form.CanOpenPalette)return;
+            try { await commandPalette.Reveal(); }
+            catch(Exception e){tray.ShowBalloonTip(5000,"Win Tools",e.Message,ToolTipIcon.Warning);}
+        }
+        form.ShowCommandPalette=ShowPalette;
+        using var hotkey = new LaunchHotkey(() => Reveal(reopen: true), ShowPalette);
         string? hotkeyError = null;
-        try { hotkey.Restore(); }
-        catch (Exception e) { hotkeyError = e.Message; }
-
-        menu.Items.Add("Win Tools を開く", null, (_, _) => Reveal());
+        try { form.Shortcuts = ShortcutSettings.Load(); }
+        catch (Exception e) { hotkeyError = "ショートカット設定の読み込みに失敗しました。既定値で起動します。\n" + e.Message; }
+        var registrationError = hotkey.Restore(form.Shortcuts);
+        hotkeyError = string.Join("\n", new[] { hotkeyError, registrationError }.Where(x => !string.IsNullOrEmpty(x)));
+        var launcherItem = menu.Items.Add("Win Tools を開く", null, (_, _) => Reveal());
+        var paletteItem = menu.Items.Add("コマンドパレット", null, (_, _) => ShowPalette());
+        void UpdateHotkeyLabels()
+        {
+            string Caption(string label, ShortcutSettings.Id id) => hotkey.IsRegistered(id) ? $"{label} ({form.Shortcuts.Text(id)})" : label;
+            launcherItem.Text = Caption("Win Tools を開く", ShortcutSettings.Id.Launch);
+            paletteItem.Text = Caption("コマンドパレット", ShortcutSettings.Id.PaletteGlobal);
+        }
+        form.IsGlobalShortcutRegistered = hotkey.IsRegistered;
+        form.ChangeShortcuts = next =>
+        {
+            try { hotkey.Change(next); form.Shortcuts = next; hotkeyError = null; }
+            finally { UpdateHotkeyLabels(); }
+        };
+        UpdateHotkeyLabels();
         bool exiting = false;
         void Exit() { exiting = true; form.Close(); }
         form.ExitRequested += Exit;
@@ -116,7 +138,7 @@ static class Resident
         updateTimer.Tick += async (_, _) =>
         {
             updateTimer.Stop();
-            if (hotkeyError != null) tray.ShowBalloonTip(5000, "Win Tools", hotkeyError, ToolTipIcon.Warning);
+            if (!string.IsNullOrEmpty(hotkeyError)) tray.ShowBalloonTip(5000, "Win Tools", hotkeyError, ToolTipIcon.Warning);
             await updater.Check(false);
             if (!form.IsDisposed)
             {

@@ -5,7 +5,7 @@ namespace WinTools;
 
 static class NativeOcr
 {
-    internal const string Title = "PDF画像ファイルのテキスト化";
+    internal const string Title = "画像のOCRテキスト化";
 
     internal static void Show()
     {
@@ -35,6 +35,10 @@ static class NativeOcr
             if (picker.ShowDialog(form) == DialogResult.OK) file.Text = picker.FileName;
         });
         fileRow.Controls.Add(file, 0, 0); fileRow.Controls.Add(browse, 1, 0);
+        var pdfMode = new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Width=220, Enabled=false };
+        pdfMode.Items.AddRange(["PDF：文字抽出（テキスト層）", "PDF：OCR（全ページ）"]);
+        pdfMode.SelectedIndex=0;
+        file.TextChanged += (_,_) => pdfMode.Enabled = Path.GetExtension(file.Text.Trim().Trim('"')).Equals(".pdf",StringComparison.OrdinalIgnoreCase);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         var run = Launcher.Button("実行");
         var cancel = Launcher.Button("中止", () => active?.Cancel());
@@ -44,7 +48,7 @@ static class NativeOcr
             using var picker = new SaveFileDialog { Filter = "テキスト|*.txt", FileName = "OCR.txt" };
             if (picker.ShowDialog(form) == DialogResult.OK) File.WriteAllText(picker.FileName, result.Text);
         }));
-        actions.Controls.AddRange([run, cancel, copy, save]);
+        actions.Controls.AddRange([pdfMode, run, cancel, copy, save]);
         cancel.Enabled = copy.Enabled = save.Enabled = false;
         run.Click += async (_, _) =>
         {
@@ -53,12 +57,14 @@ static class NativeOcr
             using var stop = new CancellationTokenSource();
             active = stop;
             run.Enabled = fileRow.Enabled = copy.Enabled = save.Enabled = false;
+            string mode = pdfMode.Enabled && pdfMode.SelectedIndex == 0 ? "text" : "ocr";
+            pdfMode.Enabled=false;
             cancel.Enabled = true;
             result.Clear();
             status.Text = "テキストを取得しています…";
             try
             {
-                var (text, warning) = await Recognize(path, stop.Token);
+                var (text, warning) = await Recognize(path, mode, stop.Token);
                 result.Text = text;
                 status.Text = warning.Length != 0 ? "一部のページを読み取れませんでした。" :
                     text.Length == 0 ? "テキストを検出できませんでした。" : "テキストを取得しました。";
@@ -70,13 +76,14 @@ static class NativeOcr
             {
                 active = null;
                 run.Enabled = fileRow.Enabled = true;
+                pdfMode.Enabled=Path.GetExtension(path).Equals(".pdf",StringComparison.OrdinalIgnoreCase);
                 cancel.Enabled = false;
                 copy.Enabled = save.Enabled = result.TextLength != 0;
             }
         };
         form.FormClosing += (_, e) => { if (active != null) { e.Cancel = true; active.Cancel(); } };
         form.AcceptButton = run;
-        layout.Controls.Add(NativeUi.Description("PDF のテキスト層と、画像・スキャンページの文字を取得します。"), 0, 0);
+        layout.Controls.Add(NativeUi.Description("画像は OCR、PDF は文字抽出または全ページ OCR を選択できます。"), 0, 0);
         layout.Controls.Add(fileRow, 0, 1);
         layout.Controls.Add(result, 0, 2);
         var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
@@ -87,7 +94,7 @@ static class NativeOcr
         NativeTools.ShowStandalone(form);
     }
 
-    static async Task<(string Text, string Warning)> Recognize(string path, CancellationToken token)
+    static async Task<(string Text, string Warning)> Recognize(string path, string mode, CancellationToken token)
     {
         if (!File.Exists(Program.SearchEngine)) throw new FileNotFoundException("検索エンジンがありません。");
         var start = new ProcessStartInfo(Program.SearchEngine) {
@@ -96,6 +103,7 @@ static class NativeOcr
         };
         start.ArgumentList.Add("ocr");
         start.ArgumentList.Add(path);
+        start.ArgumentList.Add(mode);
         using var process = Process.Start(start) ?? throw new IOException("検索エンジンを起動できませんでした。");
         var output = process.StandardOutput.ReadToEndAsync();
         var errors = process.StandardError.ReadToEndAsync();

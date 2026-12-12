@@ -27,7 +27,8 @@ static class Program
         try
         {
             if (args is ["--apply-update", _, _, _, _]) return ReleaseUpdate.Apply(args[1], int.Parse(args[2]), args[3], args[4]);
-            if (args is ["--self-test"]) return NativeSmoke.Run(Catalog.Read(null)) ? 0 : 2;
+            if (args is ["--self-test"] or ["--self-test", "--log", _])
+                return RunSelfTest(args.Length == 3 ? args[2] : null);
             if (args is ["--temporary-copy", _] or ["--temporary-copy", _, "--folder", _])
             {
                 Open(NativeTemporary.Copy(args[1], args.Length == 4 ? args[3] : null));
@@ -49,6 +50,29 @@ static class Program
             if (args.Contains("--self-test")) Console.Error.WriteLine(e);
             else MessageBox.Show(e.Message, "Win Tools", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
+        }
+    }
+    // WinExe may not have a console (including CI). Write diagnostics to an explicit file when requested.
+    static int RunSelfTest(string? logPath)
+    {
+        var previousError = Console.Error;
+        using var log = logPath is null ? null : new StreamWriter(logPath, false) { AutoFlush = true };
+        if (log is not null) Console.SetError(log);
+        try
+        {
+            Console.Error.WriteLine("Launcher self-test started.");
+            bool passed = NativeSmoke.Run(Catalog.Read(null));
+            Console.Error.WriteLine(passed ? "Launcher self-test passed." : "Launcher self-test failed (assertion).");
+            return passed ? 0 : 2;
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine(e.ToString());
+            return 1;
+        }
+        finally
+        {
+            if (log is not null) Console.SetError(previousError);
         }
     }
     internal static void Open(string path) { using var p = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
@@ -93,7 +117,11 @@ sealed class Launcher : Form, IMessageFilter
     readonly TabPage settingsPage = new("設定");
     internal TabPage ClipboardPage => clipboardPage;
     internal event Action? RestartRequested;
-    internal Action<string?>? ChangeLaunchHotkey;
+    // Runtime settings are persisted by ShortcutSettings, not the WinForms designer.
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal ShortcutSettings Shortcuts { get; set; } = ShortcutSettings.Defaults();
+    internal Action<ShortcutSettings>? ChangeShortcuts;
+    internal Func<ShortcutSettings.Id, bool>? IsGlobalShortcutRegistered;
     internal event Action? ExitRequested;
     internal Func<Task>? CheckForUpdates;
     internal Action? RefreshTemporaryCopies;
@@ -195,13 +223,19 @@ sealed class Launcher : Form, IMessageFilter
         var top=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3};top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));input.PlaceholderText="ツール名・キーワードで検索";input.Margin=new Padding(0,8,8,12);top.Controls.Add(input,0,0);top.Controls.Add(category,1,0);top.Controls.Add(back,2,0);grid.Controls.Add(top,0,0);category.Items.AddRange(new object[]{"すべて","一覧作成","一時保存","Windows ツール","アプリ","Excel マクロ"});category.Items.Add("作業ワークスペース");category.SelectedIndex=0;
         category.DropDownWidth = 190;
         list.Columns.Add("名前",490);list.Columns.Add("カテゴリ",180);list.Columns.Add("最終実行日時",190);
-        foreach (var (key, color) in new[] { ("running", Color.FromArgb(32, 166, 80)), ("stopped", Color.FromArgb(234, 179, 8)), ("unknown", Color.Gray) })
+        foreach (var key in new[] { "running", "stopped", "unknown" })
         {
             using var dot = new Bitmap(16, 16);
-            using (var g = Graphics.FromImage(dot)) { g.SmoothingMode = SmoothingMode.AntiAlias; using var brush = new SolidBrush(color); g.FillEllipse(brush, 3, 3, 10, 10); }
+            using (var g = Graphics.FromImage(dot)) { g.SmoothingMode = SmoothingMode.AntiAlias; using var brush = new SolidBrush(WorkspaceStatusDrawing.MarkerColor(key)!.Value); g.FillEllipse(brush, 3, 3, 10, 10); }
             workspaceStatusImages.Images.Add(key, (Image)dot.Clone());
         }
         list.SmallImageList = workspaceStatusImages; list.ShowItemToolTips = true;
+        // Native selected-image drawing blends the state icon with the highlight colour.
+        // Paint the status mark directly, after the row background, instead.
+        list.OwnerDraw = true;
+        list.DrawColumnHeader += (_, e) => e.DrawDefault = true;
+        list.DrawItem += (_, e) => e.DrawDefault = false;
+        list.DrawSubItem += (_, e) => WorkspaceStatusDrawing.Draw(list, e);
         new TableSort(list, (row,column) => row.Tag is Tool tool ? column switch { 0 => (IComparable)tool.Name, 2 => (IComparable?)LastRun(tool), _ => null } : null).Enable();
         workspaceStatusTimer.Tick += (_, _) => _ = RefreshWorkspaceIndicators();
         VisibleChanged += (_, _) => { if (Visible) { workspaceStatusTimer.Start(); _ = RefreshWorkspaceIndicators(); } else workspaceStatusTimer.Stop(); };
@@ -233,8 +267,8 @@ sealed class Launcher : Form, IMessageFilter
         heading.DoubleClick+=(_,_)=>ToggleExpanded();
         tabs.HandleCreated+=(_,_)=>FitTabMetrics();tabs.FontChanged+=(_,_)=>FitTabMetrics();tabs.DpiChangedAfterParent+=(_,_)=>FitTabMetrics();
         input.TextChanged+=(_,_)=>Filter();category.SelectedIndexChanged+=(_,_)=>Filter();list.ItemActivate+=(_,_)=>OpenTool();back.Click+=(_,_)=>{var parent=folder==null?null:Path.GetDirectoryName(folder);folder=string.Equals(parent,Program.UserTools,StringComparison.OrdinalIgnoreCase)?null:parent;items=[];input.Clear();_=LoadTools();};
-        input.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){OpenTool();e.SuppressKeyPress=true;}else if((e.KeyCode is Keys.Up or Keys.Down) && list.Items.Count>0){int i=list.SelectedIndices.Count>0?list.SelectedIndices[0]:0;i=Math.Clamp(i+(e.KeyCode==Keys.Down?1:-1),0,list.Items.Count-1);list.Items[i].Selected=true;list.Items[i].EnsureVisible();e.SuppressKeyPress=true;}};
-        tabs.SelectedIndexChanged+=(_,_)=>{InitTab(); _ = RefreshWorkspaceIndicators();};KeyDown+=(_,e)=>{if(e.Control&&e.KeyCode==Keys.F){if(tabs.SelectedIndex==0)input.Focus();else tabs.SelectedTab?.Controls.OfType<SearchPanel>().FirstOrDefault()?.FocusSearch();e.SuppressKeyPress=true;}};
+        input.KeyDown+=(_,e)=>{if(e.Modifiers==Keys.None && e.KeyCode==Keys.Enter){OpenTool();e.SuppressKeyPress=true;}else if(e.Modifiers==Keys.None && (e.KeyCode is Keys.Up or Keys.Down) && list.Items.Count>0){int i=list.SelectedIndices.Count>0?list.SelectedIndices[0]:0;i=Math.Clamp(i+(e.KeyCode==Keys.Down?1:-1),0,list.Items.Count-1);list.Items[i].Selected=true;list.Items[i].EnsureVisible();e.SuppressKeyPress=true;}};
+        tabs.SelectedIndexChanged+=(_,_)=>{InitTab(); _ = RefreshWorkspaceIndicators();};
         Shown+=(_,_)=>{shown=true;if(dragEnabled){Application.AddMessageFilter(this);dragFilterRegistered=true;}FitTabMetrics();input.Focus();if(Environment.GetEnvironmentVariable("WINTOOLS_STARTUP_TRACE")=="1")Debug.WriteLine($"[WinTools startup] Window shown: {Program.Startup.ElapsedMilliseconds} ms");_=LoadTools();};
         dismiss.Tick+=(_,_)=>CheckDismiss();
         Deactivate+=(_,_)=>{if(shown&&palette.Bool("CloseOnDeactivate",false))dismiss.Start();};
@@ -394,8 +428,34 @@ sealed class Launcher : Form, IMessageFilter
     }
     async void OpenTool()
     {
-        if(busy||list.SelectedItems.Count==0||list.SelectedItems[0].Tag is not Tool t)return;
-        if(t.Kind=="AppFolder"){folder=t.Path;items=[];input.Clear();_=LoadTools();return;}
+        if(list.SelectedItems.Count==0||list.SelectedItems[0].Tag is not Tool t)return;
+        await ExecuteTool(t);
+    }
+    internal bool CanOpenPalette => Enabled && !busy && !OwnedForms.Any(f=>f.Visible);
+    internal Action? ShowCommandPalette;
+    internal void OpenTab(int index)
+    {
+        tabs.SelectedIndex=index;InitTab();Reveal();
+        if(index==0)input.Focus();else tabs.SelectedTab?.Controls.OfType<SearchPanel>().FirstOrDefault()?.FocusSearch();
+    }
+    protected override bool ProcessCmdKey(ref Message msg,Keys keyData)
+    {
+        if (Enabled && !OwnedForms.Any(f => f.Visible))
+        {
+            var shortcuts = Shortcuts;
+            if (shortcuts.Matches(ShortcutSettings.Id.FocusSearch, keyData) && tabs.SelectedIndex is >= 0 and <= 2)
+            { if (tabs.SelectedIndex == 0) input.Focus(); else tabs.SelectedTab?.Controls.OfType<SearchPanel>().FirstOrDefault()?.FocusSearch(); return true; }
+            if (shortcuts.Matches(ShortcutSettings.Id.PaletteLocal, keyData)) { ShowCommandPalette?.Invoke(); return true; }
+            for (int i = 0; i < ShortcutSettings.Tabs.Length; i++)
+                if (shortcuts.Matches(ShortcutSettings.Tabs[i], keyData)) { OpenTab(i); return true; }
+            if (shortcuts.Matches(ShortcutSettings.Id.Refresh, keyData) && tabs.SelectedIndex == 0) { ReloadCatalog(); return true; }
+        }
+        return base.ProcessCmdKey(ref msg,keyData);
+    }
+    internal async Task ExecuteTool(Tool t)
+    {
+        if(busy)return;
+        if(t.Kind=="AppFolder"){OpenTab(0);folder=t.Path;items=[];input.Clear();_=LoadTools();return;}
         busy=true;var started=DateTimeOffset.Now;string outcome="Failed";string? error=null;
         bool wasTopMost=TopMost;
         try{
@@ -430,6 +490,6 @@ sealed class Launcher : Form, IMessageFilter
         _ = RefreshWorkspaceIndicators();
     }
     internal void ReloadCatalog()=>_ = LoadTools();
-    internal void ResetSearchViews(){foreach(var page in new[]{tabs.TabPages[1],tabs.TabPages[2]}){foreach(Control c in page.Controls.Cast<Control>().ToArray())c.Dispose();}}
+    internal void ResetSearchViews(){foreach(var page in new[]{tabs.TabPages[1],tabs.TabPages[2]}){foreach(Control c in page.Controls.Cast<Control>().ToArray())c.Dispose();}InitTab();}
     void InitTab(){var page=tabs.SelectedTab;if(page==null||tabs.SelectedIndex==0||page.Controls.Count>0)return;if(tabs.SelectedIndex is 1 or 2){page.Controls.Add(new SearchPanel(this,tabs.SelectedIndex==1?"files":"grep"));}else if(page==historyPage){ExecutionHistoryPanel.Build(this,page);}else if(page==settingsPage){NativeSettings.Build(this,page);}Theme(page);}
 }

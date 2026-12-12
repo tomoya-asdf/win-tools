@@ -6,6 +6,8 @@ using Windows.Storage.Streams;
 using PdfDocument = Windows.Data.Pdf.PdfDocument;
 using PdfPageRenderOptions = Windows.Data.Pdf.PdfPageRenderOptions;
 
+enum PdfReadMode { Auto, Text, Ocr }
+
 static class DocumentOcr
 {
     internal static readonly string[] ImageExtensions = [".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".gif"];
@@ -22,14 +24,14 @@ static class DocumentOcr
 
     static FileStream Open(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
-    internal static IEnumerable<(string Location, string Text)> Read(string path, string extension, Action<string> onOcrError)
+    internal static IEnumerable<(string Location, string Text)> Read(string path, string extension, Action<string> onOcrError, PdfReadMode mode = PdfReadMode.Auto)
     {
-        if (extension == ".pdf") return ReadPdf(path, onOcrError);
+        if (extension == ".pdf") return mode == PdfReadMode.Ocr ? ReadPdfOcr(path,onOcrError) : ReadPdf(path, onOcrError,mode);
         if (ImageExtensions.Contains(extension)) return ReadImage(path, extension);
         throw new NotSupportedException("対応する PDF または画像を選択してください。");
     }
 
-    static IEnumerable<(string, string)> ReadPdf(string path, Action<string> onOcrError)
+    static IEnumerable<(string, string)> ReadPdf(string path, Action<string> onOcrError, PdfReadMode mode)
     {
         using var stream = Open(path);
         using var textPdf = UglyToad.PdfPig.PdfDocument.Open(stream);
@@ -41,7 +43,7 @@ static class DocumentOcr
         foreach (var page in textPdf.GetPages())
         {
             var text = ContentOrderTextExtractor.GetText(page);
-            if (string.IsNullOrWhiteSpace(text) && !rendererUnavailable)
+            if (mode == PdfReadMode.Auto && string.IsNullOrWhiteSpace(text) && !rendererUnavailable)
             {
                 try
                 {
@@ -57,6 +59,22 @@ static class DocumentOcr
                 }
             }
             yield return ($"Page {page.Number}", text);
+        }
+    }
+
+    static IEnumerable<(string,string)> ReadPdfOcr(string path, Action<string> onOcrError)
+    {
+        using var stream=Open(path);
+        using var randomAccess=stream.AsRandomAccessStream();
+        var pdf=PdfDocument.LoadFromStreamAsync(randomAccess).AsTask().GetAwaiter().GetResult();
+        var engine=CreateEngine();
+        for(uint i=0;i<pdf.PageCount;i++)
+        {
+            string text="";
+            try { text=ReadPdfPage(pdf,engine,i).GetAwaiter().GetResult(); }
+            catch(Exception ex) when(ex is IOException or ArgumentException or InvalidOperationException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+            { onOcrError($"Page {i+1}　{ex.Message}"); }
+            yield return ($"Page {i+1}",text);
         }
     }
 
@@ -109,10 +127,10 @@ static class DocumentOcr
         return string.Join(Environment.NewLine, result.Lines.Select(line => line.Text));
     }
 
-    internal static string ToText(string path, Action<string> onOcrError)
+    internal static string ToText(string path, Action<string> onOcrError, PdfReadMode mode = PdfReadMode.Auto)
     {
         var output = new StringBuilder();
-        foreach (var (location, text) in Read(path, Path.GetExtension(path).ToLowerInvariant(), onOcrError))
+        foreach (var (location, text) in Read(path, Path.GetExtension(path).ToLowerInvariant(), onOcrError, mode))
         {
             if (string.IsNullOrWhiteSpace(text)) continue;
             if (output.Length > 0) output.AppendLine().AppendLine();

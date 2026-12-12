@@ -45,7 +45,7 @@
     "GuiOnly": true
   },
   {
-    "Name": "PDF画像ファイルのテキスト化",
+    "Name": "画像のOCRテキスト化",
     "Kind": "Ocr",
     "Keywords": "OCR 画像 PDF スキャン 文字認識 テキスト",
     "GuiOnly": true

@@ -44,7 +44,11 @@ jobs:
           if ($env:GITHUB_REF_NAME -eq 'v2.5.0') {
             Copy-Item "$env:RUNNER_TEMP/dist/WinTools.Launcher.exe" "$env:RUNNER_TEMP/dist/bin"
           }
-          $smoke = Start-Process -FilePath "$env:RUNNER_TEMP/dist/WinTools.Launcher.exe" -ArgumentList '--self-test' -PassThru -Wait
+          $smokeLog = Join-Path $env:RUNNER_TEMP 'launcher-self-test.log'
+          if (Test-Path -LiteralPath $smokeLog) { Remove-Item -LiteralPath $smokeLog -Force }
+          $smoke = Start-Process -FilePath "$env:RUNNER_TEMP/dist/WinTools.Launcher.exe" -ArgumentList @('--self-test', '--log', ('"{0}"' -f $smokeLog)) -PassThru -Wait
+          if (Test-Path -LiteralPath $smokeLog) { Get-Content -LiteralPath $smokeLog -Encoding utf8 }
+          else { Write-Warning 'Launcher self-test did not produce a diagnostic log.' }
           if ($smoke.ExitCode -ne 0) { throw "Launcher catalog smoke test failed: $($smoke.ExitCode)" }
           Compress-Archive -Path "$env:RUNNER_TEMP/dist/*" -DestinationPath WinTools-win-x64.zip
       - uses: actions/upload-artifact@v4

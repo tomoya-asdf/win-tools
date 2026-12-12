@@ -21,6 +21,12 @@ sealed class WorkspaceCard : Form
     Font? nameFont;
     WorkspaceAppearance appearance = new();
     readonly string monitorName;
+    readonly Panel viewport = new(){Dock=DockStyle.Fill,AutoScroll=true};
+    Rectangle lastArea;
+    int lastDpi;
+    bool applyingAppearance;
+    Screen CardScreen() => appearance.Monitor == "Primary" ? Screen.PrimaryScreen ?? Screen.FromPoint(Cursor.Position) :
+        Screen.AllScreens.FirstOrDefault(s=>s.DeviceName==(appearance.Monitor=="Cursor"?monitorName:appearance.Monitor)) ?? Screen.PrimaryScreen ?? Screen.FromPoint(Cursor.Position);
     readonly Dictionary<string, (uint Pid, long Started)> pending = new(TargetKey);
     readonly HashSet<string> previouslyConfirmed = new(TargetKey);
     Workspaces.Workspace workspace;
@@ -125,6 +131,7 @@ sealed class WorkspaceCard : Form
         Text = "Win Tools | " + workspace.Name; Font = owner.Font; AutoScaleMode = AutoScaleMode.Font; ShowInTaskbar = true; // Shell must register a normal top-level window for the official desktop API.
         FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; Padding = new Padding(10);
         monitorName = Screen.FromPoint(Cursor.Position).DeviceName;
+        stack.ColumnStyles.Add(new(SizeType.Percent,100));
         stack.RowStyles.Add(new(SizeType.AutoSize)); stack.RowStyles.Add(new(SizeType.Absolute, 44));
         stack.RowStyles.Add(new(SizeType.AutoSize)); stack.RowStyles.Add(new(SizeType.Percent, 100));
         stack.RowStyles.Add(new(SizeType.AutoSize)); stack.RowStyles.Add(new(SizeType.Absolute, 64));
@@ -157,18 +164,25 @@ sealed class WorkspaceCard : Form
         RefreshTargetRows();
         targets.ShowItemToolTips = true;
         targets.DoubleClick += (_, _) => { if (!busy && SelectedTarget is string target) ShowMessage(target, "登録項目"); };
-        stack.Controls.Add(targets, 0, 3); stack.Controls.Add(itemActions, 0, 4); stack.Controls.Add(status, 0, 5); Controls.Add(stack);
+        stack.Controls.Add(targets, 0, 3); stack.Controls.Add(itemActions, 0, 4); stack.Controls.Add(status, 0, 5); stack.Dock=DockStyle.None;stack.Location=Point.Empty;viewport.Controls.Add(stack);Controls.Add(viewport);
         NativeUi.Apply(this, palette.Dark);
-        monitor.Tick += (_,_) => MonitorTargets();
-        Shown += (_,_) => PositionCard(); SizeChanged += (_,_) => PositionCard();
+        monitor.Tick += (_,_) => { if(!busy&&(CardScreen().WorkingArea!=lastArea||lastDpi!=DeviceDpi))ApplyAppearance();MonitorTargets(); };
+        Shown += (_,_) => ApplyAppearance();
         FormClosed += (_,_) => Active.Remove(workspace.Id);
         ApplyAppearance();
     }
     void ApplyAppearance()
     {
+        if(applyingAppearance||IsDisposed)return;
+        applyingAppearance=true;
+        try { LayoutCard(); }
+        finally { applyingAppearance=false; }
+    }
+    void LayoutCard()
+    {
         appearance = WorkspaceAppearance.Read(); TopMost = !busy && appearance.TopMost;
         Opacity = new Palette().Int("WorkspaceOpacityPercent", 96, 50, 100) / 100d;
-        var area = Screen.AllScreens.FirstOrDefault(x => x.DeviceName == monitorName)?.WorkingArea ?? Screen.FromPoint(Cursor.Position).WorkingArea;
+        var area = CardScreen().WorkingArea;lastArea=area;lastDpi=DeviceDpi;
         var scale = DeviceDpi / 96f;
         toggle.Text = compact ? "詳細 ▼" : "縮小 ▲";
         var font = new Font(appearance.NameFont,appearance.NameSize,FontStyle.Bold);
@@ -191,9 +205,10 @@ sealed class WorkspaceCard : Form
             stack.RowStyles[4].SizeType = compact ? SizeType.Absolute : SizeType.AutoSize;
             stack.RowStyles[4].Height = 0;
             stack.RowStyles[5].Height = compact ? 0 : Math.Max(64 * scale, Font.Height * 3 + 8);
-            stack.AutoScrollPosition = Point.Empty;
-            stack.AutoScrollMinSize = Size.Empty;
-            stack.AutoScroll = !compact;
+            viewport.AutoScrollPosition=Point.Empty;
+            viewport.AutoScrollMinSize=Size.Empty;
+            viewport.AutoScroll=!compact;
+            stack.AutoScroll=false;
         }
         finally { stack.ResumeLayout(true); }
         if (compact)
@@ -201,24 +216,30 @@ sealed class WorkspaceCard : Form
             int desired = measured.Width + toggle.GetPreferredSize(Size.Empty).Width + toggle.Margin.Horizontal + nameLabel.Margin.Horizontal + Padding.Horizontal + 12;
             ClientSize = new Size(Math.Min(Math.Max((int)(220 * scale), desired), Math.Max(100, area.Width - 24)),
                 Math.Min(headerHeight + Padding.Vertical, Math.Max(40, area.Height - 24)));
-            PositionCard(); return;
+            stack.Location=Point.Empty;stack.Size=viewport.ClientSize;PositionCard(); return;
         }
         int width = Math.Min(Math.Max((int)(appearance.Width * scale), (int)(560 * scale)), Math.Max(100, area.Width - 24));
         ClientSize = new Size(width, Math.Min((int)(appearance.Height * scale), Math.Max(100, area.Height - 24)));
         var actionWidth = new Size(Math.Max(100, ClientSize.Width - Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 8), 0);
         foreach (var group in new[] { workspaceActions, layoutActions, itemActions }) group.MaximumSize = actionWidth;
+        stack.Width=Math.Max(100,viewport.ClientSize.Width-SystemInformation.VerticalScrollBarWidth);
         stack.PerformLayout();
         int actionHeight = workspaceActions.GetPreferredSize(actionWidth).Height + layoutActions.GetPreferredSize(actionWidth).Height + itemActions.GetPreferredSize(actionWidth).Height;
         int needed = Padding.Vertical + (int)stack.RowStyles[1].Height + (int)stack.RowStyles[5].Height + actionHeight + Font.Height * 3 + 120;
         ClientSize = new Size(width, Math.Min(Math.Max(ClientSize.Height, needed), Math.Max(100, area.Height - 24)));
-        stack.AutoScroll = true; stack.AutoScrollMinSize = new Size(0, Math.Max(0, needed - Padding.Vertical));
+        // A separate scroll host prevents a percent-sized ListView row from fighting AutoScroll layout.
+        int contentHeight=Math.Max(viewport.ClientSize.Height,needed-Padding.Vertical);
+        stack.Location=Point.Empty;
+        stack.Size=new Size(Math.Max(100,viewport.ClientSize.Width-(contentHeight>viewport.ClientSize.Height?SystemInformation.VerticalScrollBarWidth:0)),contentHeight);
+        viewport.AutoScrollMinSize=new Size(0,contentHeight);
+        stack.PerformLayout();targets.BringToFront();targets.Invalidate(true);
         targets.Columns[1].Width = Math.Max(TextRenderer.MeasureText("関連付け未承認", Font).Width, TextRenderer.MeasureText("実行要求済み", Font).Width) + 24;
         targets.Columns[0].Width = Math.Max(100, targets.ClientSize.Width - targets.Columns[1].Width - SystemInformation.VerticalScrollBarWidth - 8);
         PositionCard();
     }
     void PositionCard()
     {
-        var area = Screen.AllScreens.FirstOrDefault(x => x.DeviceName == monitorName)?.WorkingArea ?? Screen.FromPoint(Cursor.Position).WorkingArea;
+        var area = CardScreen().WorkingArea;
         Location = new Point(appearance.Corner.EndsWith("R") ? Math.Max(area.Left,area.Right-Width-12) : area.Left+12,
             appearance.Corner.StartsWith("B") ? Math.Max(area.Top,area.Bottom-Height-12) : area.Top+12);
         int d = Math.Min(new Palette().Int("WorkspaceCornerRadius",16,0,32)*DeviceDpi/96*2,Math.Min(Width,Height));

@@ -6,14 +6,23 @@ sealed class SearchPanel : UserControl
 {
     readonly Launcher owner; readonly string mode; readonly TextBox query=new(){Dock=DockStyle.Fill}; readonly ComboBox sort=new(){DropDownStyle=ComboBoxStyle.DropDownList}; readonly CheckBox descending=new(){Text="降順",AutoSize=true}; readonly ListView results=new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly RichTextBox preview=new(){Dock=DockStyle.Fill,ReadOnly=true,DetectUrls=false}; readonly Label status=new(){AutoSize=true}; readonly System.Windows.Forms.Timer debounce=new(){Interval=350}; Dictionary<string,object?> filters=new(); CancellationTokenSource? running; int revision; string activeQuery="";
     readonly TableSort headerSort;
+    readonly SearchIcons icons = new();
+    readonly System.Windows.Forms.Timer refreshTimer = new(){Interval=2000};
+    DateTime progressStamp;
+    bool initialized;
     int snippetColumn = -1;
     bool snippetDescending, changingSort;
     static readonly string Data=Path.Combine(Program.UserDir,"search");
     record Row(string path,string name,string? ext,long size,long mtime,long is_dir,string? location,string? body);
-    public SearchPanel(Launcher owner,string mode){this.owner=owner;this.mode=mode;Dock=DockStyle.Fill;query.PlaceholderText=mode=="grep"?"文書の本文を検索…":"ファイル名・フォルダ名を検索…";var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,Padding=new Padding(12)};grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));Controls.Add(grid);grid.Controls.Add(query,0,0);var bar=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};bar.Controls.Add(Launcher.Button("検索",()=>Schedule(true)));bar.Controls.Add(Launcher.Button("詳細フィルター",FilterDialog));bar.Controls.Add(Launcher.Button("条件解除",()=>{filters.Clear();Schedule(true);}));sort.Items.AddRange(new object[]{"名前","パス","更新日時","サイズ"});sort.SelectedIndex=0;bar.Controls.Add(sort);bar.Controls.Add(descending);grid.Controls.Add(bar,0,1);results.Columns.Add("名前",200);results.Columns.Add("パス",330);results.Columns.Add(mode=="grep"?"位置":"更新日時",130);results.Columns.Add(mode=="grep"?"一致箇所":"サイズ",200);results.ClientSizeChanged+=(_,_)=>FitColumns();FitColumns();var split=new SplitContainer{Dock=DockStyle.Fill,Orientation=Orientation.Horizontal,SplitterWidth=6};split.Panel1.Controls.Add(results);split.Panel2.Controls.Add(preview);grid.Controls.Add(new IndexProgressPanel(owner,mode),0,2);grid.Controls.Add(split,0,3);split.HandleCreated+=(_,_)=>{if(split.Height>160)split.SplitterDistance=(int)(split.Height*.72);};var actions=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};status.MaximumSize=new Size(650,0);foreach(var name in new[]{"開く","フォルダを開く","パスをコピー","一時保存して開く"})actions.Controls.Add(Launcher.Button(name,()=>Act(name)));actions.Controls.Add(status);grid.Controls.Add(actions,0,4);status.Text="キャッシュ検索：設定から検索元を登録してください。";query.TextChanged+=(_,_)=>Schedule();query.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){Schedule(true);e.SuppressKeyPress=true;}};headerSort=new TableSort(results);headerSort.Set(0,false,false);sort.SelectedIndexChanged+=(_,_)=>ChangeEngineSort();descending.CheckedChanged+=(_,_)=>ChangeEngineSort();results.ColumnClick+=(_,e)=>ClickColumn(e.Column);results.MouseUp+=(_,e)=>{if(e.Button==MouseButtons.Right&&results.GetItemAt(e.X,e.Y) is { Tag: Row row } item){item.Selected=true;item.Focused=true;ShowExplorerMenu(row,results.PointToScreen(e.Location));}};results.KeyDown+=(_,e)=>{if((e.KeyCode==Keys.Apps||e.Shift&&e.KeyCode==Keys.F10)&&Selected() is { } row){e.SuppressKeyPress=true;ShowExplorerMenu(row,results.PointToScreen(results.SelectedItems[0].Bounds.Location));}};results.ItemActivate+=(_,_)=>Act("開く");results.SelectedIndexChanged+=(_,_)=>Preview();debounce.Tick+=(_,_)=>{debounce.Stop();_=Search();};}
+    public SearchPanel(Launcher owner,string mode){this.owner=owner;this.mode=mode;Dock=DockStyle.Fill;query.PlaceholderText=mode=="grep"?"文書の本文を検索…":"ファイル名・フォルダ名を検索…";var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,Padding=new Padding(12)};grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));Controls.Add(grid);grid.Controls.Add(query,0,0);var bar=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};bar.Controls.Add(Launcher.Button("検索",()=>Schedule(true)));bar.Controls.Add(Launcher.Button("詳細フィルター",FilterDialog));bar.Controls.Add(Launcher.Button("条件解除",()=>{filters.Clear();Schedule(true);}));sort.Items.AddRange(new object[]{"名前","パス","更新日時","サイズ"});sort.SelectedIndex=2;descending.Checked=true;bar.Controls.Add(sort);bar.Controls.Add(descending);bar.Controls.Add(Launcher.Button("検索設定",()=>NativeSettings.SearchConfig(owner)));grid.Controls.Add(bar,0,1);results.SmallImageList=icons.Images;results.Columns.Add("名前",200);results.Columns.Add("パス",330);results.Columns.Add("更新日時",130);results.Columns.Add("サイズ",200);results.ClientSizeChanged+=(_,_)=>FitColumns();FitColumns();var split=new SplitContainer{Dock=DockStyle.Fill,Orientation=Orientation.Horizontal,SplitterWidth=6};split.Panel1.Controls.Add(results);split.Panel2.Controls.Add(preview);grid.Controls.Add(new IndexProgressPanel(owner,mode),0,2);grid.Controls.Add(split,0,3);split.HandleCreated+=(_,_)=>{if(split.Height>160)split.SplitterDistance=(int)(split.Height*.72);};var actions=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};status.MaximumSize=new Size(650,0);foreach(var name in new[]{"開く","フォルダを開く","パスをコピー","一時保存して開く"})actions.Controls.Add(Launcher.Button(name,()=>Act(name)));actions.Controls.Add(status);grid.Controls.Add(actions,0,4);status.Text="キャッシュ検索：設定から検索元を登録してください。";query.TextChanged+=(_,_)=>{if(string.IsNullOrWhiteSpace(query.Text)){changingSort=true;try{sort.SelectedIndex=2;descending.Checked=true;snippetColumn=-1;}finally{changingSort=false;}ChangeEngineSort();}else ChangeEngineSort();};query.KeyDown+=(_,e)=>{if(e.Modifiers==Keys.None && e.KeyCode==Keys.Enter){Schedule(true);e.SuppressKeyPress=true;}};headerSort=new TableSort(results);headerSort.Set(2,true,false);sort.SelectedIndexChanged+=(_,_)=>ChangeEngineSort();descending.CheckedChanged+=(_,_)=>ChangeEngineSort();results.ColumnClick+=(_,e)=>ClickColumn(e.Column);results.MouseUp+=(_,e)=>{if(e.Button==MouseButtons.Right&&results.GetItemAt(e.X,e.Y) is { Tag: Row row } item){item.Selected=true;item.Focused=true;ShowExplorerMenu(row,results.PointToScreen(e.Location));}};results.KeyDown+=(_,e)=>{if((e.KeyCode==Keys.Apps||e.Shift&&e.KeyCode==Keys.F10)&&Selected() is { } row){e.SuppressKeyPress=true;ShowExplorerMenu(row,results.PointToScreen(results.SelectedItems[0].Bounds.Location));}};results.ItemActivate+=(_,_)=>Act("開く");results.SelectedIndexChanged+=(_,_)=>Preview();debounce.Tick+=(_,_)=>{debounce.Stop();_=Search();};
+        VisibleChanged+=(_,_)=>{if(!IsHandleCreated||IsDisposed)return;if(Visible){refreshTimer.Start();RefreshResults();}else refreshTimer.Stop();};
+        HandleCreated+=(_,_)=>{if(Visible){refreshTimer.Start();RefreshResults();}};
+        HandleDestroyed+=(_,_)=>refreshTimer.Stop();
+        refreshTimer.Tick+=(_,_)=>{if(!initialized||running!=null||debounce.Enabled)return;var stamp=ReadProgressStamp();if(stamp!=progressStamp){progressStamp=stamp;Schedule(true,false);}};
+    }
     void ClickColumn(int column)
     {
-        if (mode == "grep" && column >= 2)
+        if (mode == "grep" && !string.IsNullOrWhiteSpace(query.Text) && column>=2)
         {
             snippetDescending = snippetColumn == column && !snippetDescending;
             snippetColumn = column;
@@ -32,13 +41,28 @@ sealed class SearchPanel : UserControl
         if (changingSort) return;
         snippetColumn = -1;
         int column = sort.SelectedIndex;
-        headerSort.Set(mode == "grep" && column >= 2 ? -1 : column, descending.Checked, false);
+        headerSort.Set(mode == "grep" && !string.IsNullOrWhiteSpace(query.Text) && column>=2 ? -1 : column, descending.Checked, false);
         Schedule();
     }
 
     void FitColumns(){if(results.Columns.Count!=4)return;int available=Math.Max(0,results.ClientSize.Width-SystemInformation.VerticalScrollBarWidth-4);var weights=mode=="grep"?new[]{25,35,15,25}:new[]{27,43,19,11};var minima=new[]{120,150,85,70};for(int i=0;i<4;i++)results.Columns[i].Width=Math.Max(minima[i],available*weights[i]/100);}
     public void FocusSearch()=>query.Focus();
-    void Schedule(bool immediate=false){revision++;running?.Cancel();results.Items.Clear();preview.Clear();debounce.Stop();if(immediate)_=Search();else debounce.Start();}
+    static DateTime ReadProgressStamp()
+    {
+        try { return File.GetLastWriteTimeUtc(Path.Combine(Data,"ScanProgress.json")); }
+        catch(IOException){return DateTime.MinValue;}catch(UnauthorizedAccessException){return DateTime.MinValue;}
+    }
+    internal void RefreshResults(){initialized=true;progressStamp=ReadProgressStamp();Schedule(true,false);}
+    protected override bool ProcessCmdKey(ref Message msg,Keys keyData)
+    {
+        var shortcuts = owner.Shortcuts;
+        if(shortcuts.Matches(ShortcutSettings.Id.Refresh,keyData)){RefreshResults();return true;}
+        if(results.Focused && shortcuts.Matches(ShortcutSettings.Id.CopyPath,keyData)){Act("パスをコピー");return true;}
+        if(shortcuts.Matches(ShortcutSettings.Id.OpenFolder,keyData)){Act("フォルダを開く");return true;}
+        if(query.Focused && keyData==Keys.Down && results.Items.Count>0){results.Focus();return true;}
+        return base.ProcessCmdKey(ref msg,keyData);
+    }
+    void Schedule(bool immediate=false,bool clear=true){revision++;running?.Cancel();if(clear){results.Items.Clear();preview.Clear();}debounce.Stop();if(immediate)_=Search();else debounce.Start();}
     readonly SemaphoreSlim queryLock = new(1,1);
     Process? engine;
 
@@ -86,16 +110,22 @@ sealed class SearchPanel : UserControl
             if (doc.RootElement.TryGetProperty("error",out var error)) throw new InvalidOperationException(error.GetString());
             var rows = doc.RootElement.GetProperty("rows").Deserialize<Row[]>(Program.Json) ?? [];
             var items = rows.Select(row => new ListViewItem([
-                row.name, row.path, mode == "grep" ? row.location ?? "" : DateTimeOffset.FromUnixTimeSeconds(row.mtime / 1000000000).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss"),
-                mode == "grep" ? row.body ?? "" : row.size.ToString()
-            ]) { Tag = row }).ToArray();
+                row.name, row.path, mode == "grep" && !string.IsNullOrWhiteSpace(activeQuery) ? row.location ?? "" : DateTimeOffset.FromUnixTimeSeconds(row.mtime / 1000000000).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss"),
+                mode == "grep" && !string.IsNullOrWhiteSpace(activeQuery) ? row.body ?? "" : row.size.ToString()
+            ]) { Tag = row, ImageKey = icons.Key(row.ext, row.is_dir != 0) }).ToArray();
+            if(mode=="grep")
+            {
+                bool recent=string.IsNullOrWhiteSpace(activeQuery);
+                headerSort.SetCaption(2,recent?"更新日時":"位置");headerSort.SetCaption(3,recent?"サイズ":"一致箇所");
+            }
+            var selected=Selected();
             results.BeginUpdate();
             try
             {
                 results.Items.Clear();
                 results.Items.AddRange(items);
                 if (snippetColumn >= 0) results.Sort();
-                if (items.Length > 0) results.Items[0].Selected = true;
+                if (items.Length > 0) (items.FirstOrDefault(item=>item.Tag is Row r && r.path==selected?.path && r.location==selected?.location)??items[0]).Selected = true;
             }
             finally { results.EndUpdate(); }
             status.Text = $"表示 {rows.Length} 件 (上限あり)";
@@ -119,6 +149,8 @@ sealed class SearchPanel : UserControl
         {
             debounce.Stop();
             debounce.Dispose();
+            refreshTimer.Stop();refreshTimer.Dispose();
+            results.SmallImageList=null;icons.Dispose();
             running?.Cancel();
             if (engine != null)
             {

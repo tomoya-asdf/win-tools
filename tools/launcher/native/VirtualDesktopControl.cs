@@ -163,9 +163,10 @@ static class VirtualDesktopControl
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
             StandardOutputEncoding = Encoding.UTF8
         };
-        // Also support `dotnet WinTools.Launcher.dll` during development.
+        // For `dotnet WinTools.Launcher.dll`, argument zero is the entry-point DLL.
+        // The published single-file executable needs no DLL argument.
         if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
-            start.ArgumentList.Add(typeof(Program).Assembly.Location);
+            start.ArgumentList.Add(Path.GetFullPath(Environment.GetCommandLineArgs()[0]));
         start.ArgumentList.Add("--desktop-helper");
         foreach (var arg in args) start.ArgumentList.Add(arg);
         start.Environment.Remove("WINTOOLS_DESKTOP_EXPERIMENTAL");

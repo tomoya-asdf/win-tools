@@ -13,6 +13,7 @@ record Settings {
  public string[] grepRoots {get;init;}=[];
  public bool allowContentCache {get;init;}
  public int intervalMinutes {get;init;}=60;
+ public string? dailyRefreshTime {get;init;}
  public int maxFileMB {get;init;}=50;
  public int maxCacheMB {get;init;}=5120;
  public int scanBatchSize {get;init;}=1000;
@@ -31,6 +32,7 @@ static class Program {
  static Settings Config(){
   var c=File.Exists(P("SearchSettings.json"))?JsonSerializer.Deserialize<Settings>(File.ReadAllText(P("SearchSettings.json")))??throw new InvalidDataException("Empty settings"):new Settings();
   if(c.schemaVersion!=1||c.intervalMinutes is <1 or >1440||c.maxFileMB is <1 or >200||c.maxCacheMB is <64 or >1000000||c.scanBatchSize is <100 or >10000||c.scanDelayMs is <0 or >1000||c.maxResults is <1 or >10000)throw new InvalidDataException("Invalid search settings");
+  if(c.dailyRefreshTime != null && !DailyRefresh.Valid(c.dailyRefreshTime)) throw new InvalidDataException("Invalid daily refresh time (HH:mm)");
   string[] Normalize(string[] roots)=>roots.Select(x=>Path.IsPathFullyQualified(x)?Path.TrimEndingDirectorySeparator(Path.GetFullPath(x)):throw new InvalidDataException("Absolute root required")).Distinct(CI).ToArray();
   return c with {fileRoots=Normalize(c.fileRoots),grepRoots=Normalize(c.grepRoots)};
  }
@@ -127,8 +129,11 @@ static class Program {
  static object Query(SqliteConnection db,Settings c,Request r,bool summary=true){if(r.mode is not ("files" or "grep"))throw new InvalidDataException("Invalid mode");bool grep=r.mode=="grep";var roots=grep?GrepRoots(c):c.fileRoots;var args=new List<object?>();string Arg(object? o){args.Add(o);return "$p"+(args.Count-1);}var where=new List<string>();where.Add(roots.Length==0?"0":"f.root IN ("+string.Join(",",roots.Select(x=>Arg(x)))+")");
  if(!string.IsNullOrWhiteSpace(r.source))where.Add("f.root="+Arg(r.source));if(!string.IsNullOrWhiteSpace(r.path))where.Add("instr(lower(f.path),lower("+Arg(r.path)+"))>0");if(!string.IsNullOrWhiteSpace(r.extension))where.Add("f.ext="+Arg("."+r.extension.TrimStart('.').ToLowerInvariant()));if(r.kind=="file")where.Add("f.is_dir=0");if(r.kind=="folder")where.Add("f.is_dir=1");if(r.minBytes.HasValue)where.Add("f.size>="+Arg(r.minBytes));if(r.maxBytes.HasValue)where.Add("f.size<="+Arg(r.maxBytes));if(r.modifiedAfter.HasValue)where.Add("f.mtime>="+Arg(r.modifiedAfter.Value*1_000_000_000L));if(r.modifiedBefore.HasValue)where.Add("f.mtime<"+Arg(r.modifiedBefore.Value*1_000_000_000L));
  var terms=(r.query??"").Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);foreach(var t in terms){if(t.StartsWith("ext:",StringComparison.OrdinalIgnoreCase)){where.Add("f.ext="+Arg("."+t[4..].TrimStart('.').ToLowerInvariant()));continue;}if(t.Length>=3){string table=grep?"content":"names";where.Add((grep?"c.id":"f.id")+$" IN (SELECT rowid FROM {table} WHERE {table} MATCH "+Arg("\""+t.Replace("\"","\"\"")+"\"")+")");}else{string p=Arg(t);where.Add(grep?$"instr(lower(c.body),lower({p}))>0":$"(instr(lower(f.name),lower({p}))>0 OR instr(lower(f.path),lower({p}))>0)");}}
- if(terms.Length==0&&string.IsNullOrWhiteSpace(r.extension)&&string.IsNullOrWhiteSpace(r.path)&&string.IsNullOrWhiteSpace(r.source)&&string.IsNullOrWhiteSpace(r.kind)&&!r.minBytes.HasValue&&!r.maxBytes.HasValue&&!r.modifiedAfter.HasValue&&!r.modifiedBefore.HasValue)where.Add("0");
- string sort=r.sort switch{"path"=>"f.path COLLATE NOCASE","size"=>"f.size","modified"=>"f.mtime",_=>"f.name COLLATE NOCASE"};var rows=Rows(db,"SELECT DISTINCT f.path,f.name,f.ext,f.size,f.mtime,f.is_dir"+(grep?",c.location,c.body":"")+" FROM files f"+(grep?" JOIN chunks c ON c.file_id=f.id":"")+" WHERE "+string.Join(" AND ",where)+" ORDER BY "+sort+(r.descending?" DESC":" ASC")+",f.path,f.id"+" LIMIT "+Arg(c.maxResults),args.ToArray());if(grep)foreach(var row in rows){string body=(string)row["body"]!;int pos=terms.Where(t=>!t.StartsWith("ext:",StringComparison.OrdinalIgnoreCase)).Select(t=>body.IndexOf(t,StringComparison.OrdinalIgnoreCase)).Where(i=>i>=0).DefaultIfEmpty(0).Min();int start=Math.Max(0,pos-70);row["body"]=body.Substring(start,Math.Min(320,body.Length-start));}if(!summary)return new {rows};return new {rows,states=Rows(db,"SELECT * FROM states"),count=Rows(db,"SELECT count(*) n FROM files")[0]["n"]};}
+ // No body terms: one row per file, not one row per indexed chunk.
+ bool recent=terms.Length==0;
+ bool chunks=grep && !recent;
+ if(grep && recent) where.Add("EXISTS (SELECT 1 FROM chunks c WHERE c.file_id=f.id)");
+ string sort=(recent && string.IsNullOrEmpty(r.sort)?"modified":r.sort) switch{"path"=>"f.path COLLATE NOCASE","size"=>"f.size","modified"=>"f.mtime",_=>"f.name COLLATE NOCASE"};var rows=Rows(db,"SELECT DISTINCT f.path,f.name,f.ext,f.size,f.mtime,f.is_dir"+(chunks?",c.location,c.body":"")+" FROM files f"+(chunks?" JOIN chunks c ON c.file_id=f.id":"")+" WHERE "+string.Join(" AND ",where)+" ORDER BY "+sort+((recent && string.IsNullOrEmpty(r.sort) || r.descending)?" DESC":" ASC")+",f.path,f.id"+" LIMIT "+Arg(c.maxResults),args.ToArray());if(chunks)foreach(var row in rows){string body=(string)row["body"]!;int pos=terms.Where(t=>!t.StartsWith("ext:",StringComparison.OrdinalIgnoreCase)).Select(t=>body.IndexOf(t,StringComparison.OrdinalIgnoreCase)).Where(i=>i>=0).DefaultIfEmpty(0).Min();int start=Math.Max(0,pos-70);row["body"]=body.Substring(start,Math.Min(320,body.Length-start));}if(!summary)return new {rows};return new {rows,states=Rows(db,"SELECT * FROM states"),count=Rows(db,"SELECT count(*) n FROM files")[0]["n"]};}
  static bool IsExcluded(string path, string root, Settings config)
  {
   if (!Inside(path,root) || CI.Equals(path,root) || Inside(path,BaseDir)) return true;
@@ -234,12 +239,14 @@ static class Program {
      }
     CleanRequests();
     using var db = Open();
+    var daily = DailyRefresh.Next(config.dailyRefreshTime, DateTime.Now);
     Scan(db,config);
     var deadline = DateTime.UtcNow.AddMinutes(config.intervalMinutes);
     bool allWatched = config.watchChanges && watchers.Count == roots.Length && !roots.Any(IsNetworkRoot) &&
      !Rows(db,"SELECT root FROM states WHERE status LIKE 'Incomplete:%'").Any();
     while (Volatile.Read(ref invalid) == 0 && !File.Exists(refresh) && File.GetLastWriteTimeUtc(P("SearchSettings.json")) == configStamp)
     {
+     if (daily.HasValue && DateTime.Now >= daily.Value) break;
      if (DateTime.UtcNow >= deadline)
      {
       if (!allWatched || roots.Any(root => !Directory.Exists(root))) break;
@@ -295,13 +302,21 @@ static class Program {
  static int Main(string[] a)
  {
   Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-  if (a is ["ocr", var path])
+  if(a is ["--self-test"])
+  {
+   var day=new DateTime(2026,12,12,8,0,0);
+   return DailyRefresh.Valid("03:00") && !DailyRefresh.Valid("24:00") && !DailyRefresh.Valid("3:00") &&
+    DailyRefresh.Next(null,day)==null && DailyRefresh.Next("09:30",day)==day.Date.AddHours(9.5) &&
+    DailyRefresh.Next("08:00",day)==day.AddDays(1) && DailyRefresh.Next("07:00",day)==day.Date.AddDays(1).AddHours(7) ? 0:2;
+  }
+  if ((a.Length is 2 or 3) && a[0] == "ocr")
   {
    Console.OutputEncoding = new UTF8Encoding(false);
    try
    {
     string? warning = null;
-    var text = DocumentOcr.ToText(Path.GetFullPath(path), message => warning ??= message);
+    var mode = a.Length == 2 ? PdfReadMode.Auto : a[2] switch { "text" => PdfReadMode.Text, "ocr" => PdfReadMode.Ocr, _ => throw new ArgumentException("Invalid PDF read mode") };
+    var text = DocumentOcr.ToText(Path.GetFullPath(a[1]), message => warning ??= message, mode);
     if (warning != null) Console.Error.WriteLine(warning);
     Console.Write(text);
     return warning != null && text.Length == 0 ? 1 : 0;
