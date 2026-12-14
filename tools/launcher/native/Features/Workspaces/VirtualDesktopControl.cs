@@ -29,6 +29,8 @@ static class VirtualDesktopControl
     }
     internal static DesktopCompatibility.Profile Profile => DesktopCompatibility.WithTrial(DesktopCompatibility.Current, DesktopCompatibility.CanTryCurrent && unknownTrial);
     internal static bool CanTryUnknown => DesktopCompatibility.CanTryCurrent;
+    internal static bool SupportsDesktopNames => Profile.SupportsDesktopNames;
+    internal static bool SupportsDesktopReorder => Profile.SupportsReorder;
     internal static bool WritesAllowed => !blocked && !savedFault && compatible == true && (Profile.Writable ||
         (DesktopCompatibility.AllowsExperimentalWrites(Profile) && experimentalWrites));
     static void SaveResult(bool fault = false, bool force = false)
@@ -99,7 +101,7 @@ static class VirtualDesktopControl
             var version = Environment.OSVersion.Version;
             int revision = DesktopCompatibility.Revision;
             return DesktopCompatibility.BelowWorkspaceMinimum(version, revision)
-                ? $"この PC は作業ワークスペースの専用デスクトップ機能に対応していません。\n最低要件: Windows 11 23H2 (OS ビルド 22631.3085、.3085 を含む)\n現在: OS ビルド {version.Build}.{(revision >= 0 ? revision.ToString() : "不明")}\nWindows の更新をご確認ください。登録内容の編集は引き続き利用できます。"
+                ? $"この PC は作業ワークスペースの専用デスクトップ機能に対応していません。\n最低要件: Windows 10 1809 (OS ビルド 17763)\n現在: OS ビルド {version.Build}.{(revision >= 0 ? revision.ToString() : "不明")}\nWindows の更新をご確認ください。登録内容の編集は引き続き利用できます。"
                 : null;
         }
     }
@@ -108,7 +110,7 @@ static class VirtualDesktopControl
         get
         {
             return WorkspaceMinimumNotice ?? ("この Windows 環境では専用の仮想デスクトップ管理を利用できません。\n" +
-                "対応候補: 23H2 (22631.3085+), 24H2 (26100), 25H2 (26200)、26H2 (26300.9550+)。26100 以上の未登録ビルドは管理画面から明示的に試験可能です。\n" +
+                "対応: Windows 10 1809以降、Windows 11 21H2以降の既知ABI。未登録の将来ビルドは管理画面から明示的に試験できます。\n" +
                 $"現在の OS ビルド: {Environment.OSVersion.Version.Build}（UBR: {DesktopCompatibility.Revision}）\n" +
                 (MeetsMinimumRequirements ? $"互換性確認: {failure}\n管理ボタンから再判定できます。異常終了後は Explorer または Win Tools の再起動が必要な場合があります。\n" : "") +
                 "登録済みワークスペースの設定とその他の Win Tools 機能は引き続き利用できます。");
@@ -132,7 +134,11 @@ static class VirtualDesktopControl
     internal static Task RenameAsync(Guid id, string name) => Task.Run(() => Rename(id, name));
     internal static Task SwitchAsync(Guid id) => Task.Run(() => Switch(id));
     internal static Task RemoveAsync(Guid id, Guid fallback) => Task.Run(() => Remove(id, fallback));
-    internal static Task ReorderAsync(Guid id, int index) => Task.Run(() => Call<bool>("reorder", id.ToString(), index.ToString()));
+    internal static Task ReorderAsync(Guid id, int index) => Task.Run(() =>
+    {
+        if (!SupportsDesktopReorder) throw new NotSupportedException("この仮想デスクトップABIでは並べ替えを利用できません。");
+        return Call<bool>("reorder", id.ToString(), index.ToString());
+    });
     internal static Task<string> NameAsync(Guid id) => Task.Run(() => Call<string>("name", id.ToString()));
     internal static Task MoveAsync(WorkspaceDesktop.Window window, Guid id) => Task.Run(() =>
     {
@@ -264,7 +270,7 @@ static class VirtualDesktopControl
         {
             // Do not silently retry a possibly completed mutating command.
             if (!EnsureCompatible()) throw new HelperFailure(UnsupportedMessage);
-            if (DesktopCompatibility.IsMutation(args[0]) && !WritesAllowed) throw new HelperFailure("変更操作は未対応または未許可です。「作業ワークスペースの管理」で試験操作を許可してください。", false, false);
+            if (DesktopCompatibility.IsMutation(args[0]) && !WritesAllowed) throw new HelperFailure("このビルドでは変更操作を利用できません。診断画面で対応状況を確認してください。", false, false);
             try
             {
                 var result = Invoke<T>(TimeoutMs, args);

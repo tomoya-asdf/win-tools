@@ -71,11 +71,11 @@ static class NativeSettings
         owner.WorkspaceAvailabilityChanged += RefreshWorkspaceControls;
         p.Disposed += (_, _) => owner.WorkspaceAvailabilityChanged -= RefreshWorkspaceControls;
         p.Controls.Add(NativeUi.Heading("ウィンドウ"));
-        Bool("FollowVirtualDesktop", "仮想デスクトップ切替時に Win Tools を移動", true);
         Number("WindowWidth","幅",1300,700,2400); Number("WindowHeight","高さ",800,460,1600);
         Choice("StartLocation","起動位置","Cursor",["Center","Cursor","Last"],["中央","マウス位置","前回位置"]);
         Bool("AlwaysOnTop","常に最前面",false); Bool("DragToMove","ドラッグで移動",true);
         Bool("CloseOnDeactivate","フォーカスを外すとトレイに隠す",false); Bool("ShowInTaskbar","タスクバーに表示",false);
+        Bool("FollowVirtualDesktop", "仮想デスクトップ切替時に Win Tools を移動", true);
         string Serialize(){var data=fields.ToDictionary(x=>x.Key,x=>x.Value());data["SchemaVersion"]=1;return Palette.Serialize(data);}
         void Save(string text){if(File.Exists(Palette.UserPath))Palette.Parse(File.ReadAllText(Palette.UserPath));Atomic(Palette.UserPath,text);}
         void RestartNotice(string message = "設定を保存しました。")

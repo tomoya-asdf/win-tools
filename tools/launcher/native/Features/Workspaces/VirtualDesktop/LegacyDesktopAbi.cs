@@ -2,31 +2,53 @@ using System.Runtime.InteropServices;
 
 namespace WinTools;
 
-// ABI declarations for legacy desktop manager layouts. Kept separate from the
-// active profile selector: adding declarations does not enable older systems.
+// ABI declarations for legacy desktop manager layouts. The compatibility
+// profile selects these interfaces only for builds with a known layout.
 static class LegacyDesktopAbi
 {
-    [ComImport, Guid("3F07F4BE-B107-441A-AF0F-39D82529072C"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    internal interface IVirtualDesktopLegacy
+    [ComImport, Guid("FF72FFDD-BE7E-43FC-9C03-AD81681E88E4"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IVirtualDesktop
     {
         [PreserveSig] int IsViewVisible(nint view);
-        [PreserveSig] int GetId(out Guid id);
-        [PreserveSig] int GetName(out nint name);
+        Guid GetId();
     }
 
-    [ComImport, Guid("53F5CA0B-158F-4124-900C-057158060B27"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    internal interface IVirtualDesktopManagerInternalLegacy
+    [ComImport, Guid("F31574D6-B682-4CDC-BD56-1827860ABEC6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IVirtualDesktopManagerInternal
     {
-        [PreserveSig] int GetCount();
-        [PreserveSig] int MoveViewToDesktop(nint view, IVirtualDesktopLegacy desktop);
-        [PreserveSig] int CanViewMoveDesktops(nint view, [MarshalAs(UnmanagedType.Bool)] out bool canMove);
-        [PreserveSig] int GetCurrentDesktop(out IVirtualDesktopLegacy desktop);
-        [PreserveSig] int GetDesktops(out nint desktops);
-        [PreserveSig] int GetAdjacentDesktop(IVirtualDesktopLegacy from, int direction, out IVirtualDesktopLegacy desktop);
-        [PreserveSig] int SwitchDesktop(IVirtualDesktopLegacy desktop);
-        [PreserveSig] int CreateDesktop(out IVirtualDesktopLegacy desktop);
-        [PreserveSig] int MoveDesktop(IVirtualDesktopLegacy desktop, int index);
-        [PreserveSig] int RemoveDesktop(IVirtualDesktopLegacy desktop, IVirtualDesktopLegacy fallback);
-        [PreserveSig] int FindDesktop(in Guid id, out IVirtualDesktopLegacy desktop);
+        int GetCount();
+        void MoveViewToDesktop(nint view, IVirtualDesktop desktop);
+        bool CanViewMoveDesktops(nint view);
+        IVirtualDesktop GetCurrentDesktop();
+        void GetDesktops(out IObjects desktops);
+        [PreserveSig] int GetAdjacentDesktop(IVirtualDesktop from, int direction, out IVirtualDesktop desktop);
+        void SwitchDesktop(IVirtualDesktop desktop);
+        IVirtualDesktop CreateDesktop();
+        void RemoveDesktop(IVirtualDesktop desktop, IVirtualDesktop fallback);
+        IVirtualDesktop FindDesktop(ref Guid id);
+    }
+
+    [ComImport, Guid("0F3A72B0-4566-487E-9A33-4ED302F6D6CE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IVirtualDesktopManagerInternalWithNames
+    {
+        int GetCount();
+        void MoveViewToDesktop(nint view, IVirtualDesktop desktop);
+        bool CanViewMoveDesktops(nint view);
+        IVirtualDesktop GetCurrentDesktop();
+        void GetDesktops(out IObjects desktops);
+        [PreserveSig] int GetAdjacentDesktop(IVirtualDesktop from, int direction, out IVirtualDesktop desktop);
+        void SwitchDesktop(IVirtualDesktop desktop);
+        IVirtualDesktop CreateDesktop();
+        void RemoveDesktop(IVirtualDesktop desktop, IVirtualDesktop fallback);
+        IVirtualDesktop FindDesktop(ref Guid id);
+        void GetDesktopSwitchIncludeExcludeViews(IVirtualDesktop desktop, out IObjects include, out IObjects exclude);
+        void SetDesktopName(IVirtualDesktop desktop, nint hstring);
+    }
+
+    [ComImport, Guid("92CA9DCD-5622-4BBA-A805-5E9F541BD8C9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IObjects
+    {
+        void GetCount(out int count);
+        void GetAt(int index, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out object value);
     }
 }

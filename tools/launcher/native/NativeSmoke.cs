@@ -47,18 +47,28 @@ static class NativeSmoke
         if (oldTool is not { IconId: null } || System.Text.Json.JsonSerializer.Deserialize<Tool>(
             System.Text.Json.JsonSerializer.Serialize(oldTool with { IconId = "star" })) is not { IconId: "star" }) return Fail();
         // Test the minimum OS requirement and isolated IPC without invoking private Explorer COM.
-        foreach (int build in new[] { 19045, 22000, 22621, 22631, 26099, 26101, 26300, 27000 })
+        foreach (int build in new[] { 10240, 14393, 15063, 17134, 19046, 21999, 22620, 22622, 22631, 26099, 26101, 26300, 27000 })
             if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, build))) return Fail();
+        foreach (int build in new[] { 17763, 18362, 19041, 19045, 22000, 22621 })
+            if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, build))) return Fail();
         foreach (int build in new[] { 26100, 26200 })
             if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, build, 1234))) return Fail();
         if (VirtualDesktopControl.IsSupportedVersion(new Version(11, 0, 26100))) return Fail();
         if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 22631, 3085))) return Fail();
         if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 22631, 3084))) return Fail();
-        if (!DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 22621), 9999) ||
-            !DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 22631), 3084) ||
-            DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 22631), 3085) ||
-            DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 22631), -1) ||
-            DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 26100), 0)) return Fail();
+        if (DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 17763), 0)) return Fail();
+        if (DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 22621), 9999)) return Fail();
+        if (!DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 22631), 3084)) return Fail();
+        if (DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 22631), 3085)) return Fail();
+        if (!DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 22631), -1)) return Fail();
+        if (DesktopCompatibility.BelowWorkspaceMinimum(new Version(10, 0, 26100), 0)) return Fail();
+        var win10 = DesktopCompatibility.Select(new Version(10, 0, 19045), 0);
+        var win10Old = DesktopCompatibility.Select(new Version(10, 0, 18362), 0);
+        if (!win10.Windows10Abi || !win10.Writable || !win10.SupportsDesktopNames || win10.SupportsReorder ||
+            win10Old.SupportsDesktopNames || !DesktopCompatibility.Select(new Version(10, 0, 22000), 0).Writable ||
+            DesktopCompatibility.Select(new Version(10, 0, 22000), 0).LegacySlots ||
+            !DesktopCompatibility.Select(new Version(10, 0, 22621), 0).Writable ||
+            DesktopCompatibility.Select(new Version(10, 0, 22621), 0).LegacySlots) return Fail();
         if (DesktopCompatibility.Select(new Version(10, 0, 26200), 1000).Writable) return Fail();
         if (!VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 26300, 9974))) return Fail();
         if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, 26300, 9549))) return Fail();

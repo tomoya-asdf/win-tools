@@ -1,6 +1,6 @@
 # win-tools
 
-Windows 10/11 x64 向けツール集（v2.11.1）。作業ワークスペースに業務別テーマと壁紙切替、Windows 10向けの任意壁紙切替を追加しました。一時保存の管理とファイル操作通知にも対応しています。対応環境と制限は[作業ワークスペース](docs/virtual-desktop.md)を参照してください。
+Windows 10/11 x64 向けツール集（v2.11.2）。Windows 10 1809以降の作業ワークスペースに対応し、Windows 11 21H2/22H2も既知ABIで利用できます。対応環境と制限は[作業ワークスペース](docs/virtual-desktop.md)を参照してください。
 
 [Releases](https://github.com/tomoya-asdf/win-tools/releases) の ZIP を展開し、直下の `WinTools.Launcher.exe` を実行します。ソースから作る場合は Windows x64 と .NET 10 SDK で `Build-WinTools.bat` を実行し、`bin/WinTools.Launcher.exe` を起動します。
 

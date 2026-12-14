@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Microsoft.Win32;
 
 namespace WinTools;
 
@@ -68,22 +69,60 @@ static class DesktopHelper
         void GetViewsByAppUserModelId([MarshalAs(UnmanagedType.LPWStr)] string id, out IObjects views);
         void GetViewForHwnd(nint window, out nint view);
     }
-    sealed class Manager(object raw, bool old, IServiceProvider shell)
+    sealed class Manager(object raw, DesktopCompatibility.Profile profile, IServiceProvider shell)
     {
+        bool win10 => profile.Windows10Abi;
+        bool old => profile.LegacySlots;
         IManager23 V23 => (IManager23)raw;
         IManager24 V24 => (IManager24)raw;
-        internal int GetCount() => old ? V23.GetCount() : V24.GetCount();
-        internal void MoveViewToDesktop(nint view, IDesktop desktop) { if (old) V23.MoveViewToDesktop(view, desktop); else V24.MoveViewToDesktop(view, desktop); }
-        internal bool CanViewMoveDesktops(nint view) => old ? V23.CanViewMoveDesktops(view) : V24.CanViewMoveDesktops(view);
-        internal IDesktop GetCurrentDesktop() => old ? V23.GetCurrentDesktop() : V24.GetCurrentDesktop();
-        internal void GetDesktops(out IObjects desktops) { if (old) V23.GetDesktops(out desktops); else V24.GetDesktops(out desktops); }
-        internal void SwitchDesktop(IDesktop desktop) { if (old) V23.SwitchDesktop(desktop); else V24.SwitchDesktop(desktop); }
-        internal IDesktop CreateDesktop() => old ? V23.CreateDesktop() : V24.CreateDesktop();
-        internal void MoveDesktop(IDesktop desktop, int index) { if (old) V23.MoveDesktop(desktop, index); else V24.MoveDesktop(desktop, index); }
-        internal void RemoveDesktop(IDesktop desktop, IDesktop fallback) { if (old) V23.RemoveDesktop(desktop, fallback); else V24.RemoveDesktop(desktop, fallback); }
-        internal IDesktop FindDesktop(ref Guid id) => old ? V23.FindDesktop(ref id) : V24.FindDesktop(ref id);
-        internal void SetDesktopName(IDesktop desktop, nint hstring) { if (old) V23.SetDesktopName(desktop, hstring); else V24.SetDesktopName(desktop, hstring); }
-        internal void MoveWindow(nint window, IDesktop desktop)
+        LegacyDesktopAbi.IVirtualDesktopManagerInternal V10 => (LegacyDesktopAbi.IVirtualDesktopManagerInternal)raw;
+        internal int GetCount() => win10 ? V10.GetCount() : old ? V23.GetCount() : V24.GetCount();
+        internal void MoveViewToDesktop(nint view, object desktop)
+        { if (win10) V10.MoveViewToDesktop(view, (LegacyDesktopAbi.IVirtualDesktop)desktop); else if (old) V23.MoveViewToDesktop(view, (IDesktop)desktop); else V24.MoveViewToDesktop(view, (IDesktop)desktop); }
+        internal bool CanViewMoveDesktops(nint view) => win10 ? V10.CanViewMoveDesktops(view) : old ? V23.CanViewMoveDesktops(view) : V24.CanViewMoveDesktops(view);
+        internal object GetCurrentDesktop() => win10 ? V10.GetCurrentDesktop() : old ? V23.GetCurrentDesktop() : V24.GetCurrentDesktop();
+        internal Guid DesktopId(object desktop) => win10 ? ((LegacyDesktopAbi.IVirtualDesktop)desktop).GetId() : ((IDesktop)desktop).GetId();
+        internal Guid DesktopInterfaceId => win10 ? typeof(LegacyDesktopAbi.IVirtualDesktop).GUID : typeof(IDesktop).GUID;
+        internal void GetDesktops(out IObjects desktops)
+        {
+            if (win10) { V10.GetDesktops(out var values); desktops = (IObjects)values; }
+            else if (old) V23.GetDesktops(out desktops); else V24.GetDesktops(out desktops);
+        }
+        internal void SwitchDesktop(object desktop) { if (win10) V10.SwitchDesktop((LegacyDesktopAbi.IVirtualDesktop)desktop); else if (old) V23.SwitchDesktop((IDesktop)desktop); else V24.SwitchDesktop((IDesktop)desktop); }
+        internal object CreateDesktop() => win10 ? V10.CreateDesktop() : old ? V23.CreateDesktop() : V24.CreateDesktop();
+        internal void MoveDesktop(object desktop, int index)
+        { if (win10) throw new NotSupportedException("このWindows 10 ABIではデスクトップの並べ替えを利用できません。"); else if (old) V23.MoveDesktop((IDesktop)desktop, index); else V24.MoveDesktop((IDesktop)desktop, index); }
+        internal void RemoveDesktop(object desktop, object fallback)
+        { if (win10) V10.RemoveDesktop((LegacyDesktopAbi.IVirtualDesktop)desktop, (LegacyDesktopAbi.IVirtualDesktop)fallback); else if (old) V23.RemoveDesktop((IDesktop)desktop, (IDesktop)fallback); else V24.RemoveDesktop((IDesktop)desktop, (IDesktop)fallback); }
+        internal object FindDesktop(ref Guid id) => win10 ? V10.FindDesktop(ref id) : old ? V23.FindDesktop(ref id) : V24.FindDesktop(ref id);
+        internal string DesktopName(object desktop)
+        {
+            if (!win10) return ((IDesktop)desktop).GetName(out var name) < 0 || name == 0 ? "" : ReadHString(name);
+            var id = DesktopId(desktop);
+            string? value = Registry.GetValue($@"HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops\Desktops\{{{id}}}", "Name", null) as string;
+            if (!string.IsNullOrWhiteSpace(value)) return value;
+            var ids = DesktopIds(); return $"Desktop {Array.IndexOf(ids, id) + 1}";
+        }
+        Guid[] DesktopIds()
+        {
+            GetDesktops(out var array);
+            try { array.GetCount(out int count); var ids = new Guid[count]; var iid = DesktopInterfaceId; for (int i = 0; i < count; i++) { array.GetAt(i, ref iid, out var item); try { ids[i] = DesktopId(item); } finally { Release(item); } } return ids; }
+            finally { Release(array); }
+        }
+        internal void SetDesktopName(object desktop, nint hstring)
+        {
+            if (win10)
+            {
+                if (!profile.SupportsDesktopNames) throw new NotSupportedException("このWindows 10ビルドではデスクトップ名の変更を利用できません。");
+                var service = new Guid("C5E0CDCA-7B6E-41B2-9FC4-D93975CC467B");
+                var iid = typeof(LegacyDesktopAbi.IVirtualDesktopManagerInternalWithNames).GUID;
+                object extended = shell.QueryService(ref service, ref iid);
+                try { ((LegacyDesktopAbi.IVirtualDesktopManagerInternalWithNames)extended).SetDesktopName((LegacyDesktopAbi.IVirtualDesktop)desktop, hstring); }
+                finally { Release(extended); }
+            }
+            else if (old) V23.SetDesktopName((IDesktop)desktop, hstring); else V24.SetDesktopName((IDesktop)desktop, hstring);
+        }
+        internal void MoveWindow(nint window, object desktop)
         {
             var iid = typeof(IViews).GUID; var service = iid;
             var views = (IViews)shell.QueryService(ref service, ref iid);
@@ -105,6 +144,11 @@ static class DesktopHelper
     static extern int WindowsCreateString(string source, uint length, out nint value);
     [DllImport("combase.dll", ExactSpelling = true)] static extern int WindowsDeleteString(nint value);
     static void Release(object obj) => Marshal.ReleaseComObject(obj);
+    static string ReadHString(nint value)
+    {
+        try { return Marshal.PtrToStringUni(WindowsGetStringRawBuffer(value, out var length), checked((int)length)) ?? ""; }
+        finally { WindowsDeleteString(value); }
+    }
     static T Use<T>(Func<Manager,T> action)
     {
         var profile = DesktopCompatibility.ForHelper;
@@ -113,13 +157,13 @@ static class DesktopHelper
         try
         {
             var service = new Guid("C5E0CDCA-7B6E-41B2-9FC4-D93975CC467B");
-            var iid = typeof(IManager24).GUID;
+            var iid = profile.Windows10Abi ? typeof(LegacyDesktopAbi.IVirtualDesktopManagerInternal).GUID : typeof(IManager24).GUID;
             var raw = shell.QueryService(ref service, ref iid);
-            try { return action(new Manager(raw, profile.LegacySlots, shell)); } finally { Release(raw); }
+            try { return action(new Manager(raw, profile, shell)); } finally { Release(raw); }
         }
         finally { Release(shell); }
     }
-    static T WithDesktop<T>(Manager manager, Guid id, Func<IDesktop,T> action)
+    static T WithDesktop<T>(Manager manager, Guid id, Func<object,T> action)
     {
         // On unregistered builds avoid the late FindDesktop slot; enumerate via the
         // same early slots checked by the explicit trial instead.
@@ -130,11 +174,11 @@ static class DesktopHelper
             {
                 array.GetCount(out int count);
                 if (count is < 1 or > 10000) throw new InvalidOperationException("Invalid desktop count.");
-                var iid = typeof(IDesktop).GUID;
+                var iid = manager.DesktopInterfaceId;
                 for (int i = 0; i < count; i++)
                 {
                     array.GetAt(i, ref iid, out var item);
-                    try { var candidate = (IDesktop)item; if (candidate.GetId() == id) return action(candidate); }
+                    try { if (manager.DesktopId(item) == id) return action(item); }
                     finally { Release(item); }
                 }
                 throw new InvalidOperationException("Desktop not found.");
@@ -147,7 +191,7 @@ static class DesktopHelper
     static Guid Current(Manager manager)
     {
         var current = manager.GetCurrentDesktop();
-        try { return current.GetId(); } finally { Release(current); }
+        try { return manager.DesktopId(current); } finally { Release(current); }
     }
     static Guid[] List(Manager manager)
     {
@@ -156,11 +200,11 @@ static class DesktopHelper
         {
             array.GetCount(out int count);
             if (count is < 1 or > 10000) throw new InvalidOperationException("仮想デスクトップ数が不正です。");
-            var ids = new Guid[count]; var iid = typeof(IDesktop).GUID;
+            var ids = new Guid[count]; var iid = manager.DesktopInterfaceId;
             for (int i=0; i<count; i++)
             {
                 array.GetAt(i, ref iid, out var item);
-                try { ids[i] = ((IDesktop)item).GetId(); } finally { Release(item); }
+                try { ids[i] = manager.DesktopId(item); } finally { Release(item); }
             }
             return ids;
         }
@@ -168,7 +212,7 @@ static class DesktopHelper
     }
     static Guid Current() => Use(Current);
     static Guid[] List() => Use(List);
-    static void Name(Manager manager, IDesktop desktop, string name)
+    static void Name(Manager manager, object desktop, string name)
     {
         Marshal.ThrowExceptionForHR(WindowsCreateString(name, (uint)name.Length, out var value));
         try { manager.SetDesktopName(desktop, value); } finally { WindowsDeleteString(value); }
@@ -177,7 +221,7 @@ static class DesktopHelper
     static Guid Create() => Use(m =>
     {
         var desktop = m.CreateDesktop();
-        try { return desktop.GetId(); } finally { Release(desktop); }
+        try { return m.DesktopId(desktop); } finally { Release(desktop); }
     });
     static void Reorder(Guid id, int index) => Use(m =>
     {
@@ -210,7 +254,7 @@ static class DesktopHelper
         if (!DesktopCompatibility.CanTryCurrent)
             foreach (var id in ids) WithDesktop(m, id, d =>
             {
-                if (d.GetId() != id) throw new InvalidOperationException("仮想デスクトップ ID が一致しません。");
+                if (m.DesktopId(d) != id) throw new InvalidOperationException("仮想デスクトップ ID が一致しません。");
                 return true;
             });
         return true;
@@ -218,9 +262,7 @@ static class DesktopHelper
     [DllImport("combase.dll", ExactSpelling = true)] static extern nint WindowsGetStringRawBuffer(nint value, out uint length);
     static string ReadName(Guid id) => Use(m => WithDesktop(m, id, d =>
     {
-        Marshal.ThrowExceptionForHR(d.GetName(out var name));
-        try { return name == 0 ? "" : Marshal.PtrToStringUni(WindowsGetStringRawBuffer(name, out var length), checked((int)length)) ?? ""; }
-        finally { if (name != 0) WindowsDeleteString(name); }
+        return m.DesktopName(d);
     }));
     static object ReorderResult(Guid id, int index) { Reorder(id, index); return true; }
     static object MoveResult(Guid id, nint hwnd, uint pid, long started) { MoveWindow(id, hwnd, pid, started); return true; }

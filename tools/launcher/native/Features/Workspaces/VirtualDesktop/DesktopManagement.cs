@@ -55,7 +55,7 @@ static class DesktopManagement
             var button = Launcher.Button(title, () => _ = Run(action)); panel.Controls.Add(button); if (write) mutation.Add(button);
         }
         bool Confirm(string message) => MessageBox.Show(dialog, message, dialog.Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
-        actions.Controls.Add(name);
+        if (VirtualDesktopControl.SupportsDesktopNames) actions.Controls.Add(name);
         Add(actions, "再取得", Refresh);
         Add(actions, "再判定", async () => { await VirtualDesktopControl.EnsureAsync(true); await Refresh(); });
         if (VirtualDesktopControl.CanTryUnknown)
@@ -65,7 +65,7 @@ static class DesktopManagement
                 if (!await Task.Run(VirtualDesktopControl.EnableUnknownTrial)) throw new InvalidOperationException("読み取りの互換性を確認できません。診断を確認してください。");
                 await Refresh();
             });
-        Add(actions, "作成", async () => { var id = await VirtualDesktopControl.CreateAsync(); if (!string.IsNullOrWhiteSpace(name.Text)) await VirtualDesktopControl.RenameAsync(id, name.Text.Trim()); await Refresh(); }, true);
+        Add(actions, "作成", async () => { var id = await VirtualDesktopControl.CreateAsync(); if (VirtualDesktopControl.SupportsDesktopNames && !string.IsNullOrWhiteSpace(name.Text)) await VirtualDesktopControl.RenameAsync(id, name.Text.Trim()); await Refresh(); }, true);
         Add(actions, "切替", async () =>
         {
             var id = Selected().Id;
@@ -73,9 +73,13 @@ static class DesktopManagement
             // The modal belongs to the old desktop. Close it instead of leaving the owner blocked behind it.
             busy = false; dialog.DialogResult = DialogResult.OK; dialog.Close();
         }, true);
-        Add(actions, "名称変更", async () => { if (string.IsNullOrWhiteSpace(name.Text)) throw new ArgumentException("名前を入力してください。"); await VirtualDesktopControl.RenameAsync(Selected().Id, name.Text.Trim()); await Refresh(); }, true);
-        Add(actions, "←", async () => { var d = Selected(); if (d.Index > 0) await VirtualDesktopControl.ReorderAsync(d.Id, d.Index - 1); await Refresh(); }, true);
-        Add(actions, "→", async () => { var d = Selected(); if (d.Index + 1 < desktops.Items.Count) await VirtualDesktopControl.ReorderAsync(d.Id, d.Index + 1); await Refresh(); }, true);
+        if (VirtualDesktopControl.SupportsDesktopNames)
+            Add(actions, "名称変更", async () => { if (string.IsNullOrWhiteSpace(name.Text)) throw new ArgumentException("名前を入力してください。"); await VirtualDesktopControl.RenameAsync(Selected().Id, name.Text.Trim()); await Refresh(); }, true);
+        if (VirtualDesktopControl.SupportsDesktopReorder)
+        {
+            Add(actions, "←", async () => { var d = Selected(); if (d.Index > 0) await VirtualDesktopControl.ReorderAsync(d.Id, d.Index - 1); await Refresh(); }, true);
+            Add(actions, "→", async () => { var d = Selected(); if (d.Index + 1 < desktops.Items.Count) await VirtualDesktopControl.ReorderAsync(d.Id, d.Index + 1); await Refresh(); }, true);
+        }
         Add(actions, "削除", async () => { var d = Selected(); if (Workspaces.ReadDesktops().Values.Any(b => b.Desktop == d.Id)) throw new InvalidOperationException("関連するワークスペースから終了してください。"); if (desktops.Items.Count > 1 && Confirm("選択したデスクトップを削除します。ウィンドウは別のデスクトップへ移ります。")) { await VirtualDesktopControl.RemoveAsync(d.Id, Guid.Empty); await Refresh(); } }, true);
         var showAll = new CheckBox { Text = "全ウィンドウ", AutoSize = true }; showAll.CheckedChanged += (_, _) => { allWindows = showAll.Checked; if (!busy) RefreshWindows(); }; windowActions.Controls.Add(showAll);
         Add(windowActions, "選択デスクトップへ移動", async () => { if (windows.SelectedItem is not WorkspaceDesktop.Window w) throw new InvalidOperationException("ウィンドウを選択してください。"); var d = Selected(); if (Confirm("選択したウィンドウを移動しますか？")) { await VirtualDesktopControl.MoveAsync(w, d.Id); await Refresh(); } }, true);
