@@ -56,7 +56,31 @@ static class Program {
  static string[] Roots(Settings c)=>c.fileRoots.Concat(GrepRoots(c)).Distinct(CI).ToArray();
  static void State(SqliteConnection db,string root,string status)=>Exec(db,"INSERT OR REPLACE INTO states VALUES($p0,$p1,$p2)",root,Now(),status);
  static bool Inside(string path,string root)=>CI.Equals(path,root)||path.StartsWith(Path.TrimEndingDirectorySeparator(root)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
- static IEnumerable<FileSystemInfo> Walk(string root,Settings c){var stack=new Stack<DirectoryInfo>();stack.Push(new DirectoryInfo(root));while(stack.Count>0){foreach(var f in stack.Pop().EnumerateFileSystemInfos("*",new EnumerationOptions { RecurseSubdirectories=false, IgnoreInaccessible=false, AttributesToSkip=0, BufferSize=65536 })){if(c.excludeDirectories.Contains(f.Name,CI)||Inside(f.FullName,BaseDir)||(f.Attributes&FileAttributes.ReparsePoint)!=0)continue;yield return f;if(f is DirectoryInfo d)stack.Push(d);}}}
+ static IEnumerable<FileSystemInfo> Walk(string root,Settings c,ICollection<string>? inaccessible=null)
+ {
+  var stack=new Stack<DirectoryInfo>(); stack.Push(new DirectoryInfo(root));
+  while(stack.Count>0)
+  {
+   var directory=stack.Pop(); IEnumerator<FileSystemInfo>? iterator;
+   try { iterator=directory.EnumerateFileSystemInfos("*",new EnumerationOptions { RecurseSubdirectories=false, IgnoreInaccessible=false, AttributesToSkip=0, BufferSize=65536 }).GetEnumerator(); }
+   catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { inaccessible?.Add(directory.FullName); continue; }
+   using(iterator)
+   {
+    while(true)
+    {
+     FileSystemInfo item;
+     try { if(!iterator.MoveNext()) break; item=iterator.Current; }
+     catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { inaccessible?.Add(directory.FullName); break; }
+     bool skip;
+     try { skip=c.excludeDirectories.Contains(item.Name,CI)||Inside(item.FullName,BaseDir)||(item.Attributes&FileAttributes.ReparsePoint)!=0; }
+     catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { inaccessible?.Add(item.FullName); continue; }
+     if(skip) continue;
+     yield return item;
+     if(item is DirectoryInfo child) stack.Push(child);
+    }
+   }
+  }
+ }
  sealed record Entry(long Id,long Size,long Modified,long Extracted,string Error,long IsDir);
  static (bool Eligible, bool Ready, bool Changed) IndexEntry(SqliteConnection db, Settings c, string root, FileSystemInfo item, long generation, bool grep)
  {
@@ -119,12 +143,12 @@ static class Program {
  }
 
  static void Scan(SqliteConnection db,Settings c){var roots=Roots(c);var grep=GrepRoots(c);var progress=new ScanProgress(BaseDir,roots,c.fileRoots,grep);foreach(var r in Rows(db,"SELECT root FROM states UNION SELECT DISTINCT root FROM files")){var root=(string)r["root"]!;if(!roots.Contains(root,CI)){Exec(db,"DELETE FROM files WHERE root=$p0",root);Exec(db,"DELETE FROM states WHERE root=$p0",root);}else if(!grep.Contains(root,CI)){Exec(db,"DELETE FROM chunks WHERE file_id IN (SELECT id FROM files WHERE root=$p0)",root);Exec(db,"UPDATE files SET extracted=0 WHERE root=$p0",root);}}
- foreach(var root in roots){long gen=DateTime.UtcNow.Ticks;long count=0;var batch=System.Diagnostics.Stopwatch.StartNew();var current=progress.For(root);current.State="Scanning";progress.Publish(true);State(db,root,"Scanning: 0");bool tx=false;try{Exec(db,"BEGIN IMMEDIATE");tx=true;foreach(var f in Walk(root,c)){   var result = IndexEntry(db,c,root,f,gen,grep.Contains(root,CI));
+ foreach(var root in roots){long gen=DateTime.UtcNow.Ticks;long count=0;var inaccessible=new HashSet<string>(CI);var batch=System.Diagnostics.Stopwatch.StartNew();var current=progress.For(root);current.State="Scanning";progress.Publish(true);State(db,root,"Scanning: 0");bool tx=false;try{Exec(db,"BEGIN IMMEDIATE");tx=true;foreach(var f in Walk(root,c,inaccessible)){   var result = IndexEntry(db,c,root,f,gen,grep.Contains(root,CI));
    if(result.Eligible){current.Eligible++;if(result.Ready)current.GrepReady++;else current.GrepFailed++;}
  current.Processed=++count;progress.Publish();
  if(count%c.scanBatchSize==0||batch.ElapsedMilliseconds>=2000){batch.Restart();Exec(db,"COMMIT");tx=false;current.Committed=count;progress.Publish(true);State(db,root,$"Scanning: {count}");if(IndexStorage.Bytes(BaseDir)>=c.maxCacheMB*1048576L)throw new IOException("Cache soft limit reached");Exec(db,"BEGIN IMMEDIATE");tx=true;}if(result.Changed&&c.scanDelayMs>0)Thread.Sleep(c.scanDelayMs);}
  if(IndexStorage.Bytes(BaseDir)>=c.maxCacheMB*1048576L)throw new IOException("Cache soft limit reached");
- Exec(db,"DELETE FROM files WHERE root=$p0 AND seen<>$p1",root,gen);Exec(db,"COMMIT");tx=false;current.Committed=count;State(db,root,$"Ready: {count}; extraction errors: {Rows(db,"SELECT count(*) n FROM files WHERE root=$p0 AND error<>''",root)[0]["n"]}");current.State="Ready";}catch(Exception e){if(tx)Exec(db,"ROLLBACK");State(db,root,"Incomplete: "+e.Message);current.State="Incomplete";current.Error=e.Message;}progress.Publish(true);}
+ foreach(var path in inaccessible){string prefix=Path.TrimEndingDirectorySeparator(path)+Path.DirectorySeparatorChar;Exec(db,"UPDATE files SET seen=$p0 WHERE root=$p1 AND (path=$p2 OR substr(path,1,length($p3))=$p3)",gen,root,path,prefix);}Exec(db,"DELETE FROM files WHERE root=$p0 AND seen<>$p1",root,gen);Exec(db,"COMMIT");tx=false;current.Committed=count;current.Error=inaccessible.Count==0?null:$"アクセス不能フォルダをスキップ: {inaccessible.Count} 件";State(db,root,$"Ready: {count}; inaccessible folders: {inaccessible.Count}; extraction errors: {Rows(db,"SELECT count(*) n FROM files WHERE root=$p0 AND error<>''",root)[0]["n"]}");current.State="Ready";}catch(Exception e){if(tx)Exec(db,"ROLLBACK");State(db,root,"Incomplete: "+e.Message);current.State="Incomplete";current.Error=e.Message;}progress.Publish(true);}
  progress.Publish(true,finished:true);Exec(db,"PRAGMA wal_checkpoint(PASSIVE)");}
  static object Query(SqliteConnection db,Settings c,Request r,bool summary=true){if(r.mode is not ("files" or "grep"))throw new InvalidDataException("Invalid mode");bool grep=r.mode=="grep";var roots=grep?GrepRoots(c):c.fileRoots;var args=new List<object?>();string Arg(object? o){args.Add(o);return "$p"+(args.Count-1);}var where=new List<string>();where.Add(roots.Length==0?"0":"f.root IN ("+string.Join(",",roots.Select(x=>Arg(x)))+")");
  if(!string.IsNullOrWhiteSpace(r.source))where.Add("f.root="+Arg(r.source));if(!string.IsNullOrWhiteSpace(r.path))where.Add("instr(lower(f.path),lower("+Arg(r.path)+"))>0");if(!string.IsNullOrWhiteSpace(r.extension))where.Add("f.ext="+Arg("."+r.extension.TrimStart('.').ToLowerInvariant()));if(r.kind=="file")where.Add("f.is_dir=0");if(r.kind=="folder")where.Add("f.is_dir=1");if(r.minBytes.HasValue)where.Add("f.size>="+Arg(r.minBytes));if(r.maxBytes.HasValue)where.Add("f.size<="+Arg(r.maxBytes));if(r.modifiedAfter.HasValue)where.Add("f.mtime>="+Arg(r.modifiedAfter.Value*1_000_000_000L));if(r.modifiedBefore.HasValue)where.Add("f.mtime<"+Arg(r.modifiedBefore.Value*1_000_000_000L));

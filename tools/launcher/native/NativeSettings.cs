@@ -71,6 +71,7 @@ static class NativeSettings
         owner.WorkspaceAvailabilityChanged += RefreshWorkspaceControls;
         p.Disposed += (_, _) => owner.WorkspaceAvailabilityChanged -= RefreshWorkspaceControls;
         p.Controls.Add(NativeUi.Heading("ウィンドウ"));
+        Bool("FollowVirtualDesktop", "仮想デスクトップ切替時に Win Tools を移動", true);
         Number("WindowWidth","幅",1300,700,2400); Number("WindowHeight","高さ",800,460,1600);
         Choice("StartLocation","起動位置","Cursor",["Center","Cursor","Last"],["中央","マウス位置","前回位置"]);
         Bool("AlwaysOnTop","常に最前面",false); Bool("DragToMove","ドラッグで移動",true);
@@ -100,7 +101,6 @@ static class NativeSettings
         Action(transferActions,"JSON に書き出す",()=>{using var d=new SaveFileDialog{Filter="JSON|*.json",FileName="WinToolsPalette.json"};if(d.ShowDialog(owner)==DialogResult.OK){var text=Serialize();if(string.Equals(d.FileName,Palette.UserPath,StringComparison.OrdinalIgnoreCase)){Save(text);RestartNotice();}else Atomic(d.FileName,text);}});
         Action(transferActions,"設定を読み込む",()=>{using var d=new OpenFileDialog{Filter="設定ファイル|*.json;*.psd1"};if(d.ShowDialog(owner)!=DialogResult.OK)return;var text=File.ReadAllText(d.FileName);var data=Path.GetExtension(d.FileName).Equals(".psd1",StringComparison.OrdinalIgnoreCase)?Palette.ParseLegacy(text):Palette.Parse(text);Save(Palette.Serialize(data));RestartNotice();});
         Action(transferActions,"設定フォルダを開く",()=>{Directory.CreateDirectory(Program.UserDir);Program.Open(Program.UserDir);});
-        Action(transferActions,"独自ツールのフォルダを開く",()=>{Directory.CreateDirectory(Program.UserTools);Program.Open(Program.UserTools);});
         p.Controls.Add(NativeUi.Heading("検索インデックス"));p.Controls.Add(NativeUi.Description("検索対象の設定とインデックスの更新"));AddIndexProgress(owner,p);var searchActions=NativeUi.ActionRow(p);Action(searchActions,"検索元・設定",()=>SearchConfig(owner));Action(searchActions,"今すぐ更新",RequestSearchRefresh);p.Controls.Add(NativeUi.Description("バックグラウンド自動更新"));var scheduleActions=NativeUi.ActionRow(p);Action(scheduleActions,"自動更新を登録",RegisterIndexer);Action(scheduleActions,"自動更新を解除",()=>{try{TaskCommand("/End","/TN",TaskName);}catch{}TaskCommand("/Delete","/TN",TaskName,"/F");});p.Controls.Add(NativeUi.Description("キャッシュの管理（自動更新を停止してから実行）"));var cacheActions=NativeUi.ActionRow(p);Action(cacheActions,"キャッシュ消去",()=>{if(MessageBox.Show(owner,"自動更新を停止してからキャッシュを消去してください。実行しますか？","Win Tools",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;using var process=SearchProcess("purge");process.WaitForExit();if(process.ExitCode!=0)throw new IOException("キャッシュ消去に失敗しました。インデクサーを停止してください。");});
         p.Controls.Add(NativeUi.Heading("その他"));
         var exitActions = NativeUi.ActionRow(p);

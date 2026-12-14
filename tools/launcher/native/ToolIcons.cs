@@ -19,7 +19,15 @@ static class ToolIcons
         new("log", "ログ", "\uE9D9"), new("copy", "コピー", "\uE8C8"),
         new("delete", "削除", "\uE74D"), new("watch", "監視", "\uE7F4"),
         new("image", "画像", "\uEB9F"), new("star", "お気に入り", "\uE734"),
-        new("workspace", "ワークスペース", "\uE7C4")
+        new("workspace", "ワークスペース", "\uE7C4"),
+        new("mono-window", "白黒・ウィンドウ", "\uE737"),
+        new("mono-search", "白黒・検索", "\uE721"),
+        new("mono-grid", "白黒・グリッド", "\uE80A"),
+        new("mono-code", "白黒・コード", "\uE943"),
+        new("mono-cloud", "白黒・クラウド", "\uE753"),
+        new("mono-shield", "白黒・セキュリティ", "\uE72E"),
+        new("mono-settings", "白黒・設定", "\uE713"),
+        new("mono-bolt", "白黒・クイック起動", "\uE945")
     ];
     static readonly Dictionary<string, Preset> ById = Presets.ToDictionary(p => p.Id, StringComparer.Ordinal);
     static string DirectoryPath => Path.Combine(Program.UserDir, "Icons");

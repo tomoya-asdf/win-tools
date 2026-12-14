@@ -80,6 +80,22 @@ static class Resident
             if (!SetForegroundWindow(active.Handle)) FlashWindow(active.Handle, true);
         }
         using var commandPalette = new CommandPalette(form);
+        bool followVirtualDesktop = new Palette().Bool("FollowVirtualDesktop", true);
+        using var desktopFollowTimer = new System.Windows.Forms.Timer { Interval = 500 };
+        desktopFollowTimer.Tick += (_, _) =>
+        {
+            if (!followVirtualDesktop) return;
+            try
+            {
+                var current = WorkspaceDesktop.Current();
+                foreach (var window in new Form[] { form, commandPalette })
+                    if (window.IsHandleCreated && WorkspaceDesktop.TryId(window.Handle, out var desktop) && desktop != current)
+                        WorkspaceDesktop.MoveOwnWindow(window.Handle, current);
+            }
+            catch (Exception e) when (e is InvalidOperationException or COMException or InvalidCastException)
+            { Trace.WriteLine("仮想デスクトップ追従: " + e.Message); }
+        };
+        desktopFollowTimer.Start();
         async void ShowPalette()
         {
             if(!form.CanOpenPalette)return;
