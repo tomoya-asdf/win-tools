@@ -15,7 +15,7 @@ static class Workspaces
         if(binding==null) map.Remove(workspace); else map[workspace]=binding;
         NativeSettings.Atomic(DesktopStore,JsonSerializer.Serialize(map));
     }
-    internal sealed record Workspace(Guid Id, string Name, string[] Targets, Dictionary<string, WorkspaceDesktop.Placement>? Layout = null, string? Memo = null);
+    internal sealed record Workspace(Guid Id, string Name, string[] Targets, Dictionary<string, WorkspaceDesktop.Placement>? Layout = null, string? Memo = null, Dictionary<string, string>? TargetIcons = null);
     internal static List<Workspace> Read() => File.Exists(Store)
         ? JsonSerializer.Deserialize<List<Workspace>>(File.ReadAllText(Store), Program.Json) ?? []
         : [];
@@ -34,7 +34,8 @@ static class Workspaces
     {
         Targets = targets,
         Layout = current.Layout?.Where(pair => targets.Contains(pair.Key, StringComparer.Ordinal))
-            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal),
+        TargetIcons = WorkspaceTargets.RetainIcons(targets, current.TargetIcons)
     };
     internal static IEnumerable<Tool> Catalog() => Catalog(Read());
     internal static IEnumerable<Tool> Catalog(IEnumerable<Workspace> workspaces)
@@ -134,6 +135,7 @@ static class Workspaces
         var editActions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         Guid? editing = null;
         bool refreshing = false;
+        Dictionary<string, string>? targetIcons = null;
         Button memoButton = null!;
 
         void Edit(Workspace? entry)
@@ -142,6 +144,7 @@ static class Workspaces
             memoButton.Enabled = editing.HasValue;
             name.Text = entry?.Name ?? "";
             targets.Lines = entry?.Targets ?? [];
+            targetIcons = entry?.TargetIcons;
         }
         void Refresh(Guid? id)
         {
@@ -190,6 +193,10 @@ static class Workspaces
             status.Text = "削除しました。";
         }));
         WorkspaceTargets.AddButtons(dialog, editActions, targets, ActionButton);
+        editActions.Controls.Add(ActionButton("項目のアイコンを設定…", () =>
+        {
+            if (WorkspaceTargets.EditIcons(dialog, targets.Lines, targetIcons, owner.DarkTheme, out var next)) targetIcons = next;
+        }));
         editActions.Controls.Add(AsyncButton("保存", async () =>
         {
             var title = name.Text.Trim();
@@ -199,7 +206,7 @@ static class Workspaces
             if (await WorkspaceCard.IsOpen(id)) throw new InvalidOperationException("編集するには先にワークスペースを終了してください。");
             var current = Read();
             var previous = current.Find(item => item.Id == id);
-            var entry = previous == null ? new Workspace(id, title, paths) : WithTargets(previous with { Name = title }, paths);
+            var entry = WithTargets((previous ?? new Workspace(id, title, paths)) with { Name = title, TargetIcons = targetIcons }, paths);
             var updated = current.Where(item => item.Id != id).Append(entry).ToList();
             Save(updated, id);
             dialog.Close();

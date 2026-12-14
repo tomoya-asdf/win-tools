@@ -16,15 +16,15 @@ sealed class CommandPalette : Form
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     internal CommandPalette(Launcher owner)
     {
-        this.owner=owner;Text="Win Tools | コマンドパレット";Font=owner.Font;Icon=Program.AppIcon.Value;
-        ShowInTaskbar=false;TopMost=true;FormBorderStyle=FormBorderStyle.FixedToolWindow;StartPosition=FormStartPosition.Manual;
+        this.owner=owner;Text="Win Tools | コマンドパレット";Icon=Program.AppIcon.Value;AutoScaleMode=AutoScaleMode.Font;
+        ShowInTaskbar=false;TopMost=true;FormBorderStyle=FormBorderStyle.None;ControlBox=false;StartPosition=FormStartPosition.Manual;
         ClientSize=new Size(680,290);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=3};
         layout.RowStyles.Add(new(SizeType.AutoSize));layout.RowStyles.Add(new(SizeType.Percent,100));layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.Controls.Add(input,0,0);layout.Controls.Add(matches,0,1);layout.Controls.Add(hint,0,2);Controls.Add(layout);
         input.TextChanged+=(_,_)=>Filter();matches.DoubleClick+=(_,_)=>_=Execute();
         FormClosing+=(_,e)=>{if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
-        NativeUi.Apply(this,new Palette().Dark);
+        owner.StyleCommandPalette(this);
     }
     internal async Task Reveal()
     {

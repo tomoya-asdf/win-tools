@@ -150,5 +150,76 @@ static class NativeSettings
         try{using(var writer=new StreamWriter(path,false,Encoding.Unicode))xml.Save(writer);TaskCommand("/Create","/TN",TaskName,"/XML",path,"/F");TaskCommand("/Run","/TN",TaskName);}finally{File.Delete(path);}
     }
     internal static void SearchConfig(Launcher owner){var path=Path.Combine(Data,"SearchSettings.json");var cfg=File.Exists(path)?JsonNode.Parse(File.ReadAllText(path))!.AsObject():new JsonObject();using var d=new Form{Text="検索設定",Size=new Size(650,700),StartPosition=FormStartPosition.CenterParent};var p=Panel(d);p.Controls.Add(NativeUi.Description("保存済み検索元の進捗（編集中の内容は保存後に反映）"));AddIndexProgress(owner,p);string Roots(string k)=>cfg[k] is JsonArray a?string.Join(Environment.NewLine,a.Select(x=>x!.GetValue<string>())):"";var files=Field(p,"ファイル検索対象（1行1フォルダ）",Roots("fileRoots"),true);var grep=Field(p,"Grep検索対象（1行1フォルダ）",Roots("grepRoots"),true);var consent=new CheckBox{Text="本文のローカル保存を許可（インデックス暗号化）",AutoSize=true,Checked=(bool?)cfg["allowContentCache"]??false};p.Controls.Add(consent);Label(p,"許可されたデータのみ登録してください。権限変更後もキャッシュが残る場合があります。");var watch=new CheckBox{Text="変更通知による更新",AutoSize=true,Checked=(bool?)cfg["watchChanges"]??true};p.Controls.Add(watch);var daily=new CheckBox{Text="毎日指定時刻に両検索を再照合",AutoSize=true,Checked=cfg["dailyRefreshTime"]!=null};p.Controls.Add(daily);var time=new DateTimePicker{Format=DateTimePickerFormat.Custom,CustomFormat="HH:mm",ShowUpDown=true,Width=130};if(TimeOnly.TryParseExact((string?)cfg["dailyRefreshTime"],"HH:mm",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out var savedTime))time.Value=DateTime.Today.Add(savedTime.ToTimeSpan());else time.Value=DateTime.Today.AddHours(3);time.Enabled=daily.Checked;daily.CheckedChanged+=(_,_)=>time.Enabled=daily.Checked;p.Controls.Add(time);Label(p,"定時更新には設定タブの「自動更新を登録」が必要です。ログオン中のローカル時刻で実行します。");var nums=new Dictionary<string,NumericUpDown>();foreach(var (k,l,v,min,max) in new[]{("intervalMinutes","更新間隔（分）",60,1,1440),("maxFileMB","最大文書サイズ MB",50,1,200),("maxCacheMB","キャッシュ目安上限 MB",5120,64,1000000),("scanDelayMs","走査待機 ms",0,0,1000),("scanBatchSize","走査バッチ件数",1000,100,10000),("maxResults","最大結果件数",1000,1,10000)}){Label(p,l);var n=new WheelSafeNumber{Minimum=min,Maximum=max,Value=Math.Clamp((int?)cfg[k]??v,min,max)};nums[k]=n;p.Controls.Add(n);}Action(p,"保存",()=>{JsonArray Parse(TextBox t){var a=new JsonArray();foreach(var s in t.Lines.Select(x=>x.Trim()).Where(x=>x.Length>0).Distinct(StringComparer.OrdinalIgnoreCase)){if(!Path.IsPathFullyQualified(s))throw new ArgumentException("絶対パスを指定してください: "+s);a.Add(s);}return a;}cfg["schemaVersion"]=1;cfg["fileRoots"]=Parse(files);cfg["grepRoots"]=Parse(grep);cfg["allowContentCache"]=consent.Checked;cfg["watchChanges"]=watch.Checked;cfg["dailyRefreshTime"]=daily.Checked?time.Value.ToString("HH:mm",System.Globalization.CultureInfo.InvariantCulture):null;foreach(var (k,n) in nums)cfg[k]=(int)n.Value;Atomic(path,cfg.ToJsonString());owner.ResetSearchViews();d.Close();});owner.Theme(d);d.ShowDialog(owner);}
-    internal static void CustomTools(Launcher owner){var path=Path.Combine(Program.UserDir,"Tools.json");var items=File.Exists(path)?JsonNode.Parse(File.ReadAllText(path))!["Tools"]!.Deserialize<List<Tool>>(Program.Json)??[]:new List<Tool>();using var d=new Form{Text="独自ツール",Size=new Size(640,550),StartPosition=FormStartPosition.CenterParent};var p=Panel(d);var list=new ListBox{Width=480,Height=160,DisplayMember="Name"};p.Controls.Add(list);void Refresh(){list.DataSource=null;list.DataSource=items.ToArray();}var name=Field(p,"名前","");var target=Field(p,"パスまたは URL","");var keywords=Field(p,"キーワード","");list.SelectedIndexChanged+=(_,_)=>{if(list.SelectedItem is Tool t){name.Text=t.Name;target.Text=t.Path;keywords.Text=t.Keywords??"";}};Refresh();Tool Entry(string id){if(string.IsNullOrWhiteSpace(name.Text)||string.IsNullOrWhiteSpace(target.Text))throw new ArgumentException("名前とパスを入力してください。");return new Tool(name.Text.Trim(),"CustomTool",target.Text.Trim(),keywords.Text,id);}var editActions=NativeUi.ActionRow(p);Action(editActions,"追加",()=>{items.Add(Entry(Guid.NewGuid().ToString()));Refresh();});Action(editActions,"更新",()=>{if(list.SelectedIndex<0)return;items[list.SelectedIndex]=Entry(items[list.SelectedIndex].Id??Guid.NewGuid().ToString());Refresh();});Action(editActions,"削除",()=>{if(list.SelectedIndex<0)return;items.RemoveAt(list.SelectedIndex);Refresh();});Action(p,"保存",()=>{Atomic(path,JsonSerializer.Serialize(new{SchemaVersion=1,Tools=items}));owner.ReloadCatalog();d.Close();});owner.Theme(d);d.ShowDialog(owner);}
+    static string CustomToolPath => Path.Combine(Program.UserDir, "Tools.json");
+    static List<Tool> ReadCustomTools()
+    {
+        if (!File.Exists(CustomToolPath)) return [];
+        using var doc = JsonDocument.Parse(File.ReadAllText(CustomToolPath));
+        if (doc.RootElement.GetProperty("SchemaVersion").GetInt32() != 1)
+            throw new InvalidDataException("未対応の独自ツール設定形式です。");
+        return doc.RootElement.GetProperty("Tools").Deserialize<List<Tool>>(Program.Json)
+            ?? throw new InvalidDataException("独自ツール設定が空です。");
+    }
+    static void WriteCustomTools(List<Tool> items) => Atomic(CustomToolPath, JsonSerializer.Serialize(new { SchemaVersion = 1, Tools = items }));
+    internal static void SaveCustomToolIcon(Tool tool, string? icon)
+    {
+        var items = ReadCustomTools();
+        int index = items.FindIndex(t => Guid.TryParse(t.Id, out var id) && Guid.TryParse(tool.Id, out var selected) && id == selected);
+        if (index < 0) throw new InvalidOperationException("独自ツールが見つかりません。ツール一覧を更新してください。");
+        items[index] = items[index] with { IconId = icon };
+        WriteCustomTools(items);
+    }
+    internal static void CustomTools(Launcher owner)
+    {
+        var items = ReadCustomTools();
+        using var d = new Form { Text = "独自ツールの管理", Size = new Size(640, 590), StartPosition = FormStartPosition.CenterParent, Font = owner.Font };
+        var p = Panel(d);
+        var list = new ListBox { Width = 480, Height = 160, DisplayMember = nameof(Tool.Name) };
+        p.Controls.Add(list);
+        var name = Field(p, "名前", "");
+        var target = Field(p, "パスまたは URL", "");
+        var keywords = Field(p, "キーワード", "");
+        string? icon = null;
+        var iconStatus = NativeUi.Description("");
+        void SetIcon(string? value) { icon = value; iconStatus.Text = value == null ? "アイコン：既定" : "アイコン：設定済み"; }
+        void LoadFields()
+        {
+            var t = list.SelectedItem as Tool;
+            name.Text = t?.Name ?? ""; target.Text = t?.Path ?? ""; keywords.Text = t?.Keywords ?? "";
+            SetIcon(t?.IconId);
+        }
+        bool refreshing = false;
+        list.SelectedIndexChanged += (_, _) => { if (!refreshing) LoadFields(); };
+        void Refresh(int index)
+        {
+            refreshing = true;
+            try { list.DataSource = items.ToArray(); list.SelectedIndex = index; }
+            finally { refreshing = false; }
+            LoadFields();
+        }
+        Refresh(items.Count == 0 ? -1 : 0);
+        Tool Entry(string id)
+        {
+            if (string.IsNullOrWhiteSpace(name.Text) || string.IsNullOrWhiteSpace(target.Text)) throw new ArgumentException("名前とパスを入力してください。");
+            return new Tool(name.Text.Trim(), "CustomTool", target.Text.Trim(), keywords.Text, id, icon);
+        }
+        var editActions = NativeUi.ActionRow(p);
+        Action(editActions, "アイコンを設定…", () =>
+        {
+            if (ToolIcons.Pick(d, icon, ToolIcons.TargetDefault(target.Text.Trim()), owner.DarkTheme, out var next)) SetIcon(next);
+        });
+        Action(editActions, "新規入力", () => { list.ClearSelected(); LoadFields(); name.Focus(); });
+        Action(editActions, "追加", () => { items.Add(Entry(Guid.NewGuid().ToString())); Refresh(items.Count - 1); });
+        Action(editActions, "更新", () =>
+        {
+            int i = list.SelectedIndex;
+            if (i < 0) return;
+            items[i] = Entry(items[i].Id ?? Guid.NewGuid().ToString()); Refresh(i);
+        });
+        Action(editActions, "削除", () => { if (list.SelectedIndex < 0) return; items.RemoveAt(list.SelectedIndex); Refresh(-1); });
+        p.Controls.Add(iconStatus);
+        p.Controls.Add(NativeUi.Description("入力内容とアイコンは「追加」または「更新」で一覧に反映し、「保存」で確定します。"));
+        Action(p, "保存", () => { WriteCustomTools(items); owner.ReloadCatalog(); d.Close(); });
+        owner.Theme(d); d.ShowDialog(owner);
+    }
 }

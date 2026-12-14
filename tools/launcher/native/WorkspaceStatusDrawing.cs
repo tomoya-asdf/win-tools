@@ -11,7 +11,7 @@ static class WorkspaceStatusDrawing
         "unknown" => Color.Gray,
         _ => null
     };
-    internal static void Draw(ListView list, DrawListViewSubItemEventArgs e)
+    internal static void Draw(ListView list, DrawListViewSubItemEventArgs e, Action<Graphics, Rectangle, ListViewItem, Color> drawIcon)
     {
         // Do not use the native selected ImageList rendering (ILD_BLEND50).
         // Keep the selection background and marker independent for all redraw paths.
@@ -33,20 +33,15 @@ static class WorkspaceStatusDrawing
         text.X += padding; text.Width -= 2 * padding;
         if (e.ColumnIndex == 0)
         {
-            int slot = Math.Max(16, (int)Math.Round(18 * list.DeviceDpi / 96.0));
-            if (MarkerColor(item.ImageKey) is { } color)
+            int slot = Math.Max(18, (int)Math.Round(22 * list.DeviceDpi / 96.0));
+            int side = Math.Max(1, Math.Min(slot - 4, cell.Height - 2));
+            var state = e.Graphics.Save();
+            try
             {
-                int diameter = Math.Max(6, Math.Min(cell.Height - 4, (int)Math.Round(10 * list.DeviceDpi / 96.0)));
-                var state = e.Graphics.Save();
-                try
-                {
-                    e.Graphics.SetClip(cell, CombineMode.Intersect);
-                    e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                    using var marker = new SolidBrush(color);
-                    e.Graphics.FillEllipse(marker, text.X + (slot - diameter) / 2, cell.Y + (cell.Height - diameter) / 2, diameter, diameter);
-                }
-                finally { e.Graphics.Restore(state); }
+                e.Graphics.SetClip(cell, CombineMode.Intersect);
+                drawIcon(e.Graphics, new Rectangle(text.X + (slot - side) / 2, cell.Y + (cell.Height - side) / 2, side, side), item, foreground);
             }
+            finally { e.Graphics.Restore(state); }
             text.X += slot; text.Width -= slot;
         }
         if (text.Width > 0)

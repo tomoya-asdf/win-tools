@@ -84,5 +84,61 @@ static class WorkspaceTargets
         }));
     }
 
+    internal static Dictionary<string, string>? RetainIcons(IEnumerable<string> targets, IReadOnlyDictionary<string, string>? icons)
+    {
+        if (icons == null || icons.Count == 0) return null;
+        var retained = targets.Where(t => icons.TryGetValue(t, out var id) && !string.IsNullOrEmpty(id))
+            .Distinct(StringComparer.Ordinal).ToDictionary(t => t, t => icons[t], StringComparer.Ordinal);
+        return retained.Count == 0 ? null : retained;
+    }
+    internal static bool SameIcons(IReadOnlyDictionary<string, string>? left, IReadOnlyDictionary<string, string>? right) =>
+        (left?.Count ?? 0) == (right?.Count ?? 0) &&
+        (left == null || left.All(pair => right != null && right.TryGetValue(pair.Key, out var id) && id == pair.Value));
+
+    internal static bool EditIcons(Form owner, string[] lines, Dictionary<string, string>? current, bool dark,
+        out Dictionary<string, string>? updated)
+    {
+        updated = current;
+        var paths = Parse(lines);
+        // Keep assignments for temporarily removed lines until the outer editor saves.
+        var draft = current == null ? new Dictionary<string, string>(StringComparer.Ordinal) : new(current, StringComparer.Ordinal);
+        using var renderer = new ToolIcons.Renderer();
+        using var dialog = new Form { Text = "登録項目のアイコン", Font = owner.Font, StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(780, 400), MinimizeBox = false };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 3 };
+        grid.RowStyles.Add(new(SizeType.AutoSize)); grid.RowStyles.Add(new(SizeType.Percent, 100)); grid.RowStyles.Add(new(SizeType.AutoSize));
+        var list = new ListView { Dock = DockStyle.Fill, View = View.Details, HeaderStyle = ColumnHeaderStyle.Nonclickable,
+            FullRowSelect = true, MultiSelect = false, HideSelection = false, ShowItemToolTips = true, OwnerDraw = true, AccessibleName = "登録項目" };
+        list.Columns.Add("登録項目");
+        void Fit() => list.Columns[0].Width = Math.Max(40, list.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 4);
+        list.ClientSizeChanged += (_, _) => Fit();
+        foreach (var target in paths) list.Items.Add(new ListViewItem(target) { Tag = target, ToolTipText = target });
+        list.DrawItem += (_, e) => e.DrawDefault = false;
+        list.DrawSubItem += (_, e) => WorkspaceStatusDrawing.Draw(list, e, (g, bounds, row, color) =>
+        {
+            if (row.Tag is string target) renderer.Draw(g, bounds, draft.GetValueOrDefault(target), ToolIcons.TargetDefault(target), color);
+        });
+        void Pick()
+        {
+            if (list.SelectedItems.Count != 1 || list.SelectedItems[0].Tag is not string target) return;
+            if (!ToolIcons.Pick(dialog, draft.GetValueOrDefault(target), ToolIcons.TargetDefault(target), dark, out var id)) return;
+            if (id == null) draft.Remove(target); else draft[target] = id;
+            renderer.Clear(); list.Invalidate();
+        }
+        list.ItemActivate += (_, _) => Pick();
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+        var choose = Launcher.Button("選択項目のアイコンを設定…", Pick);
+        list.SelectedIndexChanged += (_, _) => choose.Enabled = list.SelectedItems.Count == 1;
+        actions.Controls.Add(choose);
+        actions.Controls.Add(Launcher.Button("適用", () => dialog.DialogResult = DialogResult.OK));
+        var cancel = Launcher.Button("キャンセル", () => dialog.DialogResult = DialogResult.Cancel);
+        actions.Controls.Add(cancel); dialog.CancelButton = cancel;
+        grid.Controls.Add(NativeUi.Description("項目ごとにアイコンを選択します。登録画面の「保存」で確定します。"), 0, 0);
+        grid.Controls.Add(list, 0, 1); grid.Controls.Add(actions, 0, 2); dialog.Controls.Add(grid);
+        NativeUi.Apply(dialog, dark); NativeUi.FitToScreen(dialog, owner); Fit();
+        list.Items[0].Selected = true; choose.Enabled = true;
+        if (dialog.ShowDialog(owner) != DialogResult.OK) return false;
+        updated = draft.Count == 0 ? null : draft; return true;
+    }
     internal static string FailureLabel(string target) => IsCommand(target) ? "登録コマンド" : target;
 }

@@ -12,6 +12,7 @@ sealed class WorkspaceCard : Form
     readonly Launcher owner;
     readonly System.Windows.Forms.Timer monitor = new() { Interval = 1500 };
     readonly ListView targets = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
+    readonly ToolIcons.Renderer targetIcons = new();
     readonly Label nameLabel = new() { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
     readonly TableLayoutPanel stack = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6 };
     readonly Label heading = NativeUi.Heading("● WIN TOOLS  /  作業ワークスペース");
@@ -145,13 +146,13 @@ sealed class WorkspaceCard : Form
             Launcher.Button("登録項目を編集", () => _ = Perform(() => { EditTargets(); return Task.CompletedTask; }, requiresDesktop: false)),
             Launcher.Button("メモ", () => _ = Perform(() => { status.Text = Workspaces.EditMemo(this, workspace.Id) ? "メモを保存しました。" : "メモは変更していません。"; return Task.CompletedTask; }, requiresDesktop: false)),
             Launcher.Button("一覧・移動", () => _ = Perform(Browse)),
-            Launcher.Button("表示設定", () => _ = Perform(() => { WorkspaceAppearance.Edit(this, () => { foreach(var card in Active.Values.ToArray()) card.ApplyAppearance(); owner.NotifyWorkspaceOpacityChanged(); }); return Task.CompletedTask; }, requiresDesktop: false)),
-            Launcher.Button("再起動", () => _ = Perform(() => StopOrRestart(true))),
-            Launcher.Button("終了", () => _ = Perform(() => StopOrRestart(false)))]);
+            Launcher.Button("表示設定", () => _ = Perform(() => { WorkspaceAppearance.Edit(this, () => { foreach(var card in Active.Values.ToArray()) card.ApplyAppearance(); owner.NotifyWorkspaceOpacityChanged(); }); return Task.CompletedTask; }, requiresDesktop: false))]);
         layoutActions.Controls.AddRange([
             Launcher.Button("配置保存", () => _ = Perform(() => { SaveApprovedLayout(); return Task.CompletedTask; })),
             Launcher.Button("再配置", () => _ = Perform(() => { RestoreApprovedLayout(); return Task.CompletedTask; })),
-            Launcher.Button("配置・関連付け", () => _ = Perform(() => { SaveLayout(); return Task.CompletedTask; }))]);
+            Launcher.Button("配置・関連付け", () => _ = Perform(() => { SaveLayout(); return Task.CompletedTask; })),
+            Launcher.Button("再起動", () => _ = Perform(() => StopOrRestart(true))),
+            Launcher.Button("終了", () => _ = Perform(() => StopOrRestart(false)))]);
         itemActions.Controls.AddRange([
             Launcher.Button("開く", () => _ = Perform(OpenSelected)),
             Launcher.Button("閉じる", () => _ = Perform(CloseSelected))]);
@@ -160,6 +161,14 @@ sealed class WorkspaceCard : Form
         buttons.Controls.Add(workspaceActions, 0, 0); buttons.Controls.Add(layoutActions, 0, 1);
         stack.Controls.Add(buttons, 0, 2);
         targets.Columns.Add("登録項目", 260); targets.Columns.Add("状態", 115);
+        targets.OwnerDraw = true;
+        targets.DrawColumnHeader += (_, e) => e.DrawDefault = true;
+        targets.DrawItem += (_, e) => e.DrawDefault = false;
+        targets.DrawSubItem += (_, e) => WorkspaceStatusDrawing.Draw(targets, e, (g, bounds, row, color) =>
+        {
+            if (row.Tag is string target)
+                targetIcons.Draw(g, bounds, workspace.TargetIcons?.GetValueOrDefault(target), ToolIcons.TargetDefault(target), color);
+        });
         RefreshTargetRows();
         targets.ShowItemToolTips = true;
         targets.DoubleClick += (_, _) => { if (!busy && SelectedTarget is string target) ShowMessage(target, "登録項目"); };
@@ -291,6 +300,7 @@ sealed class WorkspaceCard : Form
     void RefreshTargetRows()
     {
         var selected = SelectedTarget;
+        targetIcons.Clear();
         targets.BeginUpdate();
         try
         {
@@ -322,6 +332,12 @@ sealed class WorkspaceCard : Form
         var add = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
         WorkspaceTargets.AddButtons(dialog, add, input, (label, action) => Launcher.Button(label, action));
+        var icons = initial.TargetIcons;
+        add.Controls.Add(Launcher.Button("項目のアイコンを設定…", () =>
+        {
+            try { if (WorkspaceTargets.EditIcons(dialog, input.Lines, icons, owner.DarkTheme, out var next)) icons = next; }
+            catch (Exception e) { MessageBox.Show(dialog, e.Message, dialog.Text); }
+        }));
         var cancel = Launcher.Button("キャンセル", () => dialog.DialogResult = DialogResult.Cancel);
         var save = Launcher.Button("保存", () =>
         {
@@ -330,11 +346,12 @@ sealed class WorkspaceCard : Form
                 var next = WorkspaceTargets.Parse(input.Lines);
                 var all = Workspaces.Read();
                 int index = all.FindIndex(item => item.Id == workspace.Id);
-                if (index < 0 || !all[index].Targets.SequenceEqual(initial.Targets, TargetKey))
+                if (index < 0 || !all[index].Targets.SequenceEqual(initial.Targets, TargetKey) ||
+                    !WorkspaceTargets.SameIcons(all[index].TargetIcons, initial.TargetIcons))
                     throw new InvalidOperationException("登録内容が変更されました。この画面を閉じて開き直してください。");
-                if (!next.SequenceEqual(initial.Targets, TargetKey))
+                var updated = Workspaces.WithTargets(all[index] with { TargetIcons = icons }, next);
+                if (!next.SequenceEqual(initial.Targets, TargetKey) || !WorkspaceTargets.SameIcons(updated.TargetIcons, initial.TargetIcons))
                 {
-                    var updated = Workspaces.WithTargets(all[index], next);
                     all[index] = updated;
                     Workspaces.SaveAll(all);
                     workspace = updated;
@@ -433,7 +450,7 @@ sealed class WorkspaceCard : Form
     }
     protected override void Dispose(bool disposing)
     {
-        if (disposing && !IsDisposed) { monitor.Stop(); monitor.Dispose(); lifetime.Cancel(); lifetime.Dispose(); nameFont?.Dispose(); }
+        if (disposing && !IsDisposed) { monitor.Stop(); monitor.Dispose(); lifetime.Cancel(); lifetime.Dispose(); nameFont?.Dispose(); targetIcons.Dispose(); }
         base.Dispose(disposing);
     }
     async Task Perform(Func<Task> action, bool requiresDesktop = true)

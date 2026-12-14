@@ -42,6 +42,10 @@ static class NativeSmoke
     internal static bool Run(List<Tool> tools)
     {
         if (!ShortcutSmoke()) return Fail();
+        if (ToolIcons.Default(new("OCR", "Ocr", "Ocr")) != "image" || ToolIcons.TargetDefault("cmd: dir") != "terminal") return Fail();
+        var oldTool = System.Text.Json.JsonSerializer.Deserialize<Tool>("{\"Name\":\"Legacy\",\"Kind\":\"CustomTool\",\"Path\":\"https://example.invalid/\"}");
+        if (oldTool is not { IconId: null } || System.Text.Json.JsonSerializer.Deserialize<Tool>(
+            System.Text.Json.JsonSerializer.Serialize(oldTool with { IconId = "star" })) is not { IconId: "star" }) return Fail();
         // Test the minimum OS requirement and isolated IPC without invoking private Explorer COM.
         foreach (int build in new[] { 19045, 22000, 22621, 22631, 26099, 26101, 26300, 27000 })
             if (VirtualDesktopControl.IsSupportedVersion(new Version(10, 0, build))) return Fail();
@@ -102,7 +106,11 @@ static class NativeSmoke
         var startInfo = WorkspaceTargets.CommandStartInfo(command);
         if (startInfo.UseShellExecute || Path.GetFileName(startInfo.FileName) != "cmd.exe" ||
             startInfo.Arguments != "/d /s /c \"echo \"hello world\" & echo done\"") return Fail();
-        var editedWorkspace = Workspaces.WithTargets(layoutWorkspace, ["b", command]);
+        var withIcons = layoutWorkspace with { TargetIcons = new() { ["a"] = "file", ["b"] = "folder" } };
+        var editedWorkspace = Workspaces.WithTargets(withIcons, ["b", command]);
+        if (editedWorkspace.TargetIcons is not { Count: 1 } || editedWorkspace.TargetIcons["b"] != "folder" ||
+            withIcons.TargetIcons!.Count != 2 || !WorkspaceTargets.SameIcons(editedWorkspace.TargetIcons,
+                System.Text.Json.JsonSerializer.Deserialize<Workspaces.Workspace>(System.Text.Json.JsonSerializer.Serialize(editedWorkspace))?.TargetIcons)) return Fail();
         if (editedWorkspace.Id != wid || editedWorkspace.Layout is not { Count: 1 } ||
             editedWorkspace.Layout["b"] != oldPlacement || originalLayout.Count != 2 ||
             Workspaces.Catalog([editedWorkspace]).Single().Keywords!.Contains(command, StringComparison.Ordinal)) return Fail();
@@ -144,7 +152,7 @@ static class NativeSmoke
             if (FolderComparison.CsvCell("=1+1") != "\"'=1+1\"" || FolderComparison.CsvCell("a,\"b") != "\"a,\"\"b\"") return Fail();
             const string legacy = "{\"Id\":\"01234567-89ab-cdef-0123-456789abcdef\",\"Name\":\"Legacy\",\"Targets\":[\"https://example.invalid/\"]}";
             var workspace = System.Text.Json.JsonSerializer.Deserialize<Workspaces.Workspace>(legacy);
-            if (workspace is not { Name: "Legacy", Layout: null, Memo: null } || workspace.Targets.Length != 1) return Fail();
+            if (workspace is not { Name: "Legacy", Layout: null, Memo: null, TargetIcons: null } || workspace.Targets.Length != 1) return Fail();
             using (var cancelled = new CancellationTokenSource())
             {
                 cancelled.Cancel();

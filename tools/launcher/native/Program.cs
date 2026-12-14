@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Drawing.Drawing2D;
 using System.Text.Json;
 
 namespace WinTools;
@@ -77,7 +76,7 @@ static class Program
     }
     internal static void Open(string path) { using var p = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
 }
-record Tool(string Name,string Kind,string Path,string? Keywords=null,string? Id=null)
+record Tool(string Name,string Kind,string Path,string? Keywords=null,string? Id=null,string? IconId=null)
 {
     public string Category => Kind switch { "AppFolder" or "UserApp" or "CustomTool" => "アプリ", "Workspace"=>"作業ワークスペース", "ExcelMacro"=>"Excel マクロ", "FileInventory" or "SheetInventory"=>"一覧作成", _ when Kind.StartsWith("Temporary")=>"一時保存", _=>"Windows ツール" };
 }
@@ -88,10 +87,12 @@ static class Catalog
     public static List<Tool> Read(string? folder)
     {
         var items=new List<Tool>();
-        void Apps(string dir) { if (!Directory.Exists(dir)) return; foreach(var f in new DirectoryInfo(dir).EnumerateFileSystemInfos().Where(Visible).OrderBy(f=>f is not DirectoryInfo).ThenBy(f=>f.Name,StringComparer.OrdinalIgnoreCase)) items.Add(new(f.Name,f is DirectoryInfo ? "AppFolder" : f.Extension.Equals(".xltm", StringComparison.OrdinalIgnoreCase) ? "ExcelMacro" : "UserApp",f.FullName)); }
+        var overrides = ToolIcons.Overrides();
+        Tool WithIcon(Tool tool) => tool with { IconId = overrides.GetValueOrDefault(ToolIcons.OverrideKey(tool)) };
+        void Apps(string dir) { if (!Directory.Exists(dir)) return; foreach(var f in new DirectoryInfo(dir).EnumerateFileSystemInfos().Where(Visible).OrderBy(f=>f is not DirectoryInfo).ThenBy(f=>f.Name,StringComparer.OrdinalIgnoreCase)) items.Add(WithIcon(new(f.Name,f is DirectoryInfo ? "AppFolder" : f.Extension.Equals(".xltm", StringComparison.OrdinalIgnoreCase) ? "ExcelMacro" : "UserApp",f.FullName))); }
         if(folder!=null) { Apps(folder); return items; }
         var definitions=JsonSerializer.Deserialize<Builtin[]>(File.ReadAllText(Path.Combine(Program.SupportDir,"WinTools.Builtins.json")),Program.Json)??[];
-        foreach(var b in definitions) { var path=b.GuiOnly?b.Kind:Path.Combine(Program.Root,b.Path??""); items.Add(new(b.Name,b.Kind,path,b.Keywords)); }
+        foreach(var b in definitions) { var path=b.GuiOnly?b.Kind:Path.Combine(Program.Root,b.Path??""); items.Add(WithIcon(new(b.Name,b.Kind,path,b.Keywords))); }
         Apps(Program.UserTools);
         var custom=Path.Combine(Program.UserDir,"Tools.json");
         if(File.Exists(custom)) { using var doc=JsonDocument.Parse(File.ReadAllText(custom)); if(doc.RootElement.GetProperty("SchemaVersion").GetInt32()==1) foreach(var t in doc.RootElement.GetProperty("Tools").EnumerateArray()) { var entry=t.Deserialize<Tool>(Program.Json); if(entry!=null && Guid.TryParse(entry.Id,out _) && !string.IsNullOrWhiteSpace(entry.Name) && !string.IsNullOrWhiteSpace(entry.Path)) items.Add(entry with {Kind="CustomTool"}); } }
@@ -103,14 +104,14 @@ sealed class Launcher : Form, IMessageFilter
 {
     readonly Palette palette=new(); readonly TabControl tabs=new(){Dock=DockStyle.Fill,DrawMode=TabDrawMode.OwnerDrawFixed,SizeMode=TabSizeMode.Fixed,Multiline=true}; readonly TextBox input=new(){Dock=DockStyle.Fill}; readonly ListView list=new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly ComboBox category=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=145}; readonly Label status=new(){AutoSize=true}; readonly Button back=new(){Text="上の階層へ",AutoSize=true};
     readonly System.Windows.Forms.Timer workspaceStatusTimer = new() { Interval = 5000 };
-    readonly ImageList workspaceStatusImages = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit };
+    readonly ToolIcons.Renderer toolIcons = new();
     bool workspaceStatusBusy;
     Dictionary<Guid, Workspaces.DesktopBinding>? workspaceBindings;
     HashSet<Guid>? workspaceDesktops;
     readonly int configuredWidth, configuredHeight;
     Rectangle? restoredBounds;
     bool expanded;
-    List<Tool> items=[]; string? folder; int revision; bool busy; readonly bool dark; readonly Color bg,fg,surface; readonly System.Windows.Forms.Timer dismiss=new(){Interval=220};
+    List<Tool> items=[]; string? folder; int revision; bool busy; readonly bool dark; readonly System.Windows.Forms.Timer dismiss=new(){Interval=220};
     readonly Dictionary<string, DateTimeOffset> latest = new(StringComparer.OrdinalIgnoreCase);
     readonly TabPage clipboardPage = new("クリップボード履歴");
     readonly TabPage historyPage = new("ツール実行履歴");
@@ -174,8 +175,8 @@ sealed class Launcher : Form, IMessageFilter
     {
         Icon = Program.AppIcon.Value;
         dragEnabled=palette.Bool("DragToMove",true);
-        dark=palette.Dark; bg=ColorTranslator.FromHtml(dark?"#20242C":"#F5F7FA"); fg=ColorTranslator.FromHtml(dark?"#F1F3F5":"#20242C"); surface=ColorTranslator.FromHtml(dark?"#2C323D":"#FFFFFF");
-        Text="Win Tools"; Font=new Font("Yu Gothic UI",palette.Int("FontSize",10,9,18)); AutoScaleMode=AutoScaleMode.Font; FormBorderStyle=FormBorderStyle.None; ControlBox=false; MinimizeBox=false; MaximizeBox=false; ShowInTaskbar=palette.Bool("ShowInTaskbar",false); TopMost=palette.Bool("AlwaysOnTop",false); Opacity=palette.Int("OpacityPercent",96,50,100)/100d; Padding=new Padding(12); KeyPreview=true; DoubleBuffered=true; SuspendLayout();
+        dark=palette.Dark;
+        Text="Win Tools"; Font=new Font("Yu Gothic UI",palette.Int("FontSize",10,9,18)); AutoScaleMode=AutoScaleMode.Font; FormBorderStyle=FormBorderStyle.None; ControlBox=false; MinimizeBox=false; MaximizeBox=false; ShowInTaskbar=palette.Bool("ShowInTaskbar",false); TopMost=palette.Bool("AlwaysOnTop",false); Opacity=WindowOpacity; Padding=new Padding(12); KeyPreview=true; DoubleBuffered=true; SuspendLayout();
         var area=Screen.FromPoint(Cursor.Position).WorkingArea;
         configuredWidth=palette.Int("WindowWidth",1300,700,2400); configuredHeight=palette.Int("WindowHeight",800,460,1600);
         MinimumSize=new Size(Math.Min(700,area.Width),Math.Min(460,area.Height));
@@ -210,23 +211,33 @@ sealed class Launcher : Form, IMessageFilter
         var top=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3};top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));input.PlaceholderText="ツール名・キーワードで検索";input.Margin=new Padding(0,8,8,12);top.Controls.Add(input,0,0);top.Controls.Add(category,1,0);top.Controls.Add(back,2,0);grid.Controls.Add(top,0,0);category.Items.AddRange(new object[]{"すべて","一覧作成","一時保存","Windows ツール","アプリ","Excel マクロ"});category.Items.Add("作業ワークスペース");category.SelectedIndex=0;
         category.DropDownWidth = 190;
         list.Columns.Add("名前",490);list.Columns.Add("カテゴリ",180);list.Columns.Add("最終実行日時",190);
-        foreach (var key in new[] { "running", "stopped", "unknown" })
-        {
-            using var dot = new Bitmap(16, 16);
-            using (var g = Graphics.FromImage(dot)) { g.SmoothingMode = SmoothingMode.AntiAlias; using var brush = new SolidBrush(WorkspaceStatusDrawing.MarkerColor(key)!.Value); g.FillEllipse(brush, 3, 3, 10, 10); }
-            workspaceStatusImages.Images.Add(key, (Image)dot.Clone());
-        }
-        list.SmallImageList = workspaceStatusImages; list.ShowItemToolTips = true;
-        // Native selected-image drawing blends the state icon with the highlight colour.
-        // Paint the status mark directly, after the row background, instead.
+        list.ShowItemToolTips = true;
         list.OwnerDraw = true;
         list.DrawColumnHeader += (_, e) => e.DrawDefault = true;
         list.DrawItem += (_, e) => e.DrawDefault = false;
-        list.DrawSubItem += (_, e) => WorkspaceStatusDrawing.Draw(list, e);
+        list.DrawSubItem += (_, e) => WorkspaceStatusDrawing.Draw(list, e, (g, bounds, row, color) =>
+        {
+            if (row.Tag is not Tool tool) return;
+            if (tool.Kind == "Workspace")
+                toolIcons.Draw(g, bounds, null, "workspace", WorkspaceStatusDrawing.MarkerColor(row.Name) ?? Color.Gray);
+            else toolIcons.Draw(g, bounds, tool.IconId, ToolIcons.Default(tool), color);
+        });
+        var iconMenu = new ContextMenuStrip();
+        iconMenu.Items.Add("アイコンを設定…", null, (_, _) => EditToolIcon());
+        iconMenu.Opening += (_, e) => e.Cancel = busy || list.SelectedItems.Count != 1 ||
+            list.SelectedItems[0].Tag is not Tool { Kind: not "Workspace" };
+        list.ContextMenuStrip = iconMenu;
+        list.MouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Right) return;
+            if (list.GetItemAt(e.X, e.Y) is { } row) { row.Selected = true; row.Focused = true; }
+            else foreach (ListViewItem selected in list.SelectedItems.Cast<ListViewItem>().ToArray()) selected.Selected = false;
+        };
+        Disposed += (_, _) => iconMenu.Dispose();
         new TableSort(list, (row,column) => row.Tag is Tool tool ? column switch { 0 => (IComparable)tool.Name, 2 => (IComparable?)LastRun(tool), _ => null } : null).Enable();
         workspaceStatusTimer.Tick += (_, _) => _ = RefreshWorkspaceIndicators();
         VisibleChanged += (_, _) => { if (Visible) { workspaceStatusTimer.Start(); _ = RefreshWorkspaceIndicators(); } else workspaceStatusTimer.Stop(); };
-        Disposed += (_, _) => { workspaceStatusTimer.Dispose(); workspaceStatusImages.Dispose(); };
+        Disposed += (_, _) => { workspaceStatusTimer.Dispose(); toolIcons.Dispose(); };
         grid.Controls.Add(list,0,1);
         var footer=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};
         footer.Controls.Add(Button("開く",OpenTool));footer.Controls.Add(Button("更新",()=>_ = LoadTools()));
@@ -261,7 +272,7 @@ sealed class Launcher : Form, IMessageFilter
         Deactivate+=(_,_)=>{if(shown&&palette.Bool("CloseOnDeactivate",false))dismiss.Start();};
         Activated+=(_,_)=>{dismiss.Stop(); _ = RefreshWorkspaceIndicators();};
         FormClosed+=(_,_)=>{RemoveDragFilter();if(!shown)return;try{Directory.CreateDirectory(Program.UserDir);File.WriteAllText(Path.Combine(Program.UserDir,"WindowState.json"),JsonSerializer.Serialize(new{X=(restoredBounds??Bounds).X,Y=(restoredBounds??Bounds).Y,Width=(restoredBounds??Bounds).Width,Height=(restoredBounds??Bounds).Height,ConfiguredWidth=configuredWidth,ConfiguredHeight=configuredHeight}));}catch{}};
-        SizeChanged+=(_,_)=>Round();list.ClientSizeChanged+=(_,_)=>FitToolColumns();FitToolColumns();Round();Theme(this);if(dragEnabled)AttachDragTree(this);ResumeLayout(true);
+        SizeChanged+=(_,_)=>Round();DpiChanged+=(_,_)=>Round();list.ClientSizeChanged+=(_,_)=>FitToolColumns();FitToolColumns();Round();Theme(this);if(dragEnabled)AttachDragTree(this);ResumeLayout(true);
     }
     internal static Button Button(string text,Action? action=null){var b=new Button{Text=text,AutoSize=true,Padding=new Padding(9,4,9,4),MinimumSize=new Size(0,30),Margin=new Padding(3,4,3,4)};if(action!=null)b.Click+=(_,_)=>action();return b;}
     // A deactivation can be temporary (owned dialog, native file picker or UAC).
@@ -297,7 +308,19 @@ sealed class Launcher : Form, IMessageFilter
         m.Result=(IntPtr)hit;
     }
     protected override CreateParams CreateParams { get { var cp=base.CreateParams; cp.Style|=0x00040000; return cp; } }
-    void Round(){if(expanded||palette.Int("CornerRadius",24,0,32)==0){var previous=Region;Region=null;previous?.Dispose();return;}int d=Math.Min(palette.Int("CornerRadius",24,0,32)*2,Math.Min(ClientSize.Width,ClientSize.Height));if(d<=0)return;using var path=new GraphicsPath();path.AddArc(0,0,d,d,180,90);path.AddArc(Width-d,0,d,d,270,90);path.AddArc(Width-d,Height-d,d,d,0,90);path.AddArc(0,Height-d,d,d,90,90);path.CloseFigure();var old=Region;Region=new Region(path);old?.Dispose();}
+    void Round() => NativeUi.RoundWindow(this, expanded ? 0 : palette.Int("CornerRadius", 24, 0, 32));
+    double WindowOpacity => palette.Int("OpacityPercent", 96, 50, 100) / 100d;
+    internal bool DarkTheme => dark;
+    internal void StyleCommandPalette(Form form)
+    {
+        form.Font = Font;
+        form.Opacity = WindowOpacity;
+        NativeUi.Apply(form, dark);
+        void RoundPalette() => NativeUi.RoundWindow(form, palette.Int("CornerRadius", 24, 0, 32));
+        form.SizeChanged += (_, _) => RoundPalette();
+        form.DpiChanged += (_, _) => RoundPalette();
+        RoundPalette();
+    }
     void FitTabMetrics()
     {
         if(!tabs.IsHandleCreated||tabs.TabCount==0)return;
@@ -361,6 +384,7 @@ sealed class Launcher : Form, IMessageFilter
             foreach (var (key, time) in history)
                 if (!latest.TryGetValue(key, out var previous) || time > previous) latest[key] = time;
             items=result;
+            toolIcons.Clear();
             Filter();
             _ = RefreshWorkspaceIndicators();
         }
@@ -376,17 +400,23 @@ sealed class Launcher : Form, IMessageFilter
     void Filter(){if(category.SelectedIndex<0)return;var words=input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);list.BeginUpdate();try{list.Items.Clear();foreach(var t in items){if(folder==null&&category.SelectedIndex!=0&&t.Category!=(string?)category.SelectedItem)continue;if(!words.All(w=>($"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}").Contains(w,StringComparison.OrdinalIgnoreCase)))continue;var row=new ListViewItem([t.Name,t.Category,LastRunText(t)]){Tag=t}; ApplyWorkspaceIndicator(row); list.Items.Add(row);}if(list.Items.Count>0)list.Items[0].Selected=true;}finally{list.EndUpdate();}back.Visible=folder!=null;category.Enabled=folder==null;status.Text=$"{list.Items.Count} 件";}
     void ApplyWorkspaceIndicator(ListViewItem row)
     {
-        if (row.Tag is not Tool { Kind: "Workspace" } tool || !Guid.TryParse(tool.Path, out var id)) return;
-        var state = workspaceBindings == null ? WorkspaceRunState.State.Unknown : WorkspaceRunState.Get(id, workspaceBindings, workspaceDesktops);
+        if (row.Tag is not Tool { Kind: "Workspace" } tool) return;
+        var state = workspaceBindings != null && Guid.TryParse(tool.Path, out var id)
+            ? WorkspaceRunState.Get(id, workspaceBindings, workspaceDesktops) : WorkspaceRunState.State.Unknown;
         var (key, caption) = state switch
         {
             WorkspaceRunState.State.Running => ("running", "起動中"),
             WorkspaceRunState.State.Stopped => ("stopped", "停止中"),
             _ => ("unknown", "未確認")
         };
-        if (row.ImageKey != key) row.ImageKey = key;
+        // Cache the state key on the row; painting does not reclassify desktop bindings.
+        row.Name = key;
         string text = $"{tool.Name}  [{caption}]";
-        if (row.Text != text) row.Text = text;
+        if (row.Text != text)
+        {
+            row.Text = text;
+            if (row.ListView == list) list.Invalidate(row.Bounds);
+        }
         row.ToolTipText = state switch { WorkspaceRunState.State.Running => "起動中：関連付け済みの仮想デスクトップを確認", WorkspaceRunState.State.Stopped => "停止中：専用デスクトップなし", _ => "状態未確認：互換性または GUID を確認できません" };
     }
     async Task RefreshWorkspaceIndicators()
@@ -412,6 +442,18 @@ sealed class Launcher : Form, IMessageFilter
         list.BeginUpdate();
         try { foreach (ListViewItem row in list.Items) ApplyWorkspaceIndicator(row); }
         finally { list.EndUpdate(); }
+    }
+    void EditToolIcon()
+    {
+        if (busy || list.SelectedItems.Count != 1 || list.SelectedItems[0].Tag is not Tool tool || tool.Kind == "Workspace") return;
+        try
+        {
+            if (!ToolIcons.Pick(this, tool.IconId, ToolIcons.Default(tool), dark, out var icon) || icon == tool.IconId) return;
+            if (tool.Kind == "CustomTool") NativeSettings.SaveCustomToolIcon(tool, icon);
+            else ToolIcons.SaveOverride(tool, icon);
+            ReloadCatalog();
+        }
+        catch (Exception e) { MessageBox.Show(this, e.Message, "アイコンを設定"); }
     }
     async void OpenTool()
     {

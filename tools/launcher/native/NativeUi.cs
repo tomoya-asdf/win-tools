@@ -12,6 +12,24 @@ static class NativeUi
     internal static bool HasOpenCombo(Control control)=>
         (control is ComboBox box && box.DroppedDown)||control.Controls.Cast<Control>().Any(HasOpenCombo);
 
+    internal static void RoundWindow(Form form, int radius)
+    {
+        var old = form.Region;
+        int diameter = Math.Min(radius * form.DeviceDpi * 2 / 96, Math.Min(form.Width, form.Height));
+        if (diameter <= 0) form.Region = null;
+        else
+        {
+            using var path = new System.Drawing.Drawing2D.GraphicsPath();
+            int x = form.Width - diameter, y = form.Height - diameter;
+            path.AddArc(0, 0, diameter, diameter, 180, 90);
+            path.AddArc(x, 0, diameter, diameter, 270, 90);
+            path.AddArc(x, y, diameter, diameter, 0, 90);
+            path.AddArc(0, y, diameter, diameter, 90, 90);
+            path.CloseFigure();
+            form.Region = new Region(path);
+        }
+        old?.Dispose();
+    }
     internal static void FitToScreen(Form form, Form? owner = null)
     {
         var screen = owner == null ? Screen.FromPoint(Cursor.Position) : Screen.FromControl(owner);
