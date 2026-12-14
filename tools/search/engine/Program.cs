@@ -441,7 +441,7 @@ static class Program {
     var daily = DailyRefresh.Next(config.dailyRefreshTime, DateTime.Now);
     ScanAllRoots(db,config);
     var deadline = DateTime.UtcNow.AddMinutes(config.intervalMinutes);
-    bool allWatched = config.watchChanges && watchers.Count == roots.Length && !roots.Any(IsNetworkRoot) &&
+    bool allWatched = config.watchChanges && watchers.Count == roots.Length && !roots.Any(IsNetworkPath) &&
      !ReadRows(db,"SELECT root FROM states WHERE status LIKE 'Incomplete:%'").Any();
     while (Volatile.Read(ref invalid) == 0 && !File.Exists(refresh) && File.GetLastWriteTimeUtc(PathInDataDirectory("SearchSettings.json")) == configStamp)
     {
