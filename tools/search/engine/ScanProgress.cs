@@ -15,6 +15,7 @@ sealed class ScanProgress
         public long Eligible { get; set; }
         public long GrepReady { get; set; }
         public long GrepFailed { get; set; }
+        public int SkippedPaths { get; set; }
         public string? Error { get; set; }
     }
     internal const string FileName = "ScanProgress.json";

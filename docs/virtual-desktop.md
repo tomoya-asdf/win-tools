@@ -1,9 +1,9 @@
 # 仮想デスクトップ互換性 (v2.9.0)
 
-- `WorkspaceDesktop`: 公式 IVirtualDesktopManager、EnumWindows、WINDOWPLACEMENT。所属不明・固定窓は単一所属と扱わない。
-- `VirtualDesktopControl`: 親側ファサード。Helper IPC、5秒期限、直列化、Explorer 世代別キャッシュ、操作別状態、診断。
-- `DesktopCompatibility`: OS ビルド + UBR による ABI 選択。`DesktopHelper.Manager`: 23H2/24H2 の COM スロット差を吸収。private COM は Helper 内限定。
-- `DesktopVerification`: 読取による変更後の照合。`DesktopManagement`: 管理・手動再判定・診断出力。
+- `tools/launcher/native/Features/Workspaces/WorkspaceDesktop.cs`: 公式 IVirtualDesktopManager、EnumWindows、WINDOWPLACEMENT。所属不明・固定窓は単一所属と扱わない。
+- `tools/launcher/native/Features/Workspaces/VirtualDesktopControl.cs`: 親側ファサード。Helper IPC、5秒期限、直列化、Explorer 世代別キャッシュ、操作別状態、診断。
+- `tools/launcher/native/Features/Workspaces/VirtualDesktop/`: OS ビルド + UBR による ABI 選択、Helper 側 COM ABI、読取による変更後の照合、管理・手動再判定・診断出力。
+- 非公開 COM 呼び出しは `tools/launcher/native/Features/Workspaces/DesktopHelper.cs` の Helper プロセス内に限定。
 
 | OS | 非公開 API |
 |---|---|

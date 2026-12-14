@@ -2,6 +2,17 @@
 
 Windows x64 / .NET 10 SDK でリポジトリ直下の `Build-WinTools.bat` を実行します。`bin/` にランチャー・検索エンジンを発行し、ランチャーの `--self-test` を実行します。続けて PowerShell で検索テストを実行します。
 
+## ソース構成
+
+- `tools/launcher/native/Program.cs`: プロセス起動・引数処理。プロジェクト、実行ファイル名、ビルトイン定義の配置は維持します。
+- `tools/launcher/native/Application/`: 常駐処理、ランチャー画面、ツールカタログ、起動キー、更新。
+- `tools/launcher/native/Features/`: 検索、設定、クリップボード、履歴、ツール、ワークスペース。仮想デスクトップ関連は `Features/Workspaces/VirtualDesktop/`。
+- `tools/launcher/native/Infrastructure/`: 画面共通部品、アイコン描画、一覧並べ替え。
+- `tools/search/engine/`: 検索インデックス、走査、文書抽出、進捗、定時更新。
+- `tools/logs/lib/`: NTFS USN Journal の読み取りライブラリ。
+
+SDK の既定の C# ファイル glob でサブフォルダもビルド対象です。GitHub Actions、`Build-WinTools.bat`、配布物が参照する csproj、実行ファイル、`WinTools.Builtins.json` の場所は維持します。
+
 ```powershell
 .\tests\search\Smoke-Test.ps1 -Engine ".\bin\WinTools.Search.exe"
 ```
@@ -17,16 +28,16 @@ Windows x64 / .NET 10 SDK でリポジトリ直下の `Build-WinTools.bat` を�
 
 ## リリース
 
-ランチャーの `WinTools.Launcher.csproj` の Version とタグを一致させます。テスト後、変更をコミットし、対象ブランチと注釈付きタグを push します（v2.7.0 の例）。
+ランチャーの `WinTools.Launcher.csproj` の Version、変更履歴、タグを一致させます。テスト後、変更をコミットし、対象ブランチと注釈付きタグを push します。
 
 ```powershell
 git push origin main
-git tag -a v2.7.0 -m "Release v2.7.0"
-git push origin v2.7.0
+git tag -a vX.Y.Z -m "Release vX.Y.Z"
+git push origin vX.Y.Z
 ```
 
 `.github/workflows/search-release.yml` が `v*` タグで Windows x64 のビルド、検索・ランチャーのスモークテスト、`WinTools-win-x64.zip` の GitHub Release 公開を行います。Actions の成功と Release の ZIP を確認してください。既に公開したタグは上書きせず、次のバージョンを使用します。
 
-仮想デスクトップの非公開 COM API は `DesktopHelper.cs` に分離し、`--desktop-helper` 経由で呼び出します。`--self-test` は実際の COM を使わず、最低ビルド判定と子プロセスの成功・COM エラー・異常終了・タイムアウトを確認します。実機では [回帰試験](../tests/launcher/Workspace-Manual-Test.md) を実施してください。
+仮想デスクトップの非公開 COM API は [`DesktopHelper.cs`](../tools/launcher/native/Features/Workspaces/DesktopHelper.cs) に分離し、`--desktop-helper` 経由で呼び出します。`--self-test` は実際の COM を使わず、最低ビルド判定と子プロセスの成功・COM エラー・異常終了・タイムアウトを確認します。実機では [回帰試験](../tests/launcher/Workspace-Manual-Test.md) を実施してください。
 
 仮想デスクトップの ABI 更新・診断・テスト手順は [virtual-desktop.md](virtual-desktop.md) を参照。

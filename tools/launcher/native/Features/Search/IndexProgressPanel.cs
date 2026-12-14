@@ -12,7 +12,7 @@ sealed class IndexProgressPanel : TableLayoutPanel
     readonly Label summary = new() { AutoSize = true, Dock = DockStyle.Fill, Text = "インデックス：状態を取得中…", Margin = new Padding(3, 4, 3, 4) };
     readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
     bool reading;
-    record Root(string RootPath, bool Files, bool Grep, string State, long Processed, long Committed, long Eligible, long GrepReady, long GrepFailed, string? Error);
+    record Root(string RootPath, bool Files, bool Grep, string State, long Processed, long Committed, long Eligible, long GrepReady, long GrepFailed, int SkippedPaths, string? Error);
     // Root is the JSON property name; map explicitly to avoid a member with the type's name.
     record Snapshot(int SchemaVersion, int ProcessId, long ProcessStarted, DateTimeOffset Updated, bool Finished, Root[] Roots);
     record Display(string Summary, string Details);
@@ -75,7 +75,7 @@ sealed class IndexProgressPanel : TableLayoutPanel
                 using var doc = OpenJson(progress); var j = doc.RootElement;
                 if (j.GetProperty("SchemaVersion").GetInt32() == 1)
                 {
-                    var rows = j.GetProperty("Roots").EnumerateArray().Select(r => new Root(r.GetProperty("Root").GetString()!, r.GetProperty("Files").GetBoolean(), r.GetProperty("Grep").GetBoolean(), r.GetProperty("State").GetString()!, r.GetProperty("Processed").GetInt64(), r.GetProperty("Committed").GetInt64(), r.GetProperty("Eligible").GetInt64(), r.GetProperty("GrepReady").GetInt64(), r.GetProperty("GrepFailed").GetInt64(), r.GetProperty("Error").GetString())).ToArray();
+                    var rows = j.GetProperty("Roots").EnumerateArray().Select(r => new Root(r.GetProperty("Root").GetString()!, r.GetProperty("Files").GetBoolean(), r.GetProperty("Grep").GetBoolean(), r.GetProperty("State").GetString()!, r.GetProperty("Processed").GetInt64(), r.GetProperty("Committed").GetInt64(), r.GetProperty("Eligible").GetInt64(), r.GetProperty("GrepReady").GetInt64(), r.GetProperty("GrepFailed").GetInt64(), r.TryGetProperty("SkippedPaths", out var skipped) ? skipped.GetInt32() : 0, r.GetProperty("Error").GetString())).ToArray();
                     snap = new(1, j.GetProperty("ProcessId").GetInt32(), j.GetProperty("ProcessStarted").GetInt64(), j.GetProperty("Updated").GetDateTimeOffset(), j.GetProperty("Finished").GetBoolean(), rows);
                 }
             }
@@ -101,7 +101,8 @@ sealed class IndexProgressPanel : TableLayoutPanel
                 processed += r.Processed; committed += r.Committed;
                 string counts = $"処理 {r.Processed:N0} 件 / DB反映 {r.Committed:N0} 件";
                 if (g) { eligible += r.Eligible; extracted += r.GrepReady; errors += r.GrepFailed; counts += $"\r\n本文対象 {r.Eligible:N0} 件 / 抽出済 {r.GrepReady:N0} 件 / 失敗 {r.GrepFailed:N0} 件"; }
-                detail.Add($"[{kind}] {path}\r\n{state}：{counts}" + (string.IsNullOrEmpty(r.Error) ? "" : "\r\n" + r.Error));
+                string skipped = r.SkippedPaths == 0 ? "" : $"\r\nアクセス不能なパスをスキップ: {r.SkippedPaths:N0} 件";
+                detail.Add($"[{kind}] {path}\r\n{state}：{counts}" + skipped + (string.IsNullOrEmpty(r.Error) ? "" : "\r\n" + r.Error));
             }
             string headline = $"インデックス：走査完了 {ready}/{roots.Length} 元" + (scanning > 0 ? $"・走査中 {scanning}" : "") + (waiting > 0 ? $"・待ち {waiting}" : "") + (failed > 0 ? $"・未完了 {failed}" : "");
             string numbers = mode == "grep" ? $"本文 抽出済 {extracted:N0}/{eligible:N0} 件・失敗 {errors:N0}" : $"処理 {processed:N0} 件・DB反映 {committed:N0} 件";
