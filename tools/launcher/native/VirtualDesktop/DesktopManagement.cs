@@ -65,17 +65,6 @@ static class DesktopManagement
                 if (!await Task.Run(VirtualDesktopControl.EnableUnknownTrial)) throw new InvalidOperationException("読み取りの互換性を確認できません。診断を確認してください。");
                 await Refresh();
             });
-        if (DesktopCompatibility.AllowsExperimentalWrites(VirtualDesktopControl.Profile) || VirtualDesktopControl.CanTryUnknown)
-        {
-            Add(actions, "試験操作を許可", async () =>
-            {
-                if (!await VirtualDesktopControl.EnsureAsync()) throw new InvalidOperationException("先に読み取りの互換性を確認してください。");
-                if (!Confirm("非公開 API の変更操作は未検証のものも含みます。読み取りの成功は安全性を保証しません。許可は同一 OS・シェル・ABI 環境でのみ保存します。試験操作を許可しますか？")) return;
-                if (!await Task.Run(VirtualDesktopControl.EnableExperimentalWrites)) throw new InvalidOperationException("互換性を確認できません。");
-                await Refresh();
-            });
-            Add(actions, "試験許可を解除", async () => { await Task.Run(VirtualDesktopControl.DisableTrial); await Refresh(); });
-        }
         Add(actions, "作成", async () => { var id = await VirtualDesktopControl.CreateAsync(); if (!string.IsNullOrWhiteSpace(name.Text)) await VirtualDesktopControl.RenameAsync(id, name.Text.Trim()); await Refresh(); }, true);
         Add(actions, "切替", async () =>
         {

@@ -71,10 +71,11 @@ static class Resident
         using var stop = new CancellationTokenSource();
         _ = form.Handle;
         using var dispatcher = new Control();
-        _ = dispatcher.Handle; // Stable across launcher handle recreation.
-        void Reveal(bool reopen = false)
+        _ = dispatcher.Handle; // Keep pipe dispatch independent of the launcher window.
+        void Reveal()
         {
-            if (reopen) form.Reopen(); else form.Reveal();
+            // Reuse the resident window and its child handles on the hotkey and IPC paths.
+            form.Reveal();
             var active = form.OwnedForms.LastOrDefault(f => f.Visible) ?? form;
             if (!SetForegroundWindow(active.Handle)) FlashWindow(active.Handle, true);
         }
@@ -86,7 +87,7 @@ static class Resident
             catch(Exception e){tray.ShowBalloonTip(5000,"Win Tools",e.Message,ToolTipIcon.Warning);}
         }
         form.ShowCommandPalette=ShowPalette;
-        using var hotkey = new LaunchHotkey(() => Reveal(reopen: true), ShowPalette);
+        using var hotkey = new LaunchHotkey(Reveal, ShowPalette);
         string? hotkeyError = null;
         try { form.Shortcuts = ShortcutSettings.Load(); }
         catch (Exception e) { hotkeyError = "ショートカット設定の読み込みに失敗しました。既定値で起動します。\n" + e.Message; }
@@ -157,7 +158,7 @@ static class Resident
         updateTimer.Start();
         expiryTimer.Start();
         ExpireCopies();
-        var server = Task.Run(() => Listen(dispatcher, () => Reveal(reopen: true), stop.Token));
+        var server = Task.Run(() => Listen(dispatcher, Reveal, stop.Token));
         try
         {
             if (!background) Reveal();

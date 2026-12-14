@@ -128,33 +128,20 @@ sealed class Launcher : Form, IMessageFilter
     internal void RequestExit() => ExitRequested?.Invoke();
     internal void RequestRestart() => RestartRequested?.Invoke();
     internal void HideToTray(){ dismiss.Stop(); Hide(); }
-    internal void Reopen()
-    {
-        // Keep the resident services and workspace cards, but recreate the launcher window.
-        if (!Enabled || busy || OwnedForms.Any(f => f.Visible)) { Reveal(); return; }
-        HideToTray();
-        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-        RecreateHandle();
-        if (palette.Choice("StartLocation", "Cursor", "Center", "Cursor", "Last") == "Center")
-        {
-            if (expanded) ToggleExpanded();
-            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
-            NativeUi.FitToArea(this, area);
-            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
-        }
-        Reveal();
-    }
     internal async void Reveal(){
         if (!Visible)
         {
-            if (palette.Choice("StartLocation", "Cursor", "Center", "Cursor", "Last") == "Cursor")
+            var startLocation = palette.Choice("StartLocation", "Cursor", "Center", "Cursor", "Last");
+            if (startLocation is "Cursor" or "Center")
             {
                 var point = Cursor.Position;
                 var area = Screen.FromPoint(point).WorkingArea;
                 if (expanded) ToggleExpanded();
                 NativeUi.FitToArea(this, area);
-                Location = new Point(Math.Clamp(point.X, area.Left, Math.Max(area.Left, area.Right - Width)),
-                    Math.Clamp(point.Y, area.Top, Math.Max(area.Top, area.Bottom - Height)));
+                Location = startLocation == "Center"
+                    ? new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2)
+                    : new Point(Math.Clamp(point.X, area.Left, Math.Max(area.Left, area.Right - Width)),
+                        Math.Clamp(point.Y, area.Top, Math.Max(area.Top, area.Bottom - Height)));
             }
             Show();
         }

@@ -33,7 +33,7 @@ sealed class WorkspaceCard : Form
     readonly Dictionary<string, WorkspaceDesktop.Window> windows = new(TargetKey);
     readonly HashSet<string> closeApproved = new(TargetKey);
     readonly CancellationTokenSource lifetime = new();
-    readonly TableLayoutPanel buttons = new() { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
+    readonly TableLayoutPanel buttons = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
     readonly FlowLayoutPanel workspaceActions = new() { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
     readonly FlowLayoutPanel layoutActions = new() { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
     readonly FlowLayoutPanel itemActions = new() { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
@@ -69,7 +69,7 @@ sealed class WorkspaceCard : Form
     {
         if (!await VirtualDesktopControl.EnsureAsync())
         { owner.RefreshWorkspaceAvailability(); throw new InvalidOperationException(VirtualDesktopControl.UnsupportedMessage); }
-        if (!VirtualDesktopControl.WritesAllowed) throw new InvalidOperationException("変更操作は未許可です。デスクトップ管理で試験操作を許可してください。");
+        if (!VirtualDesktopControl.WritesAllowed) throw new InvalidOperationException("変更操作は未許可です。「作業ワークスペースの管理」で試験操作を許可してください。");
         var origin = await VirtualDesktopControl.CurrentAsync();
         var ids = await VirtualDesktopControl.ListAsync();
         foreach (var old in Active.Values.ToArray())
@@ -132,9 +132,7 @@ sealed class WorkspaceCard : Form
         FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; Padding = new Padding(10);
         monitorName = Screen.FromPoint(Cursor.Position).DeviceName;
         stack.ColumnStyles.Add(new(SizeType.Percent,100));
-        stack.RowStyles.Add(new(SizeType.AutoSize)); stack.RowStyles.Add(new(SizeType.Absolute, 44));
-        stack.RowStyles.Add(new(SizeType.AutoSize)); stack.RowStyles.Add(new(SizeType.Percent, 100));
-        stack.RowStyles.Add(new(SizeType.AutoSize)); stack.RowStyles.Add(new(SizeType.Absolute, 64));
+        for (int i = 0; i < stack.RowCount; i++) stack.RowStyles.Add(new(SizeType.Absolute, 0));
         stack.Controls.Add(heading, 0, 0);
         nameLabel.Text = workspace.Name; nameLabel.AccessibleName = "現在のワークスペース名: " + workspace.Name;
         nameRow.ColumnStyles.Add(new(SizeType.Percent, 100)); nameRow.ColumnStyles.Add(new(SizeType.AutoSize));
@@ -145,6 +143,7 @@ sealed class WorkspaceCard : Form
         stack.Controls.Add(nameRow, 0, 1);
         workspaceActions.Controls.AddRange([
             Launcher.Button("登録項目を編集", () => _ = Perform(() => { EditTargets(); return Task.CompletedTask; }, requiresDesktop: false)),
+            Launcher.Button("メモ", () => _ = Perform(() => { status.Text = Workspaces.EditMemo(this, workspace.Id) ? "メモを保存しました。" : "メモは変更していません。"; return Task.CompletedTask; }, requiresDesktop: false)),
             Launcher.Button("一覧・移動", () => _ = Perform(Browse)),
             Launcher.Button("表示設定", () => _ = Perform(() => { WorkspaceAppearance.Edit(this, () => { foreach(var card in Active.Values.ToArray()) card.ApplyAppearance(); owner.NotifyWorkspaceOpacityChanged(); }); return Task.CompletedTask; }, requiresDesktop: false)),
             Launcher.Button("再起動", () => _ = Perform(() => StopOrRestart(true))),
@@ -157,7 +156,7 @@ sealed class WorkspaceCard : Form
             Launcher.Button("開く", () => _ = Perform(OpenSelected)),
             Launcher.Button("閉じる", () => _ = Perform(CloseSelected))]);
         buttons.ColumnStyles.Add(new(SizeType.Percent, 100));
-        buttons.RowStyles.Add(new(SizeType.AutoSize)); buttons.RowStyles.Add(new(SizeType.AutoSize));
+        buttons.RowStyles.Add(new(SizeType.Absolute, 0)); buttons.RowStyles.Add(new(SizeType.Absolute, 0));
         buttons.Controls.Add(workspaceActions, 0, 0); buttons.Controls.Add(layoutActions, 0, 1);
         stack.Controls.Add(buttons, 0, 2);
         targets.Columns.Add("登録項目", 260); targets.Columns.Add("状態", 115);
@@ -190,49 +189,69 @@ sealed class WorkspaceCard : Form
         nameLabel.ForeColor = appearance.NameColor is int color ? Color.FromArgb(color) : NativeUi.Accent(new Palette().Dark);
         var measured = TextRenderer.MeasureText(workspace.Name, font);
         int headerHeight = Math.Max((int)(40 * scale), Math.Max(measured.Height + (int)(12 * scale), toggle.GetPreferredSize(Size.Empty).Height + toggle.Margin.Vertical));
+        viewport.SuspendLayout();
         stack.SuspendLayout();
         try
         {
-            // Keep all controls alive (including monitoring), but give hidden rows no space.
+            viewport.AutoScrollPosition = Point.Empty;
+            viewport.AutoScrollMinSize = Size.Empty;
+            viewport.AutoScroll = !compact;
             heading.Visible = buttons.Visible = targets.Visible = itemActions.Visible = status.Visible = !compact;
-            stack.RowStyles[0].SizeType = compact ? SizeType.Absolute : SizeType.AutoSize;
-            stack.RowStyles[0].Height = 0;
+            stack.Location = Point.Empty;
             stack.RowStyles[1].Height = headerHeight;
-            stack.RowStyles[2].SizeType = compact ? SizeType.Absolute : SizeType.AutoSize;
-            stack.RowStyles[2].Height = 0;
-            stack.RowStyles[3].SizeType = compact ? SizeType.Absolute : SizeType.Percent;
-            stack.RowStyles[3].Height = compact ? 0 : 100;
-            stack.RowStyles[4].SizeType = compact ? SizeType.Absolute : SizeType.AutoSize;
-            stack.RowStyles[4].Height = 0;
-            stack.RowStyles[5].Height = compact ? 0 : Math.Max(64 * scale, Font.Height * 3 + 8);
-            viewport.AutoScrollPosition=Point.Empty;
-            viewport.AutoScrollMinSize=Size.Empty;
-            viewport.AutoScroll=!compact;
-            stack.AutoScroll=false;
+            if (compact)
+            {
+                foreach (int row in new[] { 0, 2, 3, 4, 5 }) stack.RowStyles[row].Height = 0;
+                int desired = measured.Width + toggle.GetPreferredSize(Size.Empty).Width + toggle.Margin.Horizontal + nameLabel.Margin.Horizontal + Padding.Horizontal + 12;
+                ClientSize = new Size(Math.Min(Math.Max((int)(220 * scale), desired), Math.Max(100, area.Width - 24)),
+                    Math.Min(headerHeight + Padding.Vertical, Math.Max(40, area.Height - 24)));
+                stack.Size = new Size(Math.Max(1, ClientSize.Width - Padding.Horizontal), Math.Max(1, ClientSize.Height - Padding.Vertical));
+            }
+            else
+            {
+                int width = Math.Min(Math.Max((int)(appearance.Width * scale), (int)(560 * scale)), Math.Max(100, area.Width - 24));
+                int maxHeight = Math.Max(100, area.Height - 24);
+                int contentWidth = Math.Max(1, width - Padding.Horizontal);
+                int headingHeight = heading.GetPreferredSize(new Size(contentWidth, 0)).Height + heading.Margin.Vertical;
+                int statusHeight = Math.Max((int)(64 * scale), Font.Height * 3 + status.Margin.Vertical);
+                int listMinimum = Math.Max((int)(120 * scale), Font.Height * 4 + targets.Margin.Vertical);
+                int MeasureActions(FlowLayoutPanel row, int available)
+                {
+                    var size = new Size(Math.Max(1, available - row.Margin.Horizontal), 0);
+                    row.MaximumSize = size;
+                    return row.GetPreferredSize(size).Height + row.Margin.Vertical;
+                }
+                int workspaceHeight = 0, layoutHeight = 0, itemHeight = 0;
+                int MeasureFixedRows(int available)
+                {
+                    workspaceHeight = MeasureActions(workspaceActions, available);
+                    layoutHeight = MeasureActions(layoutActions, available);
+                    itemHeight = MeasureActions(itemActions, available);
+                    return headingHeight + headerHeight + workspaceHeight + layoutHeight + itemHeight + statusHeight;
+                }
+                // Reserve the list height before fitting the card; scroll the outer host on small screens.
+                int fixedHeight = MeasureFixedRows(contentWidth);
+                if (fixedHeight + listMinimum + Padding.Vertical > maxHeight)
+                {
+                    contentWidth = Math.Max(1, contentWidth - SystemInformation.VerticalScrollBarWidth);
+                    fixedHeight = MeasureFixedRows(contentWidth);
+                }
+                int needed = fixedHeight + listMinimum + Padding.Vertical;
+                ClientSize = new Size(width, Math.Min(Math.Max((int)(appearance.Height * scale), needed), maxHeight));
+                int contentHeight = Math.Max(ClientSize.Height - Padding.Vertical, fixedHeight + listMinimum);
+                buttons.RowStyles[0].Height = workspaceHeight;
+                buttons.RowStyles[1].Height = layoutHeight;
+                stack.RowStyles[0].Height = headingHeight;
+                stack.RowStyles[2].Height = workspaceHeight + layoutHeight;
+                stack.RowStyles[3].Height = contentHeight - fixedHeight;
+                stack.RowStyles[4].Height = itemHeight;
+                stack.RowStyles[5].Height = statusHeight;
+                stack.Size = new Size(contentWidth, contentHeight);
+                viewport.AutoScrollMinSize = new Size(0, contentHeight);
+            }
         }
-        finally { stack.ResumeLayout(true); }
-        if (compact)
-        {
-            int desired = measured.Width + toggle.GetPreferredSize(Size.Empty).Width + toggle.Margin.Horizontal + nameLabel.Margin.Horizontal + Padding.Horizontal + 12;
-            ClientSize = new Size(Math.Min(Math.Max((int)(220 * scale), desired), Math.Max(100, area.Width - 24)),
-                Math.Min(headerHeight + Padding.Vertical, Math.Max(40, area.Height - 24)));
-            stack.Location=Point.Empty;stack.Size=viewport.ClientSize;PositionCard(); return;
-        }
-        int width = Math.Min(Math.Max((int)(appearance.Width * scale), (int)(560 * scale)), Math.Max(100, area.Width - 24));
-        ClientSize = new Size(width, Math.Min((int)(appearance.Height * scale), Math.Max(100, area.Height - 24)));
-        var actionWidth = new Size(Math.Max(100, ClientSize.Width - Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 8), 0);
-        foreach (var group in new[] { workspaceActions, layoutActions, itemActions }) group.MaximumSize = actionWidth;
-        stack.Width=Math.Max(100,viewport.ClientSize.Width-SystemInformation.VerticalScrollBarWidth);
-        stack.PerformLayout();
-        int actionHeight = workspaceActions.GetPreferredSize(actionWidth).Height + layoutActions.GetPreferredSize(actionWidth).Height + itemActions.GetPreferredSize(actionWidth).Height;
-        int needed = Padding.Vertical + (int)stack.RowStyles[1].Height + (int)stack.RowStyles[5].Height + actionHeight + Font.Height * 3 + 120;
-        ClientSize = new Size(width, Math.Min(Math.Max(ClientSize.Height, needed), Math.Max(100, area.Height - 24)));
-        // A separate scroll host prevents a percent-sized ListView row from fighting AutoScroll layout.
-        int contentHeight=Math.Max(viewport.ClientSize.Height,needed-Padding.Vertical);
-        stack.Location=Point.Empty;
-        stack.Size=new Size(Math.Max(100,viewport.ClientSize.Width-(contentHeight>viewport.ClientSize.Height?SystemInformation.VerticalScrollBarWidth:0)),contentHeight);
-        viewport.AutoScrollMinSize=new Size(0,contentHeight);
-        stack.PerformLayout();targets.BringToFront();targets.Invalidate(true);
+        finally { viewport.ResumeLayout(true); stack.ResumeLayout(true); }
+        if (compact) { PositionCard(); return; }
         targets.Columns[1].Width = Math.Max(TextRenderer.MeasureText("関連付け未承認", Font).Width, TextRenderer.MeasureText("実行要求済み", Font).Width) + 24;
         targets.Columns[0].Width = Math.Max(100, targets.ClientSize.Width - targets.Columns[1].Width - SystemInformation.VerticalScrollBarWidth - 8);
         PositionCard();

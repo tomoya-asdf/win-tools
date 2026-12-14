@@ -264,7 +264,7 @@ static class VirtualDesktopControl
         {
             // Do not silently retry a possibly completed mutating command.
             if (!EnsureCompatible()) throw new HelperFailure(UnsupportedMessage);
-            if (DesktopCompatibility.IsMutation(args[0]) && !WritesAllowed) throw new HelperFailure("変更操作は未対応または未許可です。管理画面から試験的な操作を許可してください。", false, false);
+            if (DesktopCompatibility.IsMutation(args[0]) && !WritesAllowed) throw new HelperFailure("変更操作は未対応または未許可です。「作業ワークスペースの管理」で試験操作を許可してください。", false, false);
             try
             {
                 var result = Invoke<T>(TimeoutMs, args);

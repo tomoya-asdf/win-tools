@@ -89,7 +89,8 @@ static class NativeSmoke
         var savedAppearance = new WorkspaceAppearance(SaveLayoutOnExit: true);
         if (System.Text.Json.JsonSerializer.Deserialize<WorkspaceAppearance>(System.Text.Json.JsonSerializer.Serialize(savedAppearance)) is not { SaveLayoutOnExit: true }) return Fail();
         var originalLayout = new Dictionary<string, WorkspaceDesktop.Placement> { ["a"] = oldPlacement, ["b"] = oldPlacement };
-        var layoutWorkspace = new Workspaces.Workspace(wid, "Layout test", ["a", "b"], originalLayout);
+        const string memo = "確認事項\r\n次回の作業";
+        var layoutWorkspace = new Workspaces.Workspace(wid, "Layout test", ["a", "b"], originalLayout, memo);
         var movedPlacement = oldPlacement with { X = 42, Minimized = true };
         var mergedLayout = Workspaces.MergeLayout(layoutWorkspace, new Dictionary<string, WorkspaceDesktop.Placement> { ["a"] = movedPlacement, ["unregistered"] = movedPlacement }).Layout!;
         if (mergedLayout.Count != 2 || mergedLayout["a"] != movedPlacement || mergedLayout["b"] != oldPlacement || originalLayout["a"] != oldPlacement) return Fail();
@@ -106,7 +107,9 @@ static class NativeSmoke
             editedWorkspace.Layout["b"] != oldPlacement || originalLayout.Count != 2 ||
             Workspaces.Catalog([editedWorkspace]).Single().Keywords!.Contains(command, StringComparison.Ordinal)) return Fail();
         var commandRoundTrip = System.Text.Json.JsonSerializer.Deserialize<Workspaces.Workspace>(System.Text.Json.JsonSerializer.Serialize(editedWorkspace));
-        if (commandRoundTrip == null || !commandRoundTrip.Targets.SequenceEqual(editedWorkspace.Targets)) return Fail();
+        if (commandRoundTrip == null || commandRoundTrip.Memo != memo || !commandRoundTrip.Targets.SequenceEqual(editedWorkspace.Targets) ||
+            Workspaces.MergeLayout(layoutWorkspace, new Dictionary<string, WorkspaceDesktop.Placement>()).Memo != memo ||
+            Workspaces.Catalog([commandRoundTrip]).Single().Keywords!.Contains(memo, StringComparison.Ordinal)) return Fail();
         string[] kinds=["FolderCompare","WorkLogs","FolderLogs","TemporaryCopy","TemporaryClear","FileMonitor","FileInventory","SheetInventory","Ocr"];
         if(!kinds.All(k=>tools.Any(t=>t.Kind==k)))return Fail();
         if(tools.Any(t=>t.Kind is "TemporaryWatch" or "ClipboardHistory" or "ExecutionHistory"))return Fail();
@@ -141,7 +144,7 @@ static class NativeSmoke
             if (FolderComparison.CsvCell("=1+1") != "\"'=1+1\"" || FolderComparison.CsvCell("a,\"b") != "\"a,\"\"b\"") return Fail();
             const string legacy = "{\"Id\":\"01234567-89ab-cdef-0123-456789abcdef\",\"Name\":\"Legacy\",\"Targets\":[\"https://example.invalid/\"]}";
             var workspace = System.Text.Json.JsonSerializer.Deserialize<Workspaces.Workspace>(legacy);
-            if (workspace is not { Name: "Legacy", Layout: null } || workspace.Targets.Length != 1) return Fail();
+            if (workspace is not { Name: "Legacy", Layout: null, Memo: null } || workspace.Targets.Length != 1) return Fail();
             using (var cancelled = new CancellationTokenSource())
             {
                 cancelled.Cancel();

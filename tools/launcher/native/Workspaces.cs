@@ -15,7 +15,7 @@ static class Workspaces
         if(binding==null) map.Remove(workspace); else map[workspace]=binding;
         NativeSettings.Atomic(DesktopStore,JsonSerializer.Serialize(map));
     }
-    internal sealed record Workspace(Guid Id, string Name, string[] Targets, Dictionary<string, WorkspaceDesktop.Placement>? Layout = null);
+    internal sealed record Workspace(Guid Id, string Name, string[] Targets, Dictionary<string, WorkspaceDesktop.Placement>? Layout = null, string? Memo = null);
     internal static List<Workspace> Read() => File.Exists(Store)
         ? JsonSerializer.Deserialize<List<Workspace>>(File.ReadAllText(Store), Program.Json) ?? []
         : [];
@@ -65,6 +65,48 @@ static class Workspaces
         if (failures.Count > 0) MessageBox.Show(owner, $"起動要求: {launched}/{workspace.Targets.Length} 件\n" + string.Join("\n", failures), "制限モードの起動結果", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         return launched > 0 ? "Launched" : "Failed";
     }
+    const int MemoLimit = 8192;
+    internal static bool EditMemo(Form owner, Guid id)
+    {
+        var initial = Read().Find(item => item.Id == id) ?? throw new InvalidOperationException("ワークスペースが見つかりません。");
+        using var dialog = new Form { Text = $"ワークスペースのメモ: {initial.Name}", Font = owner.Font,
+            StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(640, 380), MinimumSize = new Size(360, 240) };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(12) };
+        grid.RowStyles.Add(new(SizeType.AutoSize));
+        grid.RowStyles.Add(new(SizeType.Percent, 100));
+        grid.RowStyles.Add(new(SizeType.AutoSize));
+        var input = new TextBox { Dock = DockStyle.Fill, Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical,
+            MaxLength = MemoLimit, Text = initial.Memo ?? "", AccessibleName = "ワークスペースのメモ" };
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+        actions.Controls.Add(Launcher.Button("保存", () =>
+        {
+            try
+            {
+                var memo = input.TextLength == 0 ? null : input.Text;
+                if (memo?.Length > MemoLimit) throw new ArgumentException($"メモは最大 {MemoLimit:N0} 文字です。");
+                var all = Read();
+                int index = all.FindIndex(item => item.Id == id);
+                if (index < 0 || all[index].Memo != initial.Memo)
+                    throw new InvalidOperationException("メモまたは登録が変更されました。この画面を開き直してください。");
+                if (all[index].Memo != memo)
+                {
+                    all[index] = all[index] with { Memo = memo };
+                    SaveAll(all);
+                }
+                dialog.DialogResult = DialogResult.OK;
+            }
+            catch (Exception e) { MessageBox.Show(dialog, e.Message, dialog.Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        }));
+        var cancel = Launcher.Button("キャンセル", () => dialog.DialogResult = DialogResult.Cancel);
+        actions.Controls.Add(cancel); dialog.CancelButton = cancel;
+        var notice = NativeUi.Description("メモは平文で保存されます。パスワードなどは入力しないでください。");
+        grid.ClientSizeChanged += (_, _) => notice.MaximumSize = new Size(Math.Max(100, grid.ClientSize.Width - grid.Padding.Horizontal - notice.Margin.Horizontal), 0);
+        grid.Controls.Add(notice, 0, 0);
+        grid.Controls.Add(input, 0, 1); grid.Controls.Add(actions, 0, 2); dialog.Controls.Add(grid);
+        NativeUi.Apply(dialog, new Palette().Dark); NativeUi.FitToScreen(dialog, owner);
+        return dialog.ShowDialog(owner) == DialogResult.OK;
+    }
+
     internal static async Task Manage(Launcher owner)
     {
         // Configuration remains accessible even if private desktop API is blocked.
@@ -72,7 +114,7 @@ static class Workspaces
         var items = Read();
         using var dialog = new Form { Text = "作業ワークスペースの管理", StartPosition = FormStartPosition.CenterParent,
             ClientSize = new Size(1080, 660), MinimumSize = new Size(650, 420), Font = owner.Font };
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 3, RowCount = 6 };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 3, RowCount = 7 };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 12));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 72));
@@ -80,6 +122,7 @@ static class Workspaces
         grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 70));
 
@@ -91,10 +134,12 @@ static class Workspaces
         var editActions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         Guid? editing = null;
         bool refreshing = false;
+        Button memoButton = null!;
 
         void Edit(Workspace? entry)
         {
             editing = entry?.Id;
+            memoButton.Enabled = editing.HasValue;
             name.Text = entry?.Name ?? "";
             targets.Lines = entry?.Targets ?? [];
         }
@@ -129,6 +174,11 @@ static class Workspaces
             catch (Exception e) { if (!dialog.IsDisposed) status.Text = e.Message; }
             finally { if (!dialog.IsDisposed) grid.Enabled = true; }
         });
+        memoButton = ActionButton("メモ", () =>
+        {
+            if (editing is Guid id && EditMemo(dialog, id)) status.Text = "メモを保存しました。";
+        });
+        selectionActions.Controls.Add(memoButton);
         list.SelectedIndexChanged += (_, _) => { if (!refreshing) Edit(list.SelectedItem as Workspace); };
         selectionActions.Controls.Add(ActionButton("新規", () => { list.ClearSelected(); Edit(null); name.Focus(); }));
         selectionActions.Controls.Add(AsyncButton("削除", async () =>
@@ -176,7 +226,29 @@ static class Workspaces
         grid.Controls.Add(NativeUi.Description(WorkspaceTargets.InputHint), 2, 2);
         grid.Controls.Add(targets, 2, 3);
         grid.Controls.Add(editActions, 2, 4);
-        grid.Controls.Add(status, 0, 5); grid.SetColumnSpan(status, 3);
+        var trialActions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+        if (DesktopCompatibility.AllowsExperimentalWrites(VirtualDesktopControl.Profile) || VirtualDesktopControl.CanTryUnknown)
+        {
+            trialActions.Controls.Add(AsyncButton("試験操作を許可", async () =>
+            {
+                if (!await VirtualDesktopControl.EnsureAsync())
+                    throw new InvalidOperationException("先に読み取りの互換性を確認してください。未登録ビルドでは「デスクトップ管理」から試験してください。");
+                if (dialog.IsDisposed || MessageBox.Show(dialog,
+                    "非公開 API の変更操作は未検証のものも含みます。読み取りの成功は安全性を保証しません。許可は同一 OS・シェル・ABI 環境でのみ保存します。試験操作を許可しますか？",
+                    dialog.Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                if (!await Task.Run(VirtualDesktopControl.EnableExperimentalWrites)) throw new InvalidOperationException("互換性を確認できません。");
+                if (!dialog.IsDisposed) status.Text = VirtualDesktopControl.Diagnostics.Replace("\n", Environment.NewLine);
+                if (!owner.IsDisposed) owner.RefreshWorkspaceAvailability();
+            }));
+            trialActions.Controls.Add(AsyncButton("試験操作を解除", async () =>
+            {
+                await Task.Run(VirtualDesktopControl.DisableTrial);
+                if (!dialog.IsDisposed) status.Text = VirtualDesktopControl.Diagnostics.Replace("\n", Environment.NewLine);
+                if (!owner.IsDisposed) owner.RefreshWorkspaceAvailability();
+            }));
+        }
+        grid.Controls.Add(trialActions, 0, 5); grid.SetColumnSpan(trialActions, 3);
+        grid.Controls.Add(status, 0, 6); grid.SetColumnSpan(status, 3);
         if (VirtualDesktopControl.WorkspaceMinimumNotice is { } minimumNotice)
         {
             var outer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
