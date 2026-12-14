@@ -118,8 +118,9 @@ static class NativeSmoke
         if (commandRoundTrip == null || commandRoundTrip.Memo != memo || !commandRoundTrip.Targets.SequenceEqual(editedWorkspace.Targets) ||
             Workspaces.MergeLayout(layoutWorkspace, new Dictionary<string, WorkspaceDesktop.Placement>()).Memo != memo ||
             Workspaces.Catalog([commandRoundTrip]).Single().Keywords!.Contains(memo, StringComparison.Ordinal)) return Fail();
-        string[] kinds=["FolderCompare","WorkLogs","FolderLogs","TemporaryCopy","TemporaryClear","FileMonitor","FileInventory","SheetInventory","Ocr"];
+        string[] kinds=["FolderCompare","WorkLogs","FolderLogs","TemporaryManager","FileMonitor","FileInventory","SheetInventory","Ocr"];
         if(!kinds.All(k=>tools.Any(t=>t.Kind==k)))return Fail();
+        if(tools.Any(t=>t.Kind is "TemporaryCopy" or "TemporaryClear"))return Fail();
         if(tools.Any(t=>t.Kind is "TemporaryWatch" or "ClipboardHistory" or "ExecutionHistory"))return Fail();
         var migrated=Palette.ParseLegacy("@{\nSchemaVersion = 2\nTheme = 'Dark'\nShowInTaskbar = $true\nWindowWidth = 900\n}");
         var parsed=Palette.Parse(Palette.Serialize(migrated));
