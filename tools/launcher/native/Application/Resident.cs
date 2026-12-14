@@ -81,18 +81,33 @@ static class Resident
         }
         using var commandPalette = new CommandPalette(form);
         bool followVirtualDesktop = new Palette().Bool("FollowVirtualDesktop", true);
+        Guid? wallpaperDesktop = null;
         using var desktopFollowTimer = new System.Windows.Forms.Timer { Interval = 500 };
         desktopFollowTimer.Tick += (_, _) =>
         {
-            if (!followVirtualDesktop) return;
             try
             {
                 var current = WorkspaceDesktop.Current();
+                if (wallpaperDesktop != current)
+                {
+                    wallpaperDesktop = current;
+                    bool windows10 = Environment.OSVersion.Version.Build < 22000;
+                    if (!windows10 || WorkspaceAppearance.Read().EnableWindows10WallpaperFallback)
+                    {
+                        var binding = Workspaces.ReadDesktops().FirstOrDefault(pair => pair.Value.Desktop == current);
+                        if (binding.Key != Guid.Empty)
+                        {
+                            var workspace = Workspaces.Read().FirstOrDefault(item => item.Id == binding.Key);
+                            if (workspace != null) WorkspaceWallpaper.Apply(workspace);
+                        }
+                    }
+                }
+                if (!followVirtualDesktop) return;
                 foreach (var window in new Form[] { form, commandPalette })
                     if (window.IsHandleCreated && WorkspaceDesktop.TryId(window.Handle, out var desktop) && desktop != current)
                         WorkspaceDesktop.MoveOwnWindow(window.Handle, current);
             }
-            catch (Exception e) when (e is InvalidOperationException or COMException or InvalidCastException)
+            catch (Exception e) when (e is InvalidOperationException or COMException or InvalidCastException or System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
             { Trace.WriteLine("仮想デスクトップ追従: " + e.Message); }
         };
         desktopFollowTimer.Start();

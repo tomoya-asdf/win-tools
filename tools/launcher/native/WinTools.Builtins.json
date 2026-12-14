@@ -1,53 +1,48 @@
 [
-  {
-    "Name": "ファイル一覧を取得",
-    "Kind": "FileInventory",
-    "Keywords": "ファイルリスト Excel xlsx",
-    "GuiOnly": true
-  },
-  {
-    "Name": "Excelシート一覧を取得",
-    "Kind": "SheetInventory",
-    "Keywords": "シートリスト Excel xlsx",
-    "GuiOnly": true
-  },
-  {
-    "Name": "フォルダ比較",
-    "Kind": "FolderCompare",
-    "Keywords": "diff compare 差分",
-    "GuiOnly": true
-  },
-  {
-    "Name": "業務イベントログ取得",
-    "Kind": "WorkLogs",
-    "Keywords": "event log イベント",
-    "GuiOnly": true
-  },
-  {
-    "Name": "フォルダ操作ログ取得（管理者）",
-    "Kind": "FolderLogs",
-    "GuiOnly": true
-  },
-  {
-    "Name": "一時保存へコピー",
-    "Kind": "TemporaryCopy",
-    "GuiOnly": true
-  },
-  {
-    "Name": "一時保存フォルダを空にする",
-    "Kind": "TemporaryClear",
-    "GuiOnly": true
-  },
-  {
-    "Name": "ファイル操作監視",
-    "Kind": "FileMonitor",
-    "Keywords": "watch monitor 監視",
-    "GuiOnly": true
-  },
-  {
-    "Name": "画像のOCRテキスト化",
-    "Kind": "Ocr",
-    "Keywords": "OCR 画像 PDF スキャン 文字認識 テキスト",
-    "GuiOnly": true
-  }
+    {
+        "Name":  "ファイル一覧を取得",
+        "Kind":  "FileInventory",
+        "Keywords":  "ファイルリスト Excel xlsx",
+        "GuiOnly":  true
+    },
+    {
+        "Name":  "Excelシート一覧を取得",
+        "Kind":  "SheetInventory",
+        "Keywords":  "シートリスト Excel xlsx",
+        "GuiOnly":  true
+    },
+    {
+        "Name":  "フォルダ比較",
+        "Kind":  "FolderCompare",
+        "Keywords":  "diff compare 差分",
+        "GuiOnly":  true
+    },
+    {
+        "Name":  "業務イベントログ取得",
+        "Kind":  "WorkLogs",
+        "Keywords":  "event log イベント",
+        "GuiOnly":  true
+    },
+    {
+        "Name":  "フォルダ操作ログ取得（管理者）",
+        "Kind":  "FolderLogs",
+        "GuiOnly":  true
+    },
+    {
+        "Name":  "一時保存の管理",
+        "Kind":  "TemporaryManager",
+        "GuiOnly":  true
+    },
+    {
+        "Name":  "ファイル操作監視",
+        "Kind":  "FileMonitor",
+        "Keywords":  "watch monitor 監視",
+        "GuiOnly":  true
+    },
+    {
+        "Name":  "画像のOCRテキスト化",
+        "Kind":  "Ocr",
+        "Keywords":  "OCR 画像 PDF スキャン 文字認識 テキスト",
+        "GuiOnly":  true
+    }
 ]

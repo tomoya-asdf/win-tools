@@ -91,7 +91,7 @@ static class NativeOcr
         footer.Controls.Add(status);
         layout.Controls.Add(footer, 0, 3);
         form.Controls.Add(layout);
-        NativeTools.ShowStandalone(form);
+        ToolCommandRunner.ShowStandalone(form);
     }
 
     static async Task<(string Text, string Warning)> Recognize(string path, string mode, CancellationToken token)

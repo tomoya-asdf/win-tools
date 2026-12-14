@@ -39,7 +39,7 @@ static class Program
                 return 0;
             }
             if (args is ["--folder-compare"] or ["--folder-logs"] or ["--file-monitor"] or ["--work-logs"] or ["--file-inventory"] or ["--sheet-inventory"] or ["--ocr"])
-                return NativeTools.RunStandalone(args[0]);
+                return ToolCommandRunner.RunStandalone(args[0]);
             if (args.Length != 0 && args is not ["--background"])
                 throw new ArgumentException("未対応の起動引数です。");
             return Resident.Run(args.Length != 0);

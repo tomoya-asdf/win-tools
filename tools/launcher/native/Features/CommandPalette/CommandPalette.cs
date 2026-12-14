@@ -45,7 +45,7 @@ sealed class CommandPalette : Form
             foreach(var t in tools)
                 entries.Add(new(t.Name+"  ["+t.Category+"]",$"{t.Name} {t.Keywords} {t.Kind} {t.Path}",async()=>{
                     // Dialog-based tools and workspaces need a visible owner; ordinary launchers do not.
-                    if(t.Kind is "TemporaryCopy" or "TemporaryClear" or "Workspace" or "AppFolder")owner.OpenTab(0);
+                    if(t.Kind is "TemporaryCopy" or "TemporaryClear" or "TemporaryManager" or "Workspace" or "AppFolder")owner.OpenTab(0);
                     await owner.ExecuteTool(t);
                 }));
             input.Clear();Filter();

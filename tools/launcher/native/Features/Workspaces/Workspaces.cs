@@ -15,7 +15,7 @@ static class Workspaces
         if(binding==null) map.Remove(workspace); else map[workspace]=binding;
         NativeSettings.Atomic(DesktopStore,JsonSerializer.Serialize(map));
     }
-    internal sealed record Workspace(Guid Id, string Name, string[] Targets, Dictionary<string, WorkspaceDesktop.Placement>? Layout = null, string? Memo = null, Dictionary<string, string>? TargetIcons = null);
+    internal sealed record Workspace(Guid Id, string Name, string[] Targets, Dictionary<string, WorkspaceDesktop.Placement>? Layout = null, string? Memo = null, Dictionary<string, string>? TargetIcons = null, int? ThemeColor = null, string? ThemeImage = null);
     internal static List<Workspace> Read() => File.Exists(Store)
         ? JsonSerializer.Deserialize<List<Workspace>>(File.ReadAllText(Store), Program.Json) ?? []
         : [];
@@ -136,6 +136,8 @@ static class Workspaces
         Guid? editing = null;
         bool refreshing = false;
         Dictionary<string, string>? targetIcons = null;
+        int? themeColor = null;
+        string? themeImage = null;
         Button memoButton = null!;
 
         void Edit(Workspace? entry)
@@ -145,6 +147,8 @@ static class Workspaces
             name.Text = entry?.Name ?? "";
             targets.Lines = entry?.Targets ?? [];
             targetIcons = entry?.TargetIcons;
+            themeColor = entry?.ThemeColor;
+            themeImage = entry?.ThemeImage;
         }
         void Refresh(Guid? id)
         {
@@ -197,6 +201,19 @@ static class Workspaces
         {
             if (WorkspaceTargets.EditIcons(dialog, targets.Lines, targetIcons, owner.DarkTheme, out var next)) targetIcons = next;
         }));
+        editActions.Controls.Add(ActionButton("テーマ色を設定…", () =>
+        {
+            using var picker = new ColorDialog { Color = themeColor.HasValue ? Color.FromArgb(themeColor.Value) : Color.FromArgb(32, 48, 72) };
+            if (picker.ShowDialog(dialog) != DialogResult.OK) return;
+            themeColor = picker.Color.ToArgb();
+            themeImage = null;
+        }));
+        editActions.Controls.Add(ActionButton("背景画像を設定…", () =>
+        {
+            using var image = new OpenFileDialog { Filter = "画像|*.png;*.jpg;*.jpeg;*.bmp", Title = "背景画像（省略すると色から生成）" };
+            if (image.ShowDialog(dialog) == DialogResult.OK) { themeImage = image.FileName; themeColor = null; }
+        }));
+        editActions.Controls.Add(ActionButton("テーマを既定に戻す", () => { themeImage = null; themeColor = null; }));
         editActions.Controls.Add(AsyncButton("保存", async () =>
         {
             var title = name.Text.Trim();
@@ -206,7 +223,7 @@ static class Workspaces
             if (await WorkspaceCard.IsOpen(id)) throw new InvalidOperationException("編集するには先にワークスペースを終了してください。");
             var current = Read();
             var previous = current.Find(item => item.Id == id);
-            var entry = WithTargets((previous ?? new Workspace(id, title, paths)) with { Name = title, TargetIcons = targetIcons }, paths);
+            var entry = WithTargets((previous ?? new Workspace(id, title, paths)) with { Name = title, TargetIcons = targetIcons, ThemeColor = themeColor, ThemeImage = themeImage }, paths);
             var updated = current.Where(item => item.Id != id).Append(entry).ToList();
             Save(updated, id);
             dialog.Close();

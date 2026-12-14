@@ -6,7 +6,7 @@ using System.Text.Json;
 using System.Xml.Linq;
 namespace WinTools;
 
-static class NativeTools
+static class ToolCommandRunner
 {
     static Form Dialog(Launcher? owner,string title)=>new(){Text=title,Icon=Program.AppIcon.Value,Size=new Size(1120,700),StartPosition=owner==null?FormStartPosition.CenterScreen:FormStartPosition.CenterParent,Font=owner?.Font??SystemFonts.MessageBoxFont!,MinimizeBox=owner==null,MinimumSize=new Size(600,400),Padding=new Padding(12)};
     internal static void ShowStandalone(Form form)
@@ -40,7 +40,7 @@ static class NativeTools
         {
             case "--folder-compare": FolderComparison.Show(); break;
             case "--work-logs": Events(); break;
-            case "--file-monitor": Monitor(); break;
+            case "--file-monitor": ShowFileOperationMonitor(); break;
             case "--file-inventory": NativeInventory.Show(false); break;
             case "--sheet-inventory": NativeInventory.Show(true); break;
             case "--ocr": NativeOcr.Show(); break;
@@ -65,6 +65,7 @@ static class NativeTools
             case "FolderLogs": return LaunchStandalone("--folder-logs", !IsAdministrator());
             case "TemporaryCopy": var source=Ask(owner,"コピーするファイル・フォルダ（パス入力可）","");if(string.IsNullOrEmpty(source))return "Cancelled";var target=Ask(owner,"一時保存先",NativeSetup.CopyFolder(),true);if(string.IsNullOrEmpty(target))return "Cancelled";Program.Open(NativeTemporary.Copy(source,target));return "Launched";
             case "TemporaryClear": return NativeTemporary.Clear(NativeSetup.CopyFolder(),owner) ? "Succeeded" : "Cancelled";
+            case "TemporaryManager": NativeTemporary.ShowManager(owner); return "Launched";
             case "FileInventory": return LaunchStandalone("--file-inventory");
             case "SheetInventory": return LaunchStandalone("--sheet-inventory");
             case "FileMonitor": return LaunchStandalone("--file-monitor");
@@ -133,7 +134,7 @@ static class NativeTools
         }
     }
 
-    static void Monitor()
+    static void ShowFileOperationMonitor()
     {
         using var dialog = Dialog(null,"ファイル操作監視");
         dialog.ClientSize = new Size(1220, 760);
@@ -141,8 +142,11 @@ static class NativeTools
         bar.WrapContents = true;
         var folder = new TextBox { Width=360 };
         var sub = new CheckBox { Text="サブフォルダ",AutoSize=true };
+        var notifications = new CheckBox { Text="通知", Checked=true, AutoSize=true };
+        using var notifier = new NotifyIcon { Icon = Program.AppIcon.Value, Visible = true, Text = "Win Tools ファイル監視" };
         bar.Controls.Add(folder);
         bar.Controls.Add(sub);
+        bar.Controls.Add(notifications);
         var browse = Launcher.Button("参照",()=>
         {
             using var picker = new FolderBrowserDialog();
@@ -184,7 +188,17 @@ static class NativeTools
             while (batch.Count < limit && queue.TryDequeue(out var entry)) batch.Add(entry);
             var lost = Interlocked.Exchange(ref dropped,0);
             if (lost > 0) batch.Add([DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss.fff zzz"),"Overflow",$"{lost} 件省略",""]);
-            if (batch.Count > 0) log.Append(batch);
+            if (batch.Count > 0)
+            {
+                log.Append(batch);
+                var important = batch.Where(entry => entry[1] is "Created" or "Deleted" or "Renamed" or "Error" or "Overflow").ToArray();
+                if (notifications.Checked && important.Length > 0)
+                {
+                    var latest = important[^1];
+                    string message = important.Length == 1 ? $"{latest[1]}: {latest[2]}" : $"{important.Length} 件のファイル操作を検出しました。\n{latest[1]}: {latest[2]}";
+                    notifier.ShowBalloonTip(3000, "ファイル操作を検出", message, ToolTipIcon.Info);
+                }
+            }
         }
         void SetRunning(bool state)
         {

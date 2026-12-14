@@ -27,7 +27,9 @@ static class ToolIcons
         new("mono-cloud", "白黒・クラウド", "\uE753"),
         new("mono-shield", "白黒・セキュリティ", "\uE72E"),
         new("mono-settings", "白黒・設定", "\uE713"),
-        new("mono-bolt", "白黒・クイック起動", "\uE945")
+        new("mono-bolt", "白黒・クイック起動", "\uE945"),
+        new("mono-archive", "Archive", "\uE7B8"), new("mono-bell", "Notifications", "\uEA8F"),
+        new("mono-palette", "Theme", "\uE790"), new("mono-desktop", "Desktop", "\uE7F4")
     ];
     static readonly Dictionary<string, Preset> ById = Presets.ToDictionary(p => p.Id, StringComparer.Ordinal);
     static string DirectoryPath => Path.Combine(Program.UserDir, "Icons");
@@ -40,7 +42,7 @@ static class ToolIcons
         "Workspace" => "workspace", "AppFolder" => "folder", "ExcelMacro" => "table",
         "FileInventory" => "list", "SheetInventory" => "table", "FolderCompare" => "compare",
         "WorkLogs" => "log", "FolderLogs" => "folder", "TemporaryCopy" => "copy",
-        "TemporaryClear" => "delete", "FileMonitor" => "watch", "Ocr" => "image",
+        "TemporaryClear" => "delete", "TemporaryManager" => "mono-archive", "FileMonitor" => "mono-bell", "Ocr" => "image",
         _ => TargetDefault(tool.Path)
     };
     internal static string TargetDefault(string target) => WorkspaceTargets.IsCommand(target) ? "terminal"

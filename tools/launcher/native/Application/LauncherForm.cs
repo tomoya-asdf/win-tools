@@ -391,7 +391,7 @@ sealed class Launcher : Form, IMessageFilter
         bool wasTopMost=TopMost;
         try{
             if(wasTopMost)TopMost=false;
-            outcome=t.Kind=="Workspace" ? await Workspaces.Run(this,t.Path) : NativeTools.Run(this,t);status.Text=t.Name+": "+outcome;
+            outcome=t.Kind=="Workspace" ? await Workspaces.Run(this,t.Path) : ToolCommandRunner.Run(this,t);status.Text=t.Name+": "+outcome;
             if(wasTopMost && outcome=="Launched")HideToTray();
         }
         catch(Exception e){error=e.Message;MessageBox.Show(this,error,"Win Tools");if(t.Kind=="Workspace")RefreshWorkspaceAvailability();}
@@ -400,7 +400,7 @@ sealed class Launcher : Form, IMessageFilter
             if(wasTopMost)TopMost=true;
             try
             {
-                NativeTools.Record(t, started, outcome, error);
+                ToolCommandRunner.Record(t, started, outcome, error);
                 latest[ExecutionHistoryPanel.HistoryKey(t)] = started;
                 if (list.Items.Cast<ListViewItem>().FirstOrDefault(row => Equals(row.Tag, t)) is { } row)
                     row.SubItems[2].Text = LastRunText(t);

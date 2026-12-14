@@ -244,6 +244,6 @@ static class FolderComparison
         cancel.Click += (_, _) => { active?.Cancel(); status.Text = "中止を要求しました…"; };
         form.FormClosing += (_, e) => { if (active != null && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; cancel.PerformClick(); } };
         form.AcceptButton = run;
-        NativeTools.ShowStandalone(form);
+        ToolCommandRunner.ShowStandalone(form);
     }
 }

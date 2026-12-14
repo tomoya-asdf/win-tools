@@ -105,7 +105,7 @@ static class NativeInventory
         dialog.FormClosing += (_, e) => { if (active != null) { e.Cancel = true; active.Cancel(); } };
         actions.Controls.Add(close); actions.Controls.Add(run);
         dialog.AcceptButton = run; dialog.CancelButton = close;
-        NativeTools.ShowStandalone(dialog);
+        ToolCommandRunner.ShowStandalone(dialog);
     }
 
     static (string Path, bool Overwrite)? ShowPreview(Form parent, string title, string target, bool sheets, Result result, PreviewData data)
