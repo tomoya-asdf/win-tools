@@ -5,15 +5,23 @@ namespace WinTools;
 static class WorkspaceTargets
 {
     const string CommandPrefix = "cmd:";
-    internal const string InputHint = "1 行に 1 件：アプリ・ファイル・フォルダの絶対パス、HTTP(S) URL、または cmd: コマンド";
+    internal const string InputHint = "1 行に 1 件：アプリ・ファイル・フォルダの絶対パス、HTTP(S) URL、または cmd: コマンド（instance:番号| は個別ウィンドウ用）";
     internal const string CommandHint = "コマンドは起動・再起動・個別の「開く」で実行します。信頼できる内容のみ登録し、パスワードなどは入力しないでください。";
-    internal static bool IsCommand(string target) => target.StartsWith(CommandPrefix, StringComparison.OrdinalIgnoreCase);
-    internal static string CommandBody(string target) => target[CommandPrefix.Length..].Trim();
-    internal static bool IsValid(string target) => !string.IsNullOrWhiteSpace(target) &&
-        target.IndexOfAny(['\0', '\r', '\n']) < 0 && (IsCommand(target)
-            ? CommandBody(target).Length is > 0 and <= 8000
-            : Path.IsPathFullyQualified(target) ||
-              (Uri.TryCreate(target, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"));
+    internal static string LaunchValue(string target)
+    {
+        int separator = target.IndexOf('|');
+        return target.StartsWith("instance:", StringComparison.Ordinal) && separator > 9 && int.TryParse(target.AsSpan(9,separator-9),out int number) && number > 0
+            ? target[(separator+1)..] : target;
+    }
+    internal static bool IsCommand(string target) => LaunchValue(target).StartsWith(CommandPrefix, StringComparison.OrdinalIgnoreCase);
+    internal static string CommandBody(string target) => LaunchValue(target)[CommandPrefix.Length..].Trim();
+    internal static bool IsValid(string target)
+    {
+        if (string.IsNullOrWhiteSpace(target) || target.IndexOfAny(['\0', '\r', '\n']) >= 0) return false;
+        string value = LaunchValue(target);
+        return IsCommand(target) ? CommandBody(target).Length is > 0 and <= 8000 : Path.IsPathFullyQualified(value) ||
+            (Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https");
+    }
 
     internal static string[] Parse(IEnumerable<string> lines)
     {

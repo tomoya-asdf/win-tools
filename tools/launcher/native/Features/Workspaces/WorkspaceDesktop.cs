@@ -170,7 +170,7 @@ static class WorkspaceDesktop
     internal static void Restore(Window w, Guid desktop, Placement saved)
     {
         if (!InDesktop(w, desktop)) throw new InvalidOperationException("配置を復元するウィンドウが見つかりません。");
-        var screen = Screen.AllScreens.FirstOrDefault(x => x.DeviceName == saved.Monitor) ?? Screen.PrimaryScreen ?? Screen.FromHandle(w.Handle);
+        var screen = Screen.AllScreens.FirstOrDefault(x => x.DeviceName == saved.Monitor) ?? Screen.FromHandle(w.Handle);
         var bounds=RestoreBounds(saved,screen.Bounds,screen.WorkingArea);
         int x=bounds.X,y=bounds.Y,width=bounds.Width,height=bounds.Height;
         var native = new WindowPlacement { Length = Marshal.SizeOf<WindowPlacement>() };

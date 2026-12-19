@@ -101,7 +101,7 @@ static class NativeSettings
         Action(transferActions,"JSON に書き出す",()=>{using var d=new SaveFileDialog{Filter="JSON|*.json",FileName="WinToolsPalette.json"};if(d.ShowDialog(owner)==DialogResult.OK){var text=Serialize();if(string.Equals(d.FileName,Palette.UserPath,StringComparison.OrdinalIgnoreCase)){Save(text);RestartNotice();}else Atomic(d.FileName,text);}});
         Action(transferActions,"設定を読み込む",()=>{using var d=new OpenFileDialog{Filter="設定ファイル|*.json;*.psd1"};if(d.ShowDialog(owner)!=DialogResult.OK)return;var text=File.ReadAllText(d.FileName);var data=Path.GetExtension(d.FileName).Equals(".psd1",StringComparison.OrdinalIgnoreCase)?Palette.ParseLegacy(text):Palette.Parse(text);Save(Palette.Serialize(data));RestartNotice();});
         Action(transferActions,"設定フォルダを開く",()=>{Directory.CreateDirectory(Program.UserDir);Program.Open(Program.UserDir);});
-        p.Controls.Add(NativeUi.Heading("検索インデックス"));p.Controls.Add(NativeUi.Description("検索対象の設定とインデックスの更新"));AddIndexProgress(owner,p);var searchActions=NativeUi.ActionRow(p);Action(searchActions,"検索元・設定",()=>SearchConfig(owner));Action(searchActions,"今すぐ更新",RequestSearchRefresh);p.Controls.Add(NativeUi.Description("バックグラウンド自動更新"));var scheduleActions=NativeUi.ActionRow(p);Action(scheduleActions,"自動更新を登録",RegisterIndexer);Action(scheduleActions,"自動更新を解除",()=>{try{TaskCommand("/End","/TN",TaskName);}catch{}TaskCommand("/Delete","/TN",TaskName,"/F");});p.Controls.Add(NativeUi.Description("キャッシュの管理（自動更新を停止してから実行）"));var cacheActions=NativeUi.ActionRow(p);Action(cacheActions,"キャッシュ消去",()=>{if(MessageBox.Show(owner,"自動更新を停止してからキャッシュを消去してください。実行しますか？","Win Tools",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;using var process=SearchProcess("purge");process.WaitForExit();if(process.ExitCode!=0)throw new IOException("キャッシュ消去に失敗しました。インデクサーを停止してください。");});
+        p.Controls.Add(NativeUi.Heading("検索インデックス"));p.Controls.Add(NativeUi.Description("検索対象の設定とインデックスの更新"));AddIndexProgress(owner,p);var searchActions=NativeUi.ActionRow(p);Action(searchActions,"検索元・設定",()=>SearchConfig(owner));Action(searchActions,"今すぐ更新",RequestSearchRefresh);Action(searchActions,"NTFS/USN 更新（管理者）",async()=>await RequestNtfsRefresh(owner));p.Controls.Add(NativeUi.Description("バックグラウンド自動更新"));var scheduleActions=NativeUi.ActionRow(p);Action(scheduleActions,"自動更新を登録",RegisterIndexer);Action(scheduleActions,"自動更新を解除",()=>{try{TaskCommand("/End","/TN",TaskName);}catch{}TaskCommand("/Delete","/TN",TaskName,"/F");});p.Controls.Add(NativeUi.Description("キャッシュの管理（自動更新を停止してから実行）"));var cacheActions=NativeUi.ActionRow(p);Action(cacheActions,"キャッシュ消去",()=>{if(MessageBox.Show(owner,"自動更新を停止してからキャッシュを消去してください。実行しますか？","Win Tools",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;using var process=SearchProcess("purge");process.WaitForExit();if(process.ExitCode!=0)throw new IOException("キャッシュ消去に失敗しました。インデクサーを停止してください。");});
         p.Controls.Add(NativeUi.Heading("その他"));
         var exitActions = NativeUi.ActionRow(p);
         var check = Launcher.Button("アップデートの確認");
@@ -133,6 +133,23 @@ static class NativeSettings
     static string Engine=>Program.SearchEngine;
     static string TaskName=>"WinTools-Search-"+WindowsIdentity.GetCurrent().User!.Value;
     internal static void RequestSearchRefresh(){Directory.CreateDirectory(Data);File.WriteAllText(Path.Combine(Data,"refresh.request"),"1");using var process=SearchProcess("scan");}
+    static async Task RequestNtfsRefresh(Launcher owner)
+    {
+        try
+        {
+            Directory.CreateDirectory(Data);
+            try { using var available = new FileStream(Path.Combine(Data,"worker.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None); }
+            catch (IOException) { throw new InvalidOperationException("インデクサーが実行中です。自動更新を停止してから NTFS/USN 更新を実行してください。"); }
+            var start = new ProcessStartInfo(Engine) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden };
+            foreach (var arg in new[] { "scan", "--base", Data }) start.ArgumentList.Add(arg);
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("インデクサーを起動できませんでした。");
+            await process.WaitForExitAsync();
+            if (process.ExitCode != 0) throw new InvalidOperationException("NTFS/USN 更新に失敗しました。検索進捗を確認してください。");
+            if (!owner.IsDisposed) owner.ResetSearchViews();
+        }
+        catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223) { }
+        catch (Exception e) { if (!owner.IsDisposed) MessageBox.Show(owner,e.Message,"Win Tools",MessageBoxButtons.OK,MessageBoxIcon.Warning); }
+    }
     static Process SearchProcess(string command){if(!File.Exists(Engine))throw new FileNotFoundException("検索エンジンがありません。");var p=new ProcessStartInfo(Engine){UseShellExecute=false,CreateNoWindow=true};foreach(var a in new[]{command,"--base",Data})p.ArgumentList.Add(a);return Process.Start(p)!;}
     static void TaskCommand(params string[] args){var psi=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"schtasks.exe")){UseShellExecute=false,CreateNoWindow=true};foreach(var a in args)psi.ArgumentList.Add(a);using var p=Process.Start(psi)!;p.WaitForExit();if(p.ExitCode!=0)throw new InvalidOperationException("タスク操作に失敗しました: "+p.ExitCode);}
     static void RegisterIndexer()

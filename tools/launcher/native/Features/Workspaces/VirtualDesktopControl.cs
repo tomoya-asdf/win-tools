@@ -31,6 +31,8 @@ static class VirtualDesktopControl
     internal static bool CanTryUnknown => DesktopCompatibility.CanTryCurrent;
     internal static bool SupportsDesktopNames => Profile.SupportsDesktopNames;
     internal static bool SupportsDesktopReorder => Profile.SupportsReorder;
+    internal static bool ExperimentalWritesEnabled => experimentalWrites && !savedFault && !blocked;
+    internal static bool UnknownTrialEnabled => unknownTrial;
     internal static bool WritesAllowed => !blocked && !savedFault && compatible == true && (Profile.Writable ||
         (DesktopCompatibility.AllowsExperimentalWrites(Profile) && experimentalWrites));
     static void SaveResult(bool fault = false, bool force = false)

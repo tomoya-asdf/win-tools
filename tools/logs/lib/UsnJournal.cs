@@ -54,6 +54,24 @@ namespace WinTools
         private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle,
             StringBuilder path, uint size, uint flags);
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FileInformation
+        {
+            public uint Attributes, CreationLow, CreationHigh, AccessLow, AccessHigh, WriteLow, WriteHigh,
+                VolumeSerial, SizeHigh, SizeLow, Links, IdHigh, IdLow;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
+
+        internal static ulong DirectoryId(string directory)
+        {
+            using var handle = CreateFile(directory, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+            if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var information))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot obtain directory file ID.");
+            return ((ulong)information.IdHigh << 32) | information.IdLow;
+        }
+
         private static SafeFileHandle OpenVolume(string drive)
         {
             SafeFileHandle handle = CreateFile(@"\\.\" + drive, 0x80000000,
@@ -139,6 +157,101 @@ namespace WinTools
         }
 
         internal readonly record struct Position(ulong Journal, long Next);
+
+        internal static Position IndexPosition(string drive)
+        {
+            using var volume = OpenVolume(drive);
+            return JournalRange(volume).Tail;
+        }
+
+        private static (long First, Position Tail) JournalRange(SafeFileHandle volume)
+        {
+            byte[] journal = new byte[96];
+            if (!DeviceIoControl(volume, QueryJournal, null, 0, journal, journal.Length, out int returned, IntPtr.Zero))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot query USN journal.");
+            if (returned < 56) throw new InvalidDataException("Truncated journal information.");
+            return (Math.Max(BitConverter.ToInt64(journal, 8), BitConverter.ToInt64(journal, 24)),
+                new Position(BitConverter.ToUInt64(journal, 0), BitConverter.ToInt64(journal, 16)));
+        }
+
+        // A null path means a full reconciliation is required. Directory moves can change
+        // the path of every descendant without recording changes to those descendants.
+        internal static (string[]? Paths, Position Next) IndexChanges(string drive, string root, Position previous,
+            IReadOnlyDictionary<ulong,string> directories, IReadOnlySet<ulong> ancestors)
+        {
+            using var volume = OpenVolume(drive);
+            var (first, tail) = JournalRange(volume);
+            if (previous.Journal != tail.Journal || previous.Next < first || previous.Next > tail.Next)
+                return (null, tail);
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var linkCounts = new Dictionary<ulong,uint>();
+            byte[] buffer = new byte[1024 * 1024];
+            byte[] input = new byte[48];
+            // All data/name/metadata/security changes, including hard-link and reparse changes.
+            Array.Copy(BitConverter.GetBytes(uint.MaxValue), 0, input, 8, 4);
+            Array.Copy(BitConverter.GetBytes(tail.Journal), 0, input, 32, 8);
+            Array.Copy(BitConverter.GetBytes((ushort)2), 0, input, 40, 2);
+            Array.Copy(BitConverter.GetBytes((ushort)2), 0, input, 42, 2);
+            string Prefix(string path) => Path.TrimEndingDirectorySeparator(path) + (Path.EndsInDirectorySeparator(Path.TrimEndingDirectorySeparator(path)) ? "" : Path.DirectorySeparatorChar.ToString());
+            string rootPrefix = Prefix(root);
+            long cursor = previous.Next;
+            int records = 0;
+            while (cursor < tail.Next)
+            {
+                Array.Copy(BitConverter.GetBytes(cursor), 0, input, 0, 8);
+                if (!DeviceIoControl(volume, ReadJournal, input, input.Length, buffer, buffer.Length, out int returned, IntPtr.Zero))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot read USN journal.");
+                if (returned < 8) throw new InvalidDataException("Truncated USN buffer.");
+                int offset = 8;
+                while (offset < returned)
+                {
+                    if (++records > 200000 || returned - offset < 60) return (null, tail);
+                    uint size = BitConverter.ToUInt32(buffer, offset);
+                    ushort nameLength = BitConverter.ToUInt16(buffer, offset + 56), nameOffset = BitConverter.ToUInt16(buffer, offset + 58);
+                    if (size < 60 || size > returned - offset || BitConverter.ToUInt16(buffer, offset + 4) != 2 || nameOffset < 60 || nameLength % 2 != 0 || nameOffset + nameLength > size)
+                        return (null, tail);
+                    long usn = BitConverter.ToInt64(buffer, offset + 24);
+                    uint reason = BitConverter.ToUInt32(buffer, offset + 40), attributes = BitConverter.ToUInt32(buffer, offset + 52);
+                    if (usn < tail.Next && (reason & 0x7fffffff) != 0)
+                    {
+                        ulong id = BitConverter.ToUInt64(buffer, offset + 8), parentId = BitConverter.ToUInt64(buffer, offset + 16);
+                        bool directory = (attributes & 0x10) != 0;
+                        if (directory && ancestors.Contains(id) && (reason & 0x00103B00) != 0) return (null, tail);
+                        if (directories.TryGetValue(parentId, out var parent))
+                        {
+                            string path = Path.Combine(parent, Encoding.Unicode.GetString(buffer, offset + nameOffset, nameLength));
+                            if ((reason & 0x13000) != 0 || directory && (reason & 0x00103B00) != 0) return (null, tail);
+                            if (path.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase) && !path.Equals(root, StringComparison.OrdinalIgnoreCase)) paths.Add(path);
+                        }
+                        else if (!directory && (reason & 0x18877) != 0)
+                        {
+                            // A change made through another hard link could affect an indexed file.
+                            if ((reason & 0x10000) != 0) return (null, tail);
+                            if (!linkCounts.TryGetValue(id, out uint links))
+                            {
+                                var descriptor = new FileIdDescriptor { Size = 24, Type = 0, Id = id };
+                                using var file = OpenFileById(volume, ref descriptor, 0, 7, IntPtr.Zero, 0);
+                                if (file.IsInvalid)
+                                {
+                                    int error = Marshal.GetLastWin32Error();
+                                    if (error is not (2 or 3 or 1168)) return (null, tail);
+                                    links = 0;
+                                }
+                                else if (GetFileInformationByHandle(file, out var information)) links = information.Links;
+                                else return (null, tail);
+                                linkCounts.Add(id, links);
+                            }
+                            if (links > 1) return (null, tail);
+                        }
+                    }
+                    offset += (int)size;
+                }
+                long next = BitConverter.ToInt64(buffer, 0);
+                if (next <= cursor) return (null, tail);
+                cursor = next;
+            }
+            return (paths.ToArray(), tail);
+        }
 
         internal static (FolderChange[] Rows, Position Next) Read(string drive, DateTime start, DateTime end,
             int maxEvents, string nameContains, Position? previous, CancellationToken cancellation)

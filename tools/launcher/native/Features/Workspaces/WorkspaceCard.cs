@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 
 namespace WinTools;
 
@@ -11,6 +12,10 @@ sealed class WorkspaceCard : Form
     readonly Guid desktop, origin;
     readonly Launcher owner;
     readonly System.Windows.Forms.Timer monitor = new() { Interval = 1500 };
+    readonly System.Windows.Forms.Timer bannerInput = new() { Interval = 50 };
+    [DllImport("user32.dll")] static extern int GetWindowLongW(nint window,int index);
+    [DllImport("user32.dll")] static extern int SetWindowLongW(nint window,int index,int value);
+    [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(nint window,uint color,byte alpha,uint flags);
     readonly ListView targets = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
     readonly ToolIcons.Renderer targetIcons = new();
     readonly Label nameLabel = new() { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
@@ -46,9 +51,17 @@ sealed class WorkspaceCard : Form
         foreach (var card in Active.Values.ToArray()) card.Dispose();
         Active.Clear();
     }
+    internal static void RefreshAppearance()
+    {
+        foreach (var card in Active.Values.ToArray()) card.ApplyAppearance();
+    }
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (e.CloseReason == CloseReason.UserClosing && !allowClose) e.Cancel = true;
+        if (e.CloseReason == CloseReason.UserClosing && !allowClose)
+        {
+            e.Cancel = true;
+            if (!busy) { compact = true; ApplyAppearance(); }
+        }
         base.OnFormClosing(e);
     }
     internal static async Task<bool> IsOpen(Guid id)
@@ -78,7 +91,7 @@ sealed class WorkspaceCard : Form
         if (Active.TryGetValue(workspace.Id, out var existing))
         {
             await VirtualDesktopControl.SwitchAsync(existing.desktop);
-            existing.Activate(); return true;
+            existing.compact = false; existing.ApplyAppearance(); existing.Activate(); return true;
         }
         var bindings=Workspaces.ReadDesktops();
         bool reuse=bindings.TryGetValue(workspace.Id,out var binding) && ids.Contains(binding.Desktop);
@@ -143,16 +156,18 @@ sealed class WorkspaceCard : Form
         nameRow.Controls.Add(nameLabel, 0, 0); nameRow.Controls.Add(toggle, 1, 0);
         stack.Controls.Add(nameRow, 0, 1);
         workspaceActions.Controls.AddRange([
+            NativeUi.MenuButton("ワークスペース",
             Launcher.Button("登録項目を編集", () => _ = Perform(() => { EditTargets(); return Task.CompletedTask; }, requiresDesktop: false)),
             Launcher.Button("メモ", () => _ = Perform(() => { status.Text = Workspaces.EditMemo(this, workspace.Id) ? "メモを保存しました。" : "メモは変更していません。"; return Task.CompletedTask; }, requiresDesktop: false)),
-            Launcher.Button("一覧・移動", () => _ = Perform(Browse)),
-            Launcher.Button("表示設定", () => _ = Perform(() => { WorkspaceAppearance.Edit(this, () => { foreach(var card in Active.Values.ToArray()) card.ApplyAppearance(); owner.NotifyWorkspaceOpacityChanged(); }); return Task.CompletedTask; }, requiresDesktop: false))]);
-        layoutActions.Controls.AddRange([
+            Launcher.Button("表示設定", () => _ = Perform(() => { WorkspaceAppearance.Edit(this, () => { foreach(var card in Active.Values.ToArray()) card.ApplyAppearance(); owner.NotifyWorkspaceOpacityChanged(); }); return Task.CompletedTask; }, requiresDesktop: false))),
+            NativeUi.MenuButton("配置",
             Launcher.Button("配置保存", () => _ = Perform(() => { SaveApprovedLayout(); return Task.CompletedTask; })),
             Launcher.Button("再配置", () => _ = Perform(() => { RestoreApprovedLayout(); return Task.CompletedTask; })),
-            Launcher.Button("配置・関連付け", () => _ = Perform(() => { SaveLayout(); return Task.CompletedTask; })),
+            Launcher.Button("配置・関連付け", () => _ = Perform(() => { SaveLayout(); return Task.CompletedTask; }))),
+            Launcher.Button("一覧・移動", () => _ = Perform(Browse)),
+            NativeUi.MenuButton("終了・再起動",
             Launcher.Button("再起動", () => _ = Perform(() => StopOrRestart(true))),
-            Launcher.Button("終了", () => _ = Perform(() => StopOrRestart(false)))]);
+            Launcher.Button("終了", () => _ = Perform(() => StopOrRestart(false))))]);
         itemActions.Controls.AddRange([
             Launcher.Button("開く", () => _ = Perform(OpenSelected)),
             Launcher.Button("閉じる", () => _ = Perform(CloseSelected))]);
@@ -171,13 +186,32 @@ sealed class WorkspaceCard : Form
         });
         RefreshTargetRows();
         targets.ShowItemToolTips = true;
-        targets.DoubleClick += (_, _) => { if (!busy && SelectedTarget is string target) ShowMessage(target, "登録項目"); };
+        targets.DoubleClick += (_, _) => { if (!busy) _ = Perform(OpenSelected); };
+        var targetMenu = new ContextMenuStrip();
+        targetMenu.Items.Add("開く", null, (_, _) => _ = Perform(OpenSelected));
+        targetMenu.Items.Add("閉じる", null, (_, _) => _ = Perform(CloseSelected));
+        targetMenu.Items.Add("登録内容を表示", null, (_, _) => { if (SelectedTarget is string target) ShowMessage(WorkspaceTargets.LaunchValue(target), "登録項目"); });
+        targetMenu.Opening += (_, e) => e.Cancel = busy || SelectedTarget == null;
+        targets.MouseDown += (_, e) => { if (e.Button == MouseButtons.Right) { targets.SelectedItems.Clear(); if (targets.GetItemAt(e.X,e.Y) is { } item) item.Selected = item.Focused = true; } };
+        targets.ContextMenuStrip = targetMenu; targets.Disposed += (_, _) => targetMenu.Dispose();
         stack.Controls.Add(targets, 0, 3); stack.Controls.Add(itemActions, 0, 4); stack.Controls.Add(status, 0, 5); stack.Dock=DockStyle.None;stack.Location=Point.Empty;viewport.Controls.Add(stack);Controls.Add(viewport);
         NativeUi.Apply(this, palette.Dark);
         monitor.Tick += (_,_) => { if(!busy&&(CardScreen().WorkingArea!=lastArea||lastDpi!=DeviceDpi))ApplyAppearance();MonitorTargets(); };
+        bannerInput.Tick += (_, _) => UpdateBannerInput();
         Shown += (_,_) => ApplyAppearance();
         FormClosed += (_,_) => Active.Remove(workspace.Id);
         ApplyAppearance();
+    }
+    void UpdateBannerInput()
+    {
+        if (!IsHandleCreated || IsDisposed) return;
+        const int transparent = 0x20, layered = 0x80000;
+        bool passThrough = compact && appearance.ClickThroughBanner && (ModifierKeys & Keys.Control) == 0;
+        int style = GetWindowLongW(Handle,-20);
+        int desired = passThrough ? style | transparent | layered : style & ~transparent;
+        if (desired == style) return;
+        SetWindowLongW(Handle,-20,desired);
+        if (passThrough && (style & layered) == 0) SetLayeredWindowAttributes(Handle,0,(byte)Math.Round(Opacity*255),2);
     }
     void ApplyAppearance()
     {
@@ -192,7 +226,9 @@ sealed class WorkspaceCard : Form
         Opacity = new Palette().Int("WorkspaceOpacityPercent", 96, 50, 100) / 100d;
         var area = CardScreen().WorkingArea;lastArea=area;lastDpi=DeviceDpi;
         var scale = DeviceDpi / 96f;
-        toggle.Text = compact ? "詳細 ▼" : "縮小 ▲";
+        toggle.Text = compact ? appearance.ClickThroughBanner ? "Ctrl + 詳細 ▼" : "詳細 ▼" : "縮小 ▲";
+        if (compact && appearance.ClickThroughBanner) bannerInput.Start(); else bannerInput.Stop();
+        UpdateBannerInput();
         var font = new Font(appearance.NameFont,appearance.NameSize,FontStyle.Bold);
         nameLabel.Font = font; nameFont?.Dispose(); nameFont = font;
         nameLabel.ForeColor = appearance.NameColor is int color ? Color.FromArgb(color) : NativeUi.Accent(new Palette().Dark);
@@ -212,7 +248,7 @@ sealed class WorkspaceCard : Form
             {
                 foreach (int row in new[] { 0, 2, 3, 4, 5 }) stack.RowStyles[row].Height = 0;
                 int desired = measured.Width + toggle.GetPreferredSize(Size.Empty).Width + toggle.Margin.Horizontal + nameLabel.Margin.Horizontal + Padding.Horizontal + 12;
-                ClientSize = new Size(Math.Min(Math.Max((int)(220 * scale), desired), Math.Max(100, area.Width - 24)),
+                ClientSize = new Size(appearance.FullWidthBanner ? area.Width : Math.Min(Math.Max((int)(220 * scale), desired), Math.Max(100, area.Width - 24)),
                     Math.Min(headerHeight + Padding.Vertical, Math.Max(40, area.Height - 24)));
                 stack.Size = new Size(Math.Max(1, ClientSize.Width - Padding.Horizontal), Math.Max(1, ClientSize.Height - Padding.Vertical));
             }
@@ -268,7 +304,7 @@ sealed class WorkspaceCard : Form
     void PositionCard()
     {
         var area = CardScreen().WorkingArea;
-        Location = new Point(appearance.Corner.EndsWith("R") ? Math.Max(area.Left,area.Right-Width-12) : area.Left+12,
+        Location = new Point(compact && appearance.FullWidthBanner ? area.Left : appearance.Corner.EndsWith("R") ? Math.Max(area.Left,area.Right-Width-12) : area.Left+12,
             appearance.Corner.StartsWith("B") ? Math.Max(area.Top,area.Bottom-Height-12) : area.Top+12);
         int d = Math.Min(new Palette().Int("WorkspaceCornerRadius",16,0,32)*DeviceDpi/96*2,Math.Min(Width,Height));
         var old = Region;
@@ -307,7 +343,8 @@ sealed class WorkspaceCard : Form
             targets.Items.Clear();
             foreach (var target in workspace.Targets)
             {
-                var row = new ListViewItem([target, "未確認"]) { Tag = target, ToolTipText = target };
+                string caption = workspace.Layout?.GetValueOrDefault(target)?.TitleHint ?? WorkspaceTargets.LaunchValue(target);
+                var row = new ListViewItem([caption, "未確認"]) { Tag = target, ToolTipText = WorkspaceTargets.LaunchValue(target) };
                 targets.Items.Add(row);
                 if (TargetKey.Equals(target, selected)) row.Selected = true;
             }
@@ -422,19 +459,23 @@ sealed class WorkspaceCard : Form
             }
             // Exact executable or previously saved executable+title may be discovered later or opened manually.
             // These associations are advisory only: bulk shutdown never closes them without approval.
-            if (workspace.Targets.Any(t=>!WorkspaceTargets.IsCommand(t)&&!windows.ContainsKey(t)&&!pending.ContainsKey(t)))
+            if (workspace.Targets.Any(t=>!windows.ContainsKey(t)&&!pending.ContainsKey(t)))
             {
                 var candidates = WorkspaceDesktop.Windows(desktop);
                 var exe = candidates.ToDictionary(w=>w.Handle,WorkspaceDesktop.Executable);
                 var folders = WorkspaceDesktop.ExplorerFolders();
-                foreach(var target in workspace.Targets.Where(t=>!WorkspaceTargets.IsCommand(t)&&!windows.ContainsKey(t)&&!pending.ContainsKey(t)))
+                foreach(var target in workspace.Targets.Where(t=>!windows.ContainsKey(t)&&!pending.ContainsKey(t)))
                 {
                     var saved = workspace.Layout?.GetValueOrDefault(target);
-                    bool isExe = Path.GetExtension(target).Equals(".exe",StringComparison.OrdinalIgnoreCase);
-                    var matches = candidates.Where(w=>windows.Values.All(old=>old.Handle!=w.Handle) && (
-                        isExe && StringComparer.OrdinalIgnoreCase.Equals(exe[w.Handle],target) ||
-                        folders.TryGetValue(w.Handle,out var folder) && StringComparer.OrdinalIgnoreCase.Equals(Path.TrimEndingDirectorySeparator(folder),Path.TrimEndingDirectorySeparator(target)) ||
-                        saved?.ExecutableHint is string executable && saved.TitleHint is string title && w.Title==title && StringComparer.OrdinalIgnoreCase.Equals(exe[w.Handle],executable))).Take(2).ToArray();
+                    var available = candidates.Where(w=>windows.Values.All(old=>old.Handle!=w.Handle)).ToArray();
+                    var exact = available.Where(w=>saved?.ExecutableHint is string executable && saved.TitleHint is string title && w.Title==title && StringComparer.OrdinalIgnoreCase.Equals(exe[w.Handle],executable)).Take(2).ToArray();
+                    if (exact.Length == 1) { windows[target] = exact[0]; continue; }
+                    if (WorkspaceTargets.IsCommand(target)) continue;
+                    string launch = WorkspaceTargets.LaunchValue(target);
+                    if (workspace.Targets.Count(t => StringComparer.OrdinalIgnoreCase.Equals(WorkspaceTargets.LaunchValue(t),launch)) > 1) continue;
+                    bool isExe = Path.GetExtension(launch).Equals(".exe",StringComparison.OrdinalIgnoreCase);
+                    var matches = available.Where(w => isExe && StringComparer.OrdinalIgnoreCase.Equals(exe[w.Handle],launch) ||
+                        folders.TryGetValue(w.Handle,out var folder) && StringComparer.OrdinalIgnoreCase.Equals(Path.TrimEndingDirectorySeparator(folder),Path.TrimEndingDirectorySeparator(launch))).Take(2).ToArray();
                     if(matches.Length==1) windows[target]=matches[0];
                 }
             }
@@ -450,7 +491,7 @@ sealed class WorkspaceCard : Form
     }
     protected override void Dispose(bool disposing)
     {
-        if (disposing && !IsDisposed) { monitor.Stop(); monitor.Dispose(); lifetime.Cancel(); lifetime.Dispose(); nameFont?.Dispose(); targetIcons.Dispose(); }
+        if (disposing && !IsDisposed) { bannerInput.Stop(); bannerInput.Dispose(); monitor.Stop(); monitor.Dispose(); lifetime.Cancel(); lifetime.Dispose(); nameFont?.Dispose(); targetIcons.Dispose(); }
         base.Dispose(disposing);
     }
     async Task Perform(Func<Task> action, bool requiresDesktop = true)
@@ -474,6 +515,7 @@ sealed class WorkspaceCard : Form
     internal static Process? Launch(string target)
     {
         if (WorkspaceTargets.IsCommand(target)) return Process.Start(WorkspaceTargets.CommandStartInfo(target));
+        target = WorkspaceTargets.LaunchValue(target);
         var start = new ProcessStartInfo(target) { UseShellExecute = true };
         if (!(Uri.TryCreate(target, UriKind.Absolute, out var url) && url.Scheme is "http" or "https"))
         {
@@ -511,6 +553,7 @@ sealed class WorkspaceCard : Form
                     using var command = Launch(target);
                     requestedCommands.Add(target);
                     commandRequests++;
+                    if (workspace.Layout?.GetValueOrDefault(target)?.TitleHint != null) attempts.Add((target,null,0));
                     continue;
                 }
                 long requested = DateTime.UtcNow.AddSeconds(-1).Ticks; // Allow for Windows process timestamp granularity.

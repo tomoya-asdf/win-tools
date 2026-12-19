@@ -33,13 +33,27 @@ static class NativeUi
     internal static void FitToScreen(Form form, Form? owner = null)
     {
         var screen = owner == null ? Screen.FromPoint(Cursor.Position) : Screen.FromControl(owner);
-        FitToArea(form, screen.WorkingArea);
+        var area = screen.WorkingArea;
+        FitToArea(form, area);
+        if (form.StartPosition is FormStartPosition.CenterScreen or FormStartPosition.CenterParent)
+        {
+            var anchor = owner?.Bounds ?? area;
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(anchor.Left + (anchor.Width-form.Width)/2, anchor.Top+(anchor.Height-form.Height)/2);
+            KeepInArea(form,area);
+        }
     }
 
     internal static void FitToArea(Form form, Rectangle area)
     {
         form.MinimumSize = new Size(Math.Min(form.MinimumSize.Width, area.Width), Math.Min(form.MinimumSize.Height, area.Height));
         form.Size = new Size(Math.Min(form.Width, area.Width), Math.Min(form.Height, area.Height));
+    }
+    internal static void KeepInArea(Form form, Rectangle area)
+    {
+        FitToArea(form,area);
+        form.Location = new Point(Math.Clamp(form.Left,area.Left,Math.Max(area.Left,area.Right-form.Width)),
+            Math.Clamp(form.Top,area.Top,Math.Max(area.Top,area.Bottom-form.Height)));
     }
 
     internal static void Apply(Control control,bool dark)
@@ -96,6 +110,19 @@ static class NativeUi
         parent.ClientSizeChanged+=(_,_)=>Fit();Fit();return row;
     }
     internal static Label Description(string text)=>new(){Text=text,AutoSize=true,Margin=new Padding(3,0,3,5)};
+    internal static Button MenuButton(string title, params Button[] actions)
+    {
+        var menu = new ContextMenuStrip();
+        foreach (var action in actions)
+        {
+            var item = menu.Items.Add(action.Text, null, (_, _) => action.PerformClick());
+            menu.Opening += (_, _) => item.Enabled = action.Enabled;
+        }
+        var button = Launcher.Button(title + " ▾");
+        button.Click += (_, _) => menu.Show(button,new Point(0,button.Height));
+        button.Disposed += (_, _) => { menu.Dispose(); foreach (var action in actions) action.Dispose(); };
+        return button;
+    }
     internal static void ResponsiveFields(FlowLayoutPanel panel){
         void Fit(){int width=Math.Max(120,panel.ClientSize.Width-panel.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-12);foreach(Control c in panel.Controls){if(c is TextBox or ListBox)c.Width=width;if(c is Label l)l.MaximumSize=new Size(width,0);}}
         panel.ClientSizeChanged+=(_,_)=>Fit();panel.ControlAdded+=(_,_)=>Fit();Fit();

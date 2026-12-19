@@ -46,6 +46,7 @@ sealed class Launcher : Form, IMessageFilter
                     : new Point(Math.Clamp(point.X, area.Left, Math.Max(area.Left, area.Right - Width)),
                         Math.Clamp(point.Y, area.Top, Math.Max(area.Top, area.Bottom - Height)));
             }
+            else NativeUi.KeepInArea(this,Screen.FromRectangle(Bounds).WorkingArea);
             Show();
         }
         try
@@ -121,7 +122,7 @@ sealed class Launcher : Form, IMessageFilter
         {
             if (row.Tag is not Tool tool) return;
             if (tool.Kind == "Workspace")
-                toolIcons.Draw(g, bounds, null, "workspace", WorkspaceStatusDrawing.MarkerColor(row.Name) ?? Color.Gray);
+                toolIcons.Draw(g, bounds, tool.IconId, "workspace", WorkspaceStatusDrawing.MarkerColor(row.Name) ?? Color.Gray);
             else toolIcons.Draw(g, bounds, tool.IconId, ToolIcons.Default(tool), color);
         });
         var iconMenu = new ContextMenuStrip();
@@ -197,7 +198,7 @@ sealed class Launcher : Form, IMessageFilter
         list.Columns[2].Width = Math.Max(TextRenderer.MeasureText("0000-00-00 00:00:00", list.Font).Width + 24, available / 5);
         list.Columns[0].Width = Math.Max(120, available - list.Columns[1].Width - list.Columns[2].Width);
     }
-    void ToggleExpanded(){if(expanded){expanded=false;if(restoredBounds is Rectangle r)Bounds=r;restoredBounds=null;}else{restoredBounds=Bounds;expanded=true;Bounds=Screen.FromControl(this).WorkingArea;}Round();}
+    void ToggleExpanded(){if(expanded){expanded=false;if(restoredBounds is Rectangle r){Bounds=r;NativeUi.KeepInArea(this,Screen.FromRectangle(r).WorkingArea);}restoredBounds=null;}else{restoredBounds=Bounds;expanded=true;Bounds=Screen.FromControl(this).WorkingArea;}Round();}
     protected override void WndProc(ref Message m)
     {
         const int WM_NCHITTEST=0x84;

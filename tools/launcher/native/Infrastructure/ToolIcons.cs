@@ -39,15 +39,15 @@ static class ToolIcons
 
     internal static string Default(Tool tool) => tool.Kind switch
     {
-        "Workspace" => "workspace", "AppFolder" => "folder", "ExcelMacro" => "table",
+        "Workspace" or "CaptureWorkspace" => "workspace", "AppFolder" => "folder", "ExcelMacro" => "table",
         "FileInventory" => "list", "SheetInventory" => "table", "FolderCompare" => "compare",
         "WorkLogs" => "log", "FolderLogs" => "folder", "TemporaryCopy" => "copy",
         "TemporaryClear" => "delete", "TemporaryManager" => "mono-archive", "FileMonitor" => "mono-bell", "Ocr" => "image",
         _ => TargetDefault(tool.Path)
     };
     internal static string TargetDefault(string target) => WorkspaceTargets.IsCommand(target) ? "terminal"
-        : Uri.TryCreate(target, UriKind.Absolute, out var url) && url.Scheme is "http" or "https" ? "web"
-        : Path.GetExtension(target).Equals(".exe", StringComparison.OrdinalIgnoreCase) ? "app" : "file";
+        : Uri.TryCreate(WorkspaceTargets.LaunchValue(target), UriKind.Absolute, out var url) && url.Scheme is "http" or "https" ? "web"
+        : Path.GetExtension(WorkspaceTargets.LaunchValue(target)).Equals(".exe", StringComparison.OrdinalIgnoreCase) ? "app" : "file";
     static string? ImportedPath(string? id)
     {
         if (id is not { Length: 68 } || !id.StartsWith("png:", StringComparison.Ordinal)) return null;

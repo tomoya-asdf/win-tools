@@ -38,14 +38,37 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
         grid.RowStyles.Add(new(SizeType.AutoSize)); grid.RowStyles.Add(new(SizeType.AutoSize));
         grid.RowStyles.Add(new(SizeType.Percent, 100)); grid.RowStyles.Add(new(SizeType.Absolute, 115));
         var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-        var copy = Launcher.Button("選択内容をコピー", () => {
+        void CopySelected()
+        {
             if (list.SelectedItems.Count == 0) return;
             try { Clipboard.SetText(((Entry)list.SelectedItems[0].Tag!).Text); ignored = GetClipboardSequenceNumber(); }
             catch (ExternalException) { status.Text = "クリップボードを使用中です。再試行してください。"; }
-        });
-        copy.Enabled = false;
-        bar.Controls.Add(capture); bar.Controls.Add(copy);
-        bar.Controls.Add(Launcher.Button("履歴を消去", () => { retry.Stop(); last = null; captured.Clear(); list.Items.Clear(); preview.Clear(); copy.Enabled = false; loadFailed = false; dirty = true; Save(); }));
+        }
+        void DeleteSelected()
+        {
+            if (list.SelectedItems.Count == 0) return;
+            var selected = list.SelectedItems[0];
+            int count = captured.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var item = captured.Dequeue();
+                if (item != selected) captured.Enqueue(item);
+            }
+            list.Items.Remove(selected);
+            last = (captured.LastOrDefault()?.Tag as Entry)?.Text;
+            dirty = true;
+            Save();
+        }
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("選択内容をコピー", null, (_, _) => CopySelected());
+        menu.Items.Add("選択内容を削除", null, (_, _) => DeleteSelected());
+        menu.Opening += (_, e) => e.Cancel = list.SelectedItems.Count == 0;
+        list.MouseDown += (_, e) => { if (e.Button == MouseButtons.Right) { list.SelectedItems.Clear(); if (list.GetItemAt(e.X, e.Y) is { } item) item.Selected = item.Focused = true; } };
+        list.ContextMenuStrip = menu;
+        list.Disposed += (_, _) => menu.Dispose();
+        list.ItemActivate += (_, _) => CopySelected();
+        bar.Controls.Add(capture);
+        bar.Controls.Add(Launcher.Button("全履歴を削除", () => { retry.Stop(); last = null; captured.Clear(); list.Items.Clear(); preview.Clear(); loadFailed = false; dirty = true; Save(); }));
         try
         {
             if (File.Exists(RetentionPath) && int.TryParse(File.ReadAllText(RetentionPath), out int saved) &&
@@ -71,7 +94,7 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
         list.Columns.Add("時刻", 160); list.Columns.Add("コピーしたテキスト", 480);
         new TableSort(list, (item, column) => column == 0 ? ((Entry)item.Tag!).Time : (IComparable?)null).Enable();
         list.ClientSizeChanged += (_, _) => list.Columns[1].Width = Math.Max(100, list.ClientSize.Width - list.Columns[0].Width - SystemInformation.VerticalScrollBarWidth - 4);
-        list.SelectedIndexChanged += (_, _) => { copy.Enabled = list.SelectedItems.Count > 0; preview.Text = copy.Enabled ? ((Entry)list.SelectedItems[0].Tag!).Text : ""; };
+        list.SelectedIndexChanged += (_, _) => preview.Text = list.SelectedItems.Count > 0 ? ((Entry)list.SelectedItems[0].Tag!).Text : "";
         grid.Controls.Add(bar, 0, 0); grid.Controls.Add(status, 0, 1); grid.Controls.Add(list, 0, 2); grid.Controls.Add(preview, 0, 3);
         grid.SetColumnSpan(bar, 2); grid.SetColumnSpan(status, 2);
         var presets = new ClipboardPresets(owner, text => PresetClipboard.Copy(Handle, text));
@@ -214,7 +237,7 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
     {
         saveTimer.Stop();
         if (!dirty) return;
-        if (loadFailed) { status.Text = "保存済みの履歴を読み込めません。履歴を消去すると保存を再開できます。"; return; }
+        if (loadFailed) { status.Text = "保存済みの履歴を読み込めません。全履歴を削除すると保存を再開できます。"; return; }
         try
         {
             if (captured.Count == 0) File.Delete(Store);

@@ -15,7 +15,7 @@ static class Workspaces
         if(binding==null) map.Remove(workspace); else map[workspace]=binding;
         NativeSettings.Atomic(DesktopStore,JsonSerializer.Serialize(map));
     }
-    internal sealed record Workspace(Guid Id, string Name, string[] Targets, Dictionary<string, WorkspaceDesktop.Placement>? Layout = null, string? Memo = null, Dictionary<string, string>? TargetIcons = null, int? ThemeColor = null, string? ThemeImage = null);
+    internal sealed record Workspace(Guid Id, string Name, string[] Targets, Dictionary<string, WorkspaceDesktop.Placement>? Layout = null, string? Memo = null, Dictionary<string, string>? TargetIcons = null, int? ThemeColor = null, string? ThemeImage = null, string? IconId = null);
     internal static List<Workspace> Read() => File.Exists(Store)
         ? JsonSerializer.Deserialize<List<Workspace>>(File.ReadAllText(Store), Program.Json) ?? []
         : [];
@@ -41,7 +41,7 @@ static class Workspaces
     internal static IEnumerable<Tool> Catalog(IEnumerable<Workspace> workspaces)
     {
         foreach (var workspace in workspaces)
-            yield return new Tool(workspace.Name, "Workspace", workspace.Id.ToString(), string.Join(' ', workspace.Targets.Where(target => !WorkspaceTargets.IsCommand(target))), workspace.Id.ToString());
+            yield return new Tool(workspace.Name, "Workspace", workspace.Id.ToString(), string.Join(' ', workspace.Targets.Where(target => !WorkspaceTargets.IsCommand(target))), workspace.Id.ToString(), workspace.IconId);
     }
     internal static async Task<string> Run(Launcher owner, string id)
     {
@@ -138,6 +138,7 @@ static class Workspaces
         Dictionary<string, string>? targetIcons = null;
         int? themeColor = null;
         string? themeImage = null;
+        string? workspaceIcon = null;
         Button memoButton = null!;
 
         void Edit(Workspace? entry)
@@ -149,6 +150,7 @@ static class Workspaces
             targetIcons = entry?.TargetIcons;
             themeColor = entry?.ThemeColor;
             themeImage = entry?.ThemeImage;
+            workspaceIcon = entry?.IconId;
         }
         void Refresh(Guid? id)
         {
@@ -197,23 +199,28 @@ static class Workspaces
             status.Text = "削除しました。";
         }));
         WorkspaceTargets.AddButtons(dialog, editActions, targets, ActionButton);
-        editActions.Controls.Add(ActionButton("項目のアイコンを設定…", () =>
+        editActions.Controls.Add(NativeUi.MenuButton("外観",
+        ActionButton("ワークスペースのアイコンを設定…", () =>
+        {
+            if (ToolIcons.Pick(dialog, workspaceIcon, "workspace", owner.DarkTheme, out var next)) workspaceIcon = next;
+        }),
+        ActionButton("項目のアイコンを設定…", () =>
         {
             if (WorkspaceTargets.EditIcons(dialog, targets.Lines, targetIcons, owner.DarkTheme, out var next)) targetIcons = next;
-        }));
-        editActions.Controls.Add(ActionButton("テーマ色を設定…", () =>
+        }),
+        ActionButton("テーマ色を設定…", () =>
         {
             using var picker = new ColorDialog { Color = themeColor.HasValue ? Color.FromArgb(themeColor.Value) : Color.FromArgb(32, 48, 72) };
             if (picker.ShowDialog(dialog) != DialogResult.OK) return;
             themeColor = picker.Color.ToArgb();
             themeImage = null;
-        }));
-        editActions.Controls.Add(ActionButton("背景画像を設定…", () =>
+        }),
+        ActionButton("背景画像を設定…", () =>
         {
             using var image = new OpenFileDialog { Filter = "画像|*.png;*.jpg;*.jpeg;*.bmp", Title = "背景画像（省略すると色から生成）" };
             if (image.ShowDialog(dialog) == DialogResult.OK) { themeImage = image.FileName; themeColor = null; }
-        }));
-        editActions.Controls.Add(ActionButton("テーマを既定に戻す", () => { themeImage = null; themeColor = null; }));
+        }),
+        ActionButton("テーマを既定に戻す", () => { themeImage = null; themeColor = null; })));
         editActions.Controls.Add(AsyncButton("保存", async () =>
         {
             var title = name.Text.Trim();
@@ -223,25 +230,27 @@ static class Workspaces
             if (await WorkspaceCard.IsOpen(id)) throw new InvalidOperationException("編集するには先にワークスペースを終了してください。");
             var current = Read();
             var previous = current.Find(item => item.Id == id);
-            var entry = WithTargets((previous ?? new Workspace(id, title, paths)) with { Name = title, TargetIcons = targetIcons, ThemeColor = themeColor, ThemeImage = themeImage }, paths);
+            var entry = WithTargets((previous ?? new Workspace(id, title, paths)) with { Name = title, TargetIcons = targetIcons, ThemeColor = themeColor, ThemeImage = themeImage, IconId = workspaceIcon }, paths);
             var updated = current.Where(item => item.Id != id).Append(entry).ToList();
             Save(updated, id);
             dialog.Close();
         }));
 
-        selectionActions.Controls.Add(ActionButton("不明な関連付けを解除", () =>
+        selectionActions.Controls.Add(NativeUi.MenuButton("管理",
+        ActionButton("表示設定", () => WorkspaceAppearance.Edit(dialog, () => { WorkspaceCard.RefreshAppearance(); owner.NotifyWorkspaceOpacityChanged(); })),
+        ActionButton("不明な関連付けを解除", () =>
         {
             if (editing is not Guid id || !ReadDesktops().TryGetValue(id, out var binding) || binding.Desktop != Guid.Empty) return;
             if (MessageBox.Show(dialog, "Win+Tab で前回の作成結果を確認しましたか？関連付けだけ解除し、デスクトップは削除しません。", dialog.Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes) BindDesktop(id, null);
-        }));
-        selectionActions.Controls.Add(AsyncButton("デスクトップ管理", async () => { if (await DesktopManagement.Show(dialog)) dialog.Close(); }));
-        selectionActions.Controls.Add(AsyncButton("互換性・診断", async () =>
+        }),
+        AsyncButton("デスクトップ管理", async () => { if (await DesktopManagement.Show(dialog)) dialog.Close(); }),
+        AsyncButton("互換性・診断", async () =>
         {
             await VirtualDesktopControl.EnsureAsync();
             using var diagnostic = new Form { Text = "仮想デスクトップ診断", ClientSize = new Size(680, 480), StartPosition = FormStartPosition.CenterParent, Font = dialog.Font };
             diagnostic.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, Text = VirtualDesktopControl.Diagnostics.Replace("\n", Environment.NewLine) });
             NativeUi.FitToScreen(diagnostic, dialog); diagnostic.ShowDialog(dialog);
-        }));
+        })));
         grid.Controls.Add(NativeUi.Heading("ワークスペース"), 0, 0);
         grid.Controls.Add(list, 0, 1); grid.SetRowSpan(list, 3);
         grid.Controls.Add(selectionActions, 0, 4);
@@ -253,7 +262,16 @@ static class Workspaces
         var trialActions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         if (DesktopCompatibility.AllowsExperimentalWrites(VirtualDesktopControl.Profile) || VirtualDesktopControl.CanTryUnknown)
         {
-            trialActions.Controls.Add(AsyncButton("試験操作を許可", async () =>
+            var trialState = new Label { AutoSize = true, Anchor = AnchorStyles.Left };
+            Button allow = null!, revoke = null!;
+            void ShowTrialState()
+            {
+                bool enabled = VirtualDesktopControl.ExperimentalWritesEnabled;
+                trialState.Text = enabled ? "試験操作：許可済み" : "試験操作：未許可";
+                allow.Enabled = !enabled;
+                revoke.Enabled = enabled || VirtualDesktopControl.UnknownTrialEnabled;
+            }
+            allow = AsyncButton("試験操作を許可", async () =>
             {
                 if (!await VirtualDesktopControl.EnsureAsync())
                     throw new InvalidOperationException("先に読み取りの互換性を確認してください。未登録ビルドでは「デスクトップ管理」から試験してください。");
@@ -263,13 +281,18 @@ static class Workspaces
                 if (!await Task.Run(VirtualDesktopControl.EnableExperimentalWrites)) throw new InvalidOperationException("互換性を確認できません。");
                 if (!dialog.IsDisposed) status.Text = VirtualDesktopControl.Diagnostics.Replace("\n", Environment.NewLine);
                 if (!owner.IsDisposed) owner.RefreshWorkspaceAvailability();
-            }));
-            trialActions.Controls.Add(AsyncButton("試験操作を解除", async () =>
+                ShowTrialState();
+            });
+            revoke = AsyncButton("試験操作を解除", async () =>
             {
                 await Task.Run(VirtualDesktopControl.DisableTrial);
                 if (!dialog.IsDisposed) status.Text = VirtualDesktopControl.Diagnostics.Replace("\n", Environment.NewLine);
                 if (!owner.IsDisposed) owner.RefreshWorkspaceAvailability();
-            }));
+                ShowTrialState();
+            });
+            trialActions.Controls.AddRange([trialState,allow,revoke]);
+            ShowTrialState();
+            dialog.Activated += (_, _) => ShowTrialState();
         }
         grid.Controls.Add(trialActions, 0, 5); grid.SetColumnSpan(trialActions, 3);
         grid.Controls.Add(status, 0, 6); grid.SetColumnSpan(status, 3);

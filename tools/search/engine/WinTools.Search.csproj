@@ -6,6 +6,9 @@
     <PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../logs/lib/UsnJournal.cs" Link="UsnJournal.cs" />
+    <None Update="EverythingSdk/Everything64.dll" Link="Everything64.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Update="EverythingSdk/LICENSE-Everything.txt" Link="LICENSE-Everything.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.0" />
     <PackageReference Include="SQLite3MC.PCLRaw.bundle" Version="2.7.1" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />

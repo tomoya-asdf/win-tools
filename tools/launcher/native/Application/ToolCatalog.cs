@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace WinTools;
 record Tool(string Name,string Kind,string Path,string? Keywords=null,string? Id=null,string? IconId=null)
 {
-    public string Category => Kind switch { "AppFolder" or "UserApp" or "CustomTool" => "アプリ", "Workspace"=>"作業ワークスペース", "ExcelMacro"=>"Excel マクロ", "FileInventory" or "SheetInventory"=>"一覧作成", _ when Kind.StartsWith("Temporary")=>"一時保存", _=>"Windows ツール" };
+    public string Category => Kind switch { "AppFolder" or "UserApp" or "CustomTool" => "アプリ", "Workspace" or "CaptureWorkspace"=>"作業ワークスペース", "ExcelMacro"=>"Excel マクロ", "FileInventory" or "SheetInventory"=>"一覧作成", _ when Kind.StartsWith("Temporary")=>"一時保存", _=>"Windows ツール" };
 }
 record Builtin(string Name,string Kind,string? Path,string? Keywords,bool GuiOnly=false);
 static class Catalog

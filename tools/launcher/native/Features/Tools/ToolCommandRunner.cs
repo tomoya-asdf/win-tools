@@ -70,6 +70,7 @@ static class ToolCommandRunner
             case "SheetInventory": return LaunchStandalone("--sheet-inventory");
             case "FileMonitor": return LaunchStandalone("--file-monitor");
             case "Workspace": throw new InvalidOperationException("Workspace operations must be awaited by the launcher.");
+            case "CaptureWorkspace": return WorkspaceCapture.Show(owner) ? "Succeeded" : "Cancelled";
             case "Ocr": return LaunchStandalone("--ocr");
             case "ExcelMacro": case "UserApp": case "CustomTool":
                 if(t.Kind=="CustomTool"&&Uri.TryCreate(t.Path,UriKind.Absolute,out var uri)&&(uri.Scheme is "http" or "https")){Program.Open(t.Path);return "Launched";}

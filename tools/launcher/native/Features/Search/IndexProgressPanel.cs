@@ -12,7 +12,7 @@ sealed class IndexProgressPanel : TableLayoutPanel
     readonly Label summary = new() { AutoSize = true, Dock = DockStyle.Fill, Text = "インデックス：状態を取得中…", Margin = new Padding(3, 4, 3, 4) };
     readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
     bool reading;
-    record Root(string RootPath, bool Files, bool Grep, string State, long Processed, long Committed, long Eligible, long GrepReady, long GrepFailed, int SkippedPaths, string? Error);
+    record Root(string RootPath, bool Files, bool Grep, string State, long Processed, long Committed, long Eligible, long GrepReady, long GrepFailed, int SkippedPaths, string? Error, string? Method);
     // Root is the JSON property name; map explicitly to avoid a member with the type's name.
     record Snapshot(int SchemaVersion, int ProcessId, long ProcessStarted, DateTimeOffset Updated, bool Finished, Root[] Roots);
     record Display(string Summary, string Details);
@@ -75,7 +75,7 @@ sealed class IndexProgressPanel : TableLayoutPanel
                 using var doc = OpenJson(progress); var j = doc.RootElement;
                 if (j.GetProperty("SchemaVersion").GetInt32() == 1)
                 {
-                    var rows = j.GetProperty("Roots").EnumerateArray().Select(r => new Root(r.GetProperty("Root").GetString()!, r.GetProperty("Files").GetBoolean(), r.GetProperty("Grep").GetBoolean(), r.GetProperty("State").GetString()!, r.GetProperty("Processed").GetInt64(), r.GetProperty("Committed").GetInt64(), r.GetProperty("Eligible").GetInt64(), r.GetProperty("GrepReady").GetInt64(), r.GetProperty("GrepFailed").GetInt64(), r.TryGetProperty("SkippedPaths", out var skipped) ? skipped.GetInt32() : 0, r.GetProperty("Error").GetString())).ToArray();
+                    var rows = j.GetProperty("Roots").EnumerateArray().Select(r => new Root(r.GetProperty("Root").GetString()!, r.GetProperty("Files").GetBoolean(), r.GetProperty("Grep").GetBoolean(), r.GetProperty("State").GetString()!, r.GetProperty("Processed").GetInt64(), r.GetProperty("Committed").GetInt64(), r.GetProperty("Eligible").GetInt64(), r.GetProperty("GrepReady").GetInt64(), r.GetProperty("GrepFailed").GetInt64(), r.TryGetProperty("SkippedPaths", out var skipped) ? skipped.GetInt32() : 0, r.GetProperty("Error").GetString(), r.TryGetProperty("Method",out var method) ? method.GetString() : null)).ToArray();
                     snap = new(1, j.GetProperty("ProcessId").GetInt32(), j.GetProperty("ProcessStarted").GetInt64(), j.GetProperty("Updated").GetDateTimeOffset(), j.GetProperty("Finished").GetBoolean(), rows);
                 }
             }
@@ -92,7 +92,7 @@ sealed class IndexProgressPanel : TableLayoutPanel
                 string state;
                 switch (r.State)
                 {
-                    case "Ready": ready++; state = "走査完了"; break;
+                    case "Ready": ready++; state = r.Method switch { "NTFS/USN" => "NTFS/USN 差分更新完了", "NTFS/USN baseline" => "走査・USN 更新位置保存完了", _ => "走査完了" }; break;
                     case "Incomplete": failed++; state = "未完了（エラー）"; break;
                     case "Scanning" when active: scanning++; state = "走査中"; break;
                     case "Waiting" when active: waiting++; state = "順番待ち"; break;

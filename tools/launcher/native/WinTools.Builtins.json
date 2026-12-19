@@ -1,5 +1,11 @@
 [
     {
+        "Name":  "現在デスクトップをワークスペースに登録",
+        "Kind":  "CaptureWorkspace",
+        "Keywords":  "仮想デスクトップ 保存 ウィンドウ 配置 workspace",
+        "GuiOnly":  true
+    },
+    {
         "Name":  "ファイル一覧を取得",
         "Kind":  "FileInventory",
         "Keywords":  "ファイルリスト Excel xlsx",

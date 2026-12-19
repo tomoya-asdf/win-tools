@@ -3,7 +3,8 @@ using System.Text.Json;
 namespace WinTools;
 
 sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int Width = 600, int Height = 460,
-    string NameFont = "Yu Gothic UI", float NameSize = 17, int? NameColor = null, bool SaveLayoutOnExit = false, string Monitor = "Cursor", bool EnableWindows10WallpaperFallback = false, string? DefaultWallpaper = null)
+    string NameFont = "Yu Gothic UI", float NameSize = 17, int? NameColor = null, bool SaveLayoutOnExit = false, string Monitor = "Cursor", bool EnableWindows10WallpaperFallback = false, string? DefaultWallpaper = null,
+    bool FullWidthBanner = false, bool ClickThroughBanner = true)
 {
     static string Store => Path.Combine(Program.UserDir, "WorkspaceAppearance.json");
     internal static WorkspaceAppearance Read()
@@ -34,6 +35,8 @@ sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int
             if (picker.ShowDialog(d) == DialogResult.OK) defaultWallpaper.Text = picker.FileName;
         });
         var top = new CheckBox { Text = "常に最前面", Checked = a.TopMost, AutoSize = true };
+        var fullWidth = new CheckBox { Text = "縮小時にモニターの幅いっぱいに帯表示", Checked = a.FullWidthBanner, AutoSize = true };
+        var clickThrough = new CheckBox { Text = "縮小時はクリック透過（Ctrl を押しながら詳細を開く）", Checked = a.ClickThroughBanner, AutoSize = true };
         var width = new NumericUpDown { Minimum = 320, Maximum = 1000, Value = a.Width };
         var height = new NumericUpDown { Minimum = 240, Maximum = 800, Value = a.Height };
         double originalOpacity = owner.Opacity;
@@ -47,7 +50,7 @@ sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int
             var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
             row.Controls.Add(new Label { Text = name, AutoSize = true, MinimumSize = new Size(180, 0), TextAlign = ContentAlignment.MiddleLeft }); row.Controls.Add(field); p.Controls.Add(row);
         }
-        Row("表示モニター",display); Row("表示位置",corner); p.Controls.Add(top); p.Controls.Add(autoSave); p.Controls.Add(wallpaperFallback); Row("既定の壁紙", defaultWallpaper); p.Controls.Add(browseWallpaper); Row("幅 (px)",width); Row("高さ (px)",height); Row("不透明度 (%) 100=不透明", opacity);
+        Row("表示モニター",display); Row("表示位置",corner); p.Controls.Add(top); p.Controls.Add(fullWidth); p.Controls.Add(clickThrough); p.Controls.Add(autoSave); p.Controls.Add(wallpaperFallback); Row("既定の壁紙", defaultWallpaper); p.Controls.Add(browseWallpaper); Row("幅 (px)",width); Row("高さ (px)",height); Row("不透明度 (%) 100=不透明", opacity);
         var font = Launcher.Button($"{selected.Name} / {selected.Size:g} pt");
         font.Click += (_,_) => { using var picker = new FontDialog { Font = selected, MinSize = 10, MaxSize = 40, FontMustExist = true };
             if (picker.ShowDialog(d) == DialogResult.OK) { var old = selected; selected = (Font)picker.Font.Clone(); old.Dispose(); font.Text = $"{selected.Name} / {selected.Size:g} pt"; } };
@@ -59,7 +62,7 @@ sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int
         p.Controls.Add(Launcher.Button("色を既定に戻す", () => { color = null; paint.Text = "テーマ既定"; }));
         p.Controls.Add(Launcher.Button("保存", () =>
         {
-            try { Palette.SaveWorkspaceOpacity((int)opacity.Value); NativeSettings.Atomic(Store,JsonSerializer.Serialize(new WorkspaceAppearance(values[corner.SelectedIndex],top.Checked,(int)width.Value,(int)height.Value,selected.Name,selected.Size,color,autoSave.Checked,screens[display.SelectedIndex].Id,wallpaperFallback.Checked,string.IsNullOrWhiteSpace(defaultWallpaper.Text) ? null : Path.GetFullPath(defaultWallpaper.Text)))); savedOpacity = true; apply(); d.Close(); }
+            try { Palette.SaveWorkspaceOpacity((int)opacity.Value); NativeSettings.Atomic(Store,JsonSerializer.Serialize(new WorkspaceAppearance(values[corner.SelectedIndex],top.Checked,(int)width.Value,(int)height.Value,selected.Name,selected.Size,color,autoSave.Checked,screens[display.SelectedIndex].Id,wallpaperFallback.Checked,string.IsNullOrWhiteSpace(defaultWallpaper.Text) ? null : Path.GetFullPath(defaultWallpaper.Text),fullWidth.Checked,clickThrough.Checked))); savedOpacity = true; apply(); d.Close(); }
             catch (Exception e) { MessageBox.Show(d,e.Message,d.Text); }
         }));
         NativeUi.Apply(d,new Palette().Dark); NativeUi.FitToScreen(d,owner);
