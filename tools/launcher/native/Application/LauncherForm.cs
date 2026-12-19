@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace WinTools;
 sealed class Launcher : Form, IMessageFilter
 {
-    readonly Palette palette=new(); readonly TabControl tabs=new(){Dock=DockStyle.Fill,DrawMode=TabDrawMode.OwnerDrawFixed,SizeMode=TabSizeMode.Fixed,Multiline=true}; readonly TextBox input=new(){Dock=DockStyle.Fill}; readonly ListView list=new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly ComboBox category=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=145}; readonly Label status=new(){AutoSize=true}; readonly Button back=new(){Text="上の階層へ",AutoSize=true};
+    readonly Palette palette=new(); readonly TabControl tabs=new(){Dock=DockStyle.Fill,DrawMode=TabDrawMode.OwnerDrawFixed,SizeMode=TabSizeMode.Normal,Multiline=true}; readonly TextBox input=new(){Dock=DockStyle.Fill}; readonly ListView list=new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly ComboBox category=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=145}; readonly Label status=new(){AutoSize=true}; readonly Button back=new(){Text="上の階層へ",AutoSize=true};
     readonly System.Windows.Forms.Timer workspaceStatusTimer = new() { Interval = 5000 };
     readonly ToolIcons.Renderer toolIcons = new();
     bool workspaceStatusBusy;
@@ -15,10 +15,11 @@ sealed class Launcher : Form, IMessageFilter
     bool expanded;
     List<Tool> items=[]; string? folder; int revision; bool busy; readonly bool dark; readonly System.Windows.Forms.Timer dismiss=new(){Interval=220};
     readonly Dictionary<string, DateTimeOffset> latest = new(StringComparer.OrdinalIgnoreCase);
-    readonly TabPage clipboardPage = new("クリップボード履歴");
-    readonly TabPage historyPage = new("ツール実行履歴");
-    readonly TabPage settingsPage = new("設定");
-    internal TabPage ClipboardPage => clipboardPage;
+    readonly ToolTabs toolTabs;
+    internal Control ClipboardPage => toolTabs.ClipboardContent;
+    internal bool ReadyToCloseTools() => !toolTabs.HasModalWindow&&toolTabs.ReadyToClose();
+    internal void RestoreExplorerSession()=>toolTabs.RestoreExplorerSession();
+    internal Form DialogHost => Form.ActiveForm is { } active&&toolTabs?.Windows.Contains(active)==true?active:this;
     internal event Action? RestartRequested;
     // Runtime settings are persisted by ShortcutSettings, not the WinForms designer.
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -74,7 +75,7 @@ sealed class Launcher : Form, IMessageFilter
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd,uint flags);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ReleaseCapture();
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam);
-    public Launcher()
+    public Launcher(string? tabLayoutPath=null)
     {
         Icon = Program.AppIcon.Value;
         dragEnabled=palette.Bool("DragToMove",true);
@@ -109,7 +110,7 @@ sealed class Launcher : Form, IMessageFilter
             ? new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2)
             : new Point(Math.Clamp(point.X, area.Left, area.Right - Width), Math.Clamp(point.Y, area.Top, area.Bottom - Height));
         tabs.DrawItem+=(_,e)=>NativeUi.DrawTab(tabs,e,dark);
-        var page=new TabPage("ツール検索"); tabs.TabPages.Add(page); tabs.TabPages.Add(new TabPage("ファイル検索"));tabs.TabPages.Add(new TabPage("Grep検索"));tabs.TabPages.AddRange([clipboardPage,historyPage,settingsPage]);
+        var page=new TabPage("ツール検索"); tabs.TabPages.Add(page);
         var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(12)};grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.Controls.Add(grid);
         var top=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3};top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));input.PlaceholderText="ツール名・キーワードで検索";input.Margin=new Padding(0,8,8,12);top.Controls.Add(input,0,0);top.Controls.Add(category,1,0);top.Controls.Add(back,2,0);grid.Controls.Add(top,0,0);category.Items.AddRange(new object[]{"すべて","一覧作成","一時保存","Windows ツール","アプリ","Excel マクロ"});category.Items.Add("作業ワークスペース");category.SelectedIndex=0;
         category.DropDownWidth = 190;
@@ -127,8 +128,10 @@ sealed class Launcher : Form, IMessageFilter
         });
         var iconMenu = new ContextMenuStrip();
         iconMenu.Items.Add("アイコンを設定…", null, (_, _) => EditToolIcon());
+        var pin = iconMenu.Items.Add("タブに追加",null,(_,_)=>{if(list.SelectedItems.Count==1&&list.SelectedItems[0].Tag is Tool tool)try{toolTabs?.Pin(tool.Kind);}catch(Exception ex){MessageBox.Show(this,ex.Message,"タブの編集");}});
         iconMenu.Opening += (_, e) => e.Cancel = busy || list.SelectedItems.Count != 1 ||
             list.SelectedItems[0].Tag is not Tool { Kind: not "Workspace" };
+        iconMenu.Opening += (_,_)=>pin.Enabled=list.SelectedItems.Count==1&&list.SelectedItems[0].Tag is Tool tool&&ToolTabs.CanHost(tool.Kind);
         list.ContextMenuStrip = iconMenu;
         list.MouseDown += (_, e) =>
         {
@@ -144,11 +147,6 @@ sealed class Launcher : Form, IMessageFilter
         grid.Controls.Add(list,0,1);
         var footer=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};
         footer.Controls.Add(Button("開く",OpenTool));footer.Controls.Add(Button("更新",()=>_ = LoadTools()));
-        footer.Controls.Add(Button("独自ツールの管理", () =>
-        {
-            try { NativeSettings.CustomTools(this); }
-            catch (Exception e) { MessageBox.Show(this, e.Message, "独自ツールの管理"); }
-        }));
         footer.Controls.Add(Button("作業ワークスペースの管理", async () =>
         {
             if (busy) return;
@@ -156,7 +154,8 @@ sealed class Launcher : Form, IMessageFilter
             catch (Exception e) { MessageBox.Show(this, e.Message, "作業ワークスペースの管理"); }
             finally { busy = false; RefreshWorkspaceAvailability(); }
         }));
-        footer.Controls.Add(status);grid.Controls.Add(footer,0,2);
+        footer.Controls.Add(status);footer.Controls.Add(NativeUi.Description("ツールをタブにドラッグ／タブをツール検索へドラッグ"));grid.Controls.Add(footer,0,2);
+        toolTabs=new ToolTabs(this,tabs,page,list,tabLayoutPath);
         // Auto-sized outer rows reserve enough height for the heading and the close button at any font size.
         var shell=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Margin=new Padding(0)};
         shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
@@ -230,7 +229,7 @@ sealed class Launcher : Form, IMessageFilter
         using var graphics=tabs.CreateGraphics();
         var sizes=tabs.TabPages.Cast<TabPage>().Select(p=>TextRenderer.MeasureText(graphics,p.Text,tabs.Font,new Size(int.MaxValue,int.MaxValue),TextFormatFlags.SingleLine|TextFormatFlags.NoPadding)).ToArray();
         int padding=Math.Max(16,24*tabs.DeviceDpi/96);
-        var size=new Size(sizes.Max(s=>s.Width)+padding,sizes.Max(s=>s.Height)+padding/2);
+        var size=new Size(0,sizes.Max(s=>s.Height)+padding/2);
         if(tabs.ItemSize!=size)tabs.ItemSize=size;
     }
     // Ordinary left-drag works on non-interactive surfaces, including lazily created tabs.
@@ -260,11 +259,11 @@ sealed class Launcher : Form, IMessageFilter
         return true;
     }
     void RemoveDragFilter(){if(dragFilterRegistered){Application.RemoveMessageFilter(this);dragFilterRegistered=false;}}
-    protected override void Dispose(bool disposing){if(disposing){RemoveDragFilter();dismiss.Dispose();}base.Dispose(disposing);}
+    protected override void Dispose(bool disposing){if(disposing){RemoveDragFilter();dismiss.Dispose();toolTabs?.Dispose();}base.Dispose(disposing);}
     internal void Theme(Control c)
     {
         NativeUi.Apply(c,dark);
-        if (c is Form dialog && dialog != this) NativeUi.FitToScreen(dialog, this);
+        if (c is Form dialog && dialog != this) NativeUi.FitToScreen(dialog, DialogHost);
     }
     async Task LoadTools()
     {
@@ -300,7 +299,7 @@ sealed class Launcher : Form, IMessageFilter
         return null;
     }
     string LastRunText(Tool t) => LastRun(t)?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "";
-    void Filter(){if(category.SelectedIndex<0)return;var words=input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);list.BeginUpdate();try{list.Items.Clear();foreach(var t in items){if(folder==null&&category.SelectedIndex!=0&&t.Category!=(string?)category.SelectedItem)continue;if(!words.All(w=>($"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}").Contains(w,StringComparison.OrdinalIgnoreCase)))continue;var row=new ListViewItem([t.Name,t.Category,LastRunText(t)]){Tag=t}; ApplyWorkspaceIndicator(row); list.Items.Add(row);}if(list.Items.Count>0)list.Items[0].Selected=true;}finally{list.EndUpdate();}back.Visible=folder!=null;category.Enabled=folder==null;status.Text=$"{list.Items.Count} 件";}
+    void Filter(){if(category.SelectedIndex<0)return;var words=input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);list.BeginUpdate();try{list.Items.Clear();foreach(var t in items){if(toolTabs?.IsPinned(t.Kind)==true)continue;if(folder==null&&category.SelectedIndex!=0&&t.Category!=(string?)category.SelectedItem)continue;if(!words.All(w=>($"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}").Contains(w,StringComparison.OrdinalIgnoreCase)))continue;var row=new ListViewItem([t.Name,t.Category,LastRunText(t)]){Tag=t}; ApplyWorkspaceIndicator(row); list.Items.Add(row);}if(list.Items.Count>0)list.Items[0].Selected=true;}finally{list.EndUpdate();}back.Visible=folder!=null;category.Enabled=folder==null;status.Text=$"{list.Items.Count} 件";}
     void ApplyWorkspaceIndicator(ListViewItem row)
     {
         if (row.Tag is not Tool { Kind: "Workspace" } tool) return;
@@ -363,20 +362,20 @@ sealed class Launcher : Form, IMessageFilter
         if(list.SelectedItems.Count==0||list.SelectedItems[0].Tag is not Tool t)return;
         await ExecuteTool(t);
     }
-    internal bool CanOpenPalette => Enabled && !busy && !OwnedForms.Any(f=>f.Visible);
+    internal bool CanOpenPalette => Enabled && !busy && !OwnedForms.Any(f=>f.Visible)&&!toolTabs.HasModalWindow;
     internal Action? ShowCommandPalette;
     internal void OpenTab(int index)
     {
-        tabs.SelectedIndex=index;InitTab();Reveal();
-        if(index==0)input.Focus();else tabs.SelectedTab?.Controls.OfType<SearchPanel>().FirstOrDefault()?.FocusSearch();
+        if(index==0){tabs.SelectedIndex=0;Reveal();input.Focus();return;}
+        if(index>0&&index<=ToolTabs.DefaultKinds.Length){toolTabs.Open(ToolTabs.DefaultKinds[index-1],false);toolTabs.FocusSearch();}
     }
     protected override bool ProcessCmdKey(ref Message msg,Keys keyData)
     {
         if (Enabled && !OwnedForms.Any(f => f.Visible))
         {
             var shortcuts = Shortcuts;
-            if (shortcuts.Matches(ShortcutSettings.Id.FocusSearch, keyData) && tabs.SelectedIndex is >= 0 and <= 2)
-            { if (tabs.SelectedIndex == 0) input.Focus(); else tabs.SelectedTab?.Controls.OfType<SearchPanel>().FirstOrDefault()?.FocusSearch(); return true; }
+            if (shortcuts.Matches(ShortcutSettings.Id.FocusSearch, keyData) && (tabs.SelectedIndex==0||tabs.SelectedTab?.Tag is "FilesSearch" or "GrepSearch"))
+            { if (tabs.SelectedIndex == 0) input.Focus(); else toolTabs.FocusSearch(); return true; }
             if (shortcuts.Matches(ShortcutSettings.Id.PaletteLocal, keyData)) { ShowCommandPalette?.Invoke(); return true; }
             for (int i = 0; i < ShortcutSettings.Tabs.Length; i++)
                 if (shortcuts.Matches(ShortcutSettings.Tabs[i], keyData)) { OpenTab(i); return true; }
@@ -384,15 +383,18 @@ sealed class Launcher : Form, IMessageFilter
         }
         return base.ProcessCmdKey(ref msg,keyData);
     }
-    internal async Task ExecuteTool(Tool t)
+    internal async Task ExecuteTool(Tool t,bool fromPalette=false)
     {
         if(busy)return;
-        if(t.Kind=="AppFolder"){OpenTab(0);folder=t.Path;items=[];input.Clear();_=LoadTools();return;}
+        if(t.Kind=="AppFolder"&&!fromPalette){OpenTab(0);folder=t.Path;items=[];input.Clear();_=LoadTools();return;}
         busy=true;var started=DateTimeOffset.Now;string outcome="Failed";string? error=null;
         bool wasTopMost=TopMost;
         try{
             if(wasTopMost)TopMost=false;
-            outcome=t.Kind=="Workspace" ? await Workspaces.Run(this,t.Path) : ToolCommandRunner.Run(this,t);status.Text=t.Name+": "+outcome;
+            if(ToolTabs.CanHost(t.Kind)){toolTabs.Open(t.Kind,true);outcome="Launched";}
+            else if(t.Kind=="AppFolder"){Program.Open(t.Path);outcome="Launched";}
+            else outcome=t.Kind=="Workspace" ? await Workspaces.Run(this,t.Path) : ToolCommandRunner.Run(this,t);
+            status.Text=t.Name+": "+outcome;
             if(wasTopMost && outcome=="Launched")HideToTray();
         }
         catch(Exception e){error=e.Message;MessageBox.Show(this,error,"Win Tools");if(t.Kind=="Workspace")RefreshWorkspaceAvailability();}
@@ -422,6 +424,12 @@ sealed class Launcher : Form, IMessageFilter
         _ = RefreshWorkspaceIndicators();
     }
     internal void ReloadCatalog()=>_ = LoadTools();
-    internal void ResetSearchViews(){foreach(var page in new[]{tabs.TabPages[1],tabs.TabPages[2]}){foreach(Control c in page.Controls.Cast<Control>().ToArray())c.Dispose();}InitTab();}
-    void InitTab(){var page=tabs.SelectedTab;if(page==null||tabs.SelectedIndex==0||page.Controls.Count>0)return;if(tabs.SelectedIndex is 1 or 2){page.Controls.Add(new SearchPanel(this,tabs.SelectedIndex==1?"files":"grep"));}else if(page==historyPage){ExecutionHistoryPanel.Build(this,page);}else if(page==settingsPage){NativeSettings.Build(this,page);}Theme(page);}
+    internal void ResetSearchViews()=>toolTabs.ResetSearch();
+    internal void TabLayoutChanged(){FitTabMetrics();Filter();}
+    void InitTab()=>toolTabs.InitSelected();
+    internal static bool TabLayoutSmoke(string path)
+    {
+        using var form=new Launcher(path);_=form.Handle;_=form.tabs.Handle;form.FitTabMetrics();
+        return form.toolTabs.Smoke()&&form.tabs.GetTabRect(0).Width>=20;
+    }
 }

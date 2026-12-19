@@ -31,7 +31,7 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
     int retentionDays = DefaultRetentionDays;
     bool listening, changingCapture;
 
-    internal ClipboardHistory(Launcher owner, TabPage page)
+    internal ClipboardHistory(Launcher owner, Control page)
     {
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 4, Padding = new Padding(12) };
         grid.ColumnStyles.Add(new(SizeType.Percent, 66)); grid.ColumnStyles.Add(new(SizeType.Percent, 34));
@@ -129,7 +129,7 @@ sealed class ClipboardHistory : NativeWindow, IDisposable
             {
                 if (capture.Checked)
                 {
-                    if (MessageBox.Show(owner, "他のアプリのコピー内容も取得します。この設定は次回起動時も有効です。機密情報を扱うときはオフにしてください。",
+                    if (MessageBox.Show(owner.DialogHost, "他のアプリのコピー内容も取得します。この設定は次回起動時も有効です。機密情報を扱うときはオフにしてください。",
                         "クリップボード履歴", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                     Start();
                     try { NativeSettings.Atomic(CapturePath, "true"); }

@@ -159,7 +159,7 @@ sealed class ClipboardPresets : TableLayoutPanel
         bar.Controls.Add(Launcher.Button("更新", () => Apply(1)));
         bar.Controls.Add(Launcher.Button("削除", () => Apply(2)));
         var close = Launcher.Button("閉じる", form.Close); bar.Controls.Add(close); form.CancelButton = close;
-        owner.Theme(form); form.ShowDialog(owner);
+        owner.Theme(form); form.ShowDialog(owner.DialogHost);
     }
 }
 

@@ -169,9 +169,9 @@ static class FolderComparison
         finally { File.Delete(stage); }
     }
 
-    internal static void Show()
+    internal static Form CreateForm()
     {
-        using var form = new Form { Text = "フォルダ比較", Icon = Program.AppIcon.Value, StartPosition = FormStartPosition.CenterScreen,
+        var form = new Form { Text = "フォルダ比較", Icon = Program.AppIcon.Value, StartPosition = FormStartPosition.CenterScreen,
             ClientSize = new Size(1120, 670), MinimumSize = new Size(580, 420) };
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(12) };
         grid.RowStyles.Add(new(SizeType.AutoSize)); grid.RowStyles.Add(new(SizeType.AutoSize));
@@ -243,7 +243,9 @@ static class FolderComparison
         };
         cancel.Click += (_, _) => { active?.Cancel(); status.Text = "中止を要求しました…"; };
         form.FormClosing += (_, e) => { if (active != null && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; cancel.PerformClick(); } };
+        form.Tag=(Func<bool>)(()=>{if(active==null)return true;active.Cancel();return false;});
+        form.Disposed += (_, _) => active?.Cancel();
         form.AcceptButton = run;
-        ToolCommandRunner.ShowStandalone(form);
+        return form;
     }
 }

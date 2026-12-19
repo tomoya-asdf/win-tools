@@ -32,10 +32,10 @@ static class NativeInventory
     static string[] Headers(bool sheets) => sheets ? ["No", "ブック名", "相対パス", "フルパス", "シート順", "シート名", "種類", "表示状態", "相対フォルダ"] :
         ["No", "ファイル名", "拡張子", "相対フォルダ", "相対パス", "フルパス", "サイズ (byte)", "更新日時"];
 
-    internal static void Show(bool sheets)
+    internal static Form CreateForm(bool sheets)
     {
         string title = sheets ? "Excelシート一覧を取得" : "ファイル一覧を取得";
-        using var dialog = new Form { Text = title, Icon = Program.AppIcon.Value, StartPosition = FormStartPosition.CenterScreen,
+        var dialog = new Form { Text = title, Icon = Program.AppIcon.Value, StartPosition = FormStartPosition.CenterScreen,
             ClientSize = new Size(850, 590), MinimumSize = new Size(560, 400) };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(12) };
         layout.RowStyles.Add(new(SizeType.Percent, 100)); layout.RowStyles.Add(new(SizeType.AutoSize)); layout.RowStyles.Add(new(SizeType.AutoSize));
@@ -87,6 +87,7 @@ static class NativeInventory
                 var result = await OnSta(() => Build(target, stage!, sheets, includeLegacy, filters, progress, cts.Token, preview));
                 cts.Token.ThrowIfCancellationRequested();
                 status.Text = $"探索完了：{result.Rows:N0} 行 / エラー {result.Errors:N0} 件";
+                if (dialog.IsDisposed) return;
                 var destination = ShowPreview(dialog, title, target, sheets, result, preview);
                 if (destination == null) { status.Text = "保存しませんでした。"; return; }
                 var (output, overwrite) = destination.Value;
@@ -95,7 +96,7 @@ static class NativeInventory
                 status.Text = $"保存しました：{result.Rows:N0} 行 / エラー {result.Errors:N0} 件";
             }
             catch (OperationCanceledException) { status.Text = "中止しました。出力ファイルは変更していません。"; }
-            catch (Exception e) { status.Text = "一覧を作成できませんでした。"; MessageBox.Show(dialog, e.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception e) { if (!dialog.IsDisposed) { status.Text = "一覧を作成できませんでした。"; MessageBox.Show(dialog, e.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning); } }
             finally
             {
                 active = null; panel.Enabled = run.Enabled = true; close.Text = "閉じる";
@@ -103,9 +104,11 @@ static class NativeInventory
             }
         });
         dialog.FormClosing += (_, e) => { if (active != null) { e.Cancel = true; active.Cancel(); } };
+        dialog.Tag=(Func<bool>)(()=>{if(active==null)return true;active.Cancel();return false;});
+        dialog.Disposed += (_, _) => active?.Cancel();
         actions.Controls.Add(close); actions.Controls.Add(run);
         dialog.AcceptButton = run; dialog.CancelButton = close;
-        ToolCommandRunner.ShowStandalone(dialog);
+        return dialog;
     }
 
     static (string Path, bool Overwrite)? ShowPreview(Form parent, string title, string target, bool sheets, Result result, PreviewData data)

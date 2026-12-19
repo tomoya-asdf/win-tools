@@ -40,6 +40,7 @@ static class ToolIcons
     internal static string Default(Tool tool) => tool.Kind switch
     {
         "Workspace" or "CaptureWorkspace" => "workspace", "AppFolder" => "folder", "ExcelMacro" => "table",
+        "SplitExplorer" => "folder", "FilesSearch" or "GrepSearch" => "mono-search", "ClipboardHistory" => "copy", "ExecutionHistory" => "log", "Settings" or "CustomToolManager" => "mono-settings",
         "FileInventory" => "list", "SheetInventory" => "table", "FolderCompare" => "compare",
         "WorkLogs" => "log", "FolderLogs" => "folder", "TemporaryCopy" => "copy",
         "TemporaryClear" => "delete", "TemporaryManager" => "mono-archive", "FileMonitor" => "mono-bell", "Ocr" => "image",

@@ -1,4 +1,11 @@
 [
+    { "Name": "ファイル検索", "Kind": "FilesSearch", "Keywords": "files find Everything", "GuiOnly": true },
+    { "Name": "Grep検索", "Kind": "GrepSearch", "Keywords": "grep 本文", "GuiOnly": true },
+    { "Name": "クリップボード履歴", "Kind": "ClipboardHistory", "Keywords": "clipboard copy", "GuiOnly": true },
+    { "Name": "ツール実行履歴", "Kind": "ExecutionHistory", "Keywords": "history", "GuiOnly": true },
+    { "Name": "設定", "Kind": "Settings", "Keywords": "settings 更新", "GuiOnly": true },
+    { "Name": "独自ツールの管理", "Kind": "CustomToolManager", "Keywords": "custom tools 登録 編集", "GuiOnly": true },
+    { "Name": "分割エクスプローラ", "Kind": "SplitExplorer", "Keywords": "explorer ファイル フォルダー 分割 ファイラー", "GuiOnly": true },
     {
         "Name":  "現在デスクトップをワークスペースに登録",
         "Kind":  "CaptureWorkspace",

@@ -223,15 +223,18 @@ sealed class WorkspaceCard : Form
     void LayoutCard()
     {
         appearance = WorkspaceAppearance.Read(); TopMost = !busy && appearance.TopMost;
-        Opacity = new Palette().Int("WorkspaceOpacityPercent", 96, 50, 100) / 100d;
+        var palette = new Palette();
+        var style = appearance.Style(compact,palette.Int("WorkspaceOpacityPercent",96,50,100));
+        Opacity = style.Opacity / 100d;
         var area = CardScreen().WorkingArea;lastArea=area;lastDpi=DeviceDpi;
         var scale = DeviceDpi / 96f;
         toggle.Text = compact ? appearance.ClickThroughBanner ? "Ctrl + 詳細 ▼" : "詳細 ▼" : "縮小 ▲";
         if (compact && appearance.ClickThroughBanner) bannerInput.Start(); else bannerInput.Stop();
         UpdateBannerInput();
-        var font = new Font(appearance.NameFont,appearance.NameSize,FontStyle.Bold);
+        var font = new Font(style.Font,style.Size,FontStyle.Bold);
         nameLabel.Font = font; nameFont?.Dispose(); nameFont = font;
-        nameLabel.ForeColor = appearance.NameColor is int color ? Color.FromArgb(color) : NativeUi.Accent(new Palette().Dark);
+        nameLabel.ForeColor = style.Color is int color ? Color.FromArgb(color) : NativeUi.Accent(palette.Dark);
+        nameLabel.BackColor = nameRow.BackColor = style.Background is int background ? Color.FromArgb(background) : NativeUi.Background(palette.Dark);
         var measured = TextRenderer.MeasureText(workspace.Name, font);
         int headerHeight = Math.Max((int)(40 * scale), Math.Max(measured.Height + (int)(12 * scale), toggle.GetPreferredSize(Size.Empty).Height + toggle.Margin.Vertical));
         viewport.SuspendLayout();

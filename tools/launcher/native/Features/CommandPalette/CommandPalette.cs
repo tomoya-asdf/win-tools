@@ -37,16 +37,13 @@ sealed class CommandPalette : Form
             if(IsDisposed||!owner.CanOpenPalette)return;
             entries=[];
             void Add(string name,string alias,Action action)=>entries.Add(new(name,alias,()=>{action();return Task.CompletedTask;}));
-            string[] labels=["ツール検索","ファイル検索","Grep検索","クリップボード履歴","ツール実行履歴","設定"];
-            string[] aliases=["tools","files find","grep","clipboard","history","settings"];
-            for(int i=0;i<labels.Length;i++){int index=i;Add(labels[i],aliases[i],()=>owner.OpenTab(index));}
             Add("検索インデックスを更新","refresh index",NativeSettings.RequestSearchRefresh);
-            entries.Add(new("作業ワークスペースの管理","workspace manage",async()=>{owner.OpenTab(5);await Workspaces.Manage(owner);}));
+            entries.Add(new("作業ワークスペースの管理","workspace manage",async()=>{owner.OpenTab(0);await Workspaces.Manage(owner);}));
             foreach(var t in tools)
                 entries.Add(new(t.Name+"  ["+t.Category+"]",$"{t.Name} {t.Keywords} {t.Kind} {t.Path}",async()=>{
                     // Dialog-based tools and workspaces need a visible owner; ordinary launchers do not.
-                    if(t.Kind is "TemporaryCopy" or "TemporaryClear" or "TemporaryManager" or "Workspace" or "AppFolder")owner.OpenTab(0);
-                    await owner.ExecuteTool(t);
+                    if(t.Kind is "TemporaryCopy" or "TemporaryClear" or "Workspace" or "CaptureWorkspace")owner.OpenTab(0);
+                    await owner.ExecuteTool(t,fromPalette:true);
                 }));
             input.Clear();Filter();
             var area=Screen.FromPoint(Cursor.Position).WorkingArea;

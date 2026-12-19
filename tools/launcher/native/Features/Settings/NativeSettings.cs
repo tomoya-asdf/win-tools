@@ -30,7 +30,7 @@ static class NativeSettings
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string RunName = "WinTools";
     static string StartupCommand => "\"" + Environment.ProcessPath! + "\" --background";
-    internal static void Build(Launcher owner,TabPage page)
+    internal static void Build(Launcher owner,Control page)
     {
         var p=Panel(page); var palette=new Palette(); var fields=new Dictionary<string,Func<object>>();
         var restore = new List<Action<Palette>>();
@@ -57,7 +57,8 @@ static class NativeSettings
         int workspaceSettingsStart = p.Controls.Count;
         p.Controls.Add(NativeUi.Heading("ワークスペース表示"));
         Number("WorkspaceCornerRadius", "角丸 (px)", 16, 0, 32);
-        var workspaceOpacity = Number("WorkspaceOpacityPercent", "不透明度 (%)", 96, 50, 100);
+        var workspaceOpacity = Number("WorkspaceOpacityPercent", "詳細表示の不透明度 (%)", 96, 50, 100);
+        Action(p,"詳細・縮小表示の設定",()=>WorkspaceAppearance.Edit(p.FindForm()??owner,()=>{WorkspaceCard.RefreshAppearance();owner.NotifyWorkspaceOpacityChanged();}));
         void SyncWorkspaceOpacity() => workspaceOpacity.Value = new Palette().Int("WorkspaceOpacityPercent", 96, 50, 100);
         owner.WorkspaceOpacityChanged += SyncWorkspaceOpacity;
         p.Disposed += (_, _) => owner.WorkspaceOpacityChanged -= SyncWorkspaceOpacity;
@@ -82,7 +83,7 @@ static class NativeSettings
         {
             ResetPalette();
             owner.RefreshTemporaryCopies?.Invoke();
-            if (MessageBox.Show(owner, message + "\n今すぐ Win Tools を再起動しますか？",
+            if (MessageBox.Show(owner.DialogHost, message + "\n今すぐ Win Tools を再起動しますか？",
                 "Win Tools", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
                 owner.RequestRestart();
         }
@@ -94,14 +95,14 @@ static class NativeSettings
         p.Controls.Add(NativeUi.Description("外観・ウィンドウの変更は再起動後に反映します。"));
         var settingsActions=NativeUi.ActionRow(p);
         Action(settingsActions,"保存（次回起動時に反映）",()=>{Save(Serialize());RestartNotice();});
-        Action(settingsActions,"既定値へ戻す",()=>{if(MessageBox.Show(owner,"現在の設定を既定値に戻しますか？","Win Tools",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;if(File.Exists(Palette.UserPath))File.Copy(Palette.UserPath,Palette.UserPath+".bak",true);Atomic(Palette.UserPath,"{\"SchemaVersion\":1}\n");RestartNotice("設定を既定値に戻しました。");});
-        Action(settingsActions,"リセット",()=>{ResetPalette();resetSetup();MessageBox.Show(owner,"編集中の値を保存済みの設定に戻しました。保存ファイルは変更していません。","Win Tools",MessageBoxButtons.OK,MessageBoxIcon.Information);});
+        Action(settingsActions,"既定値へ戻す",()=>{if(MessageBox.Show(owner.DialogHost,"現在の設定を既定値に戻しますか？","Win Tools",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;if(File.Exists(Palette.UserPath))File.Copy(Palette.UserPath,Palette.UserPath+".bak",true);Atomic(Palette.UserPath,"{\"SchemaVersion\":1}\n");RestartNotice("設定を既定値に戻しました。");});
+        Action(settingsActions,"リセット",()=>{ResetPalette();resetSetup();MessageBox.Show(owner.DialogHost,"編集中の値を保存済みの設定に戻しました。保存ファイルは変更していません。","Win Tools",MessageBoxButtons.OK,MessageBoxIcon.Information);});
         p.Controls.Add(NativeUi.Heading("設定ファイル"));
         var transferActions=NativeUi.ActionRow(p);
-        Action(transferActions,"JSON に書き出す",()=>{using var d=new SaveFileDialog{Filter="JSON|*.json",FileName="WinToolsPalette.json"};if(d.ShowDialog(owner)==DialogResult.OK){var text=Serialize();if(string.Equals(d.FileName,Palette.UserPath,StringComparison.OrdinalIgnoreCase)){Save(text);RestartNotice();}else Atomic(d.FileName,text);}});
-        Action(transferActions,"設定を読み込む",()=>{using var d=new OpenFileDialog{Filter="設定ファイル|*.json;*.psd1"};if(d.ShowDialog(owner)!=DialogResult.OK)return;var text=File.ReadAllText(d.FileName);var data=Path.GetExtension(d.FileName).Equals(".psd1",StringComparison.OrdinalIgnoreCase)?Palette.ParseLegacy(text):Palette.Parse(text);Save(Palette.Serialize(data));RestartNotice();});
+        Action(transferActions,"JSON に書き出す",()=>{using var d=new SaveFileDialog{Filter="JSON|*.json",FileName="WinToolsPalette.json"};if(d.ShowDialog(owner.DialogHost)==DialogResult.OK){var text=Serialize();if(string.Equals(d.FileName,Palette.UserPath,StringComparison.OrdinalIgnoreCase)){Save(text);RestartNotice();}else Atomic(d.FileName,text);}});
+        Action(transferActions,"設定を読み込む",()=>{using var d=new OpenFileDialog{Filter="設定ファイル|*.json;*.psd1"};if(d.ShowDialog(owner.DialogHost)!=DialogResult.OK)return;var text=File.ReadAllText(d.FileName);var data=Path.GetExtension(d.FileName).Equals(".psd1",StringComparison.OrdinalIgnoreCase)?Palette.ParseLegacy(text):Palette.Parse(text);Save(Palette.Serialize(data));RestartNotice();});
         Action(transferActions,"設定フォルダを開く",()=>{Directory.CreateDirectory(Program.UserDir);Program.Open(Program.UserDir);});
-        p.Controls.Add(NativeUi.Heading("検索インデックス"));p.Controls.Add(NativeUi.Description("検索対象の設定とインデックスの更新"));AddIndexProgress(owner,p);var searchActions=NativeUi.ActionRow(p);Action(searchActions,"検索元・設定",()=>SearchConfig(owner));Action(searchActions,"今すぐ更新",RequestSearchRefresh);Action(searchActions,"NTFS/USN 更新（管理者）",async()=>await RequestNtfsRefresh(owner));p.Controls.Add(NativeUi.Description("バックグラウンド自動更新"));var scheduleActions=NativeUi.ActionRow(p);Action(scheduleActions,"自動更新を登録",RegisterIndexer);Action(scheduleActions,"自動更新を解除",()=>{try{TaskCommand("/End","/TN",TaskName);}catch{}TaskCommand("/Delete","/TN",TaskName,"/F");});p.Controls.Add(NativeUi.Description("キャッシュの管理（自動更新を停止してから実行）"));var cacheActions=NativeUi.ActionRow(p);Action(cacheActions,"キャッシュ消去",()=>{if(MessageBox.Show(owner,"自動更新を停止してからキャッシュを消去してください。実行しますか？","Win Tools",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;using var process=SearchProcess("purge");process.WaitForExit();if(process.ExitCode!=0)throw new IOException("キャッシュ消去に失敗しました。インデクサーを停止してください。");});
+        p.Controls.Add(NativeUi.Heading("検索インデックス"));p.Controls.Add(NativeUi.Description("検索対象の設定とインデックスの更新"));AddIndexProgress(owner,p);var searchActions=NativeUi.ActionRow(p);Action(searchActions,"検索元・設定",()=>SearchConfig(owner));Action(searchActions,"今すぐ更新",RequestSearchRefresh);Action(searchActions,"NTFS/USN 更新（管理者）",async()=>await RequestNtfsRefresh(owner));p.Controls.Add(NativeUi.Description("バックグラウンド自動更新"));var scheduleActions=NativeUi.ActionRow(p);Action(scheduleActions,"自動更新を登録",RegisterIndexer);Action(scheduleActions,"自動更新を解除",()=>{try{TaskCommand("/End","/TN",TaskName);}catch{}TaskCommand("/Delete","/TN",TaskName,"/F");});p.Controls.Add(NativeUi.Description("キャッシュの管理（自動更新を停止してから実行）"));var cacheActions=NativeUi.ActionRow(p);Action(cacheActions,"キャッシュ消去",()=>{if(MessageBox.Show(owner.DialogHost,"自動更新を停止してからキャッシュを消去してください。実行しますか？","Win Tools",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;using var process=SearchProcess("purge");process.WaitForExit();if(process.ExitCode!=0)throw new IOException("キャッシュ消去に失敗しました。インデクサーを停止してください。");});
         p.Controls.Add(NativeUi.Heading("その他"));
         var exitActions = NativeUi.ActionRow(p);
         var check = Launcher.Button("アップデートの確認");
@@ -148,7 +149,7 @@ static class NativeSettings
             if (!owner.IsDisposed) owner.ResetSearchViews();
         }
         catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223) { }
-        catch (Exception e) { if (!owner.IsDisposed) MessageBox.Show(owner,e.Message,"Win Tools",MessageBoxButtons.OK,MessageBoxIcon.Warning); }
+        catch (Exception e) { if (!owner.IsDisposed) MessageBox.Show(owner.DialogHost,e.Message,"Win Tools",MessageBoxButtons.OK,MessageBoxIcon.Warning); }
     }
     static Process SearchProcess(string command){if(!File.Exists(Engine))throw new FileNotFoundException("検索エンジンがありません。");var p=new ProcessStartInfo(Engine){UseShellExecute=false,CreateNoWindow=true};foreach(var a in new[]{command,"--base",Data})p.ArgumentList.Add(a);return Process.Start(p)!;}
     static void TaskCommand(params string[] args){var psi=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"schtasks.exe")){UseShellExecute=false,CreateNoWindow=true};foreach(var a in args)psi.ArgumentList.Add(a);using var p=Process.Start(psi)!;p.WaitForExit();if(p.ExitCode!=0)throw new InvalidOperationException("タスク操作に失敗しました: "+p.ExitCode);}
@@ -166,7 +167,7 @@ static class NativeSettings
         Directory.CreateDirectory(Data);var path=Path.Combine(Data,Guid.NewGuid().ToString("N")+".xml");
         try{using(var writer=new StreamWriter(path,false,Encoding.Unicode))xml.Save(writer);TaskCommand("/Create","/TN",TaskName,"/XML",path,"/F");TaskCommand("/Run","/TN",TaskName);}finally{File.Delete(path);}
     }
-    internal static void SearchConfig(Launcher owner){var path=Path.Combine(Data,"SearchSettings.json");var cfg=File.Exists(path)?JsonNode.Parse(File.ReadAllText(path))!.AsObject():new JsonObject();using var d=new Form{Text="検索設定",Size=new Size(650,700),StartPosition=FormStartPosition.CenterParent};var p=Panel(d);p.Controls.Add(NativeUi.Description("保存済み検索元の進捗（編集中の内容は保存後に反映）"));AddIndexProgress(owner,p);string Roots(string k)=>cfg[k] is JsonArray a?string.Join(Environment.NewLine,a.Select(x=>x!.GetValue<string>())):"";var files=Field(p,"ファイル検索対象（1行1フォルダ）",Roots("fileRoots"),true);var grep=Field(p,"Grep検索対象（1行1フォルダ）",Roots("grepRoots"),true);var consent=new CheckBox{Text="本文のローカル保存を許可（インデックス暗号化）",AutoSize=true,Checked=(bool?)cfg["allowContentCache"]??false};p.Controls.Add(consent);Label(p,"許可されたデータのみ登録してください。権限変更後もキャッシュが残る場合があります。");var watch=new CheckBox{Text="変更通知による更新",AutoSize=true,Checked=(bool?)cfg["watchChanges"]??true};p.Controls.Add(watch);var daily=new CheckBox{Text="毎日指定時刻に両検索を再照合",AutoSize=true,Checked=cfg["dailyRefreshTime"]!=null};p.Controls.Add(daily);var time=new DateTimePicker{Format=DateTimePickerFormat.Custom,CustomFormat="HH:mm",ShowUpDown=true,Width=130};if(TimeOnly.TryParseExact((string?)cfg["dailyRefreshTime"],"HH:mm",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out var savedTime))time.Value=DateTime.Today.Add(savedTime.ToTimeSpan());else time.Value=DateTime.Today.AddHours(3);time.Enabled=daily.Checked;daily.CheckedChanged+=(_,_)=>time.Enabled=daily.Checked;p.Controls.Add(time);Label(p,"定時更新には設定タブの「自動更新を登録」が必要です。ログオン中のローカル時刻で実行します。");var nums=new Dictionary<string,NumericUpDown>();foreach(var (k,l,v,min,max) in new[]{("intervalMinutes","更新間隔（分）",60,1,1440),("maxFileMB","最大文書サイズ MB",50,1,200),("maxCacheMB","キャッシュ目安上限 MB",5120,64,1000000),("scanDelayMs","走査待機 ms",0,0,1000),("scanBatchSize","走査バッチ件数",1000,100,10000),("maxResults","最大結果件数",1000,1,10000)}){Label(p,l);var n=new WheelSafeNumber{Minimum=min,Maximum=max,Value=Math.Clamp((int?)cfg[k]??v,min,max)};nums[k]=n;p.Controls.Add(n);}Action(p,"保存",()=>{JsonArray Parse(TextBox t){var a=new JsonArray();foreach(var s in t.Lines.Select(x=>x.Trim()).Where(x=>x.Length>0).Distinct(StringComparer.OrdinalIgnoreCase)){if(!Path.IsPathFullyQualified(s))throw new ArgumentException("絶対パスを指定してください: "+s);a.Add(s);}return a;}cfg["schemaVersion"]=1;cfg["fileRoots"]=Parse(files);cfg["grepRoots"]=Parse(grep);cfg["allowContentCache"]=consent.Checked;cfg["watchChanges"]=watch.Checked;cfg["dailyRefreshTime"]=daily.Checked?time.Value.ToString("HH:mm",System.Globalization.CultureInfo.InvariantCulture):null;foreach(var (k,n) in nums)cfg[k]=(int)n.Value;Atomic(path,cfg.ToJsonString());owner.ResetSearchViews();d.Close();});owner.Theme(d);d.ShowDialog(owner);}
+    internal static void SearchConfig(Launcher owner){var path=Path.Combine(Data,"SearchSettings.json");var cfg=File.Exists(path)?JsonNode.Parse(File.ReadAllText(path))!.AsObject():new JsonObject();using var d=new Form{Text="検索設定",Size=new Size(650,700),StartPosition=FormStartPosition.CenterParent};var p=Panel(d);p.Controls.Add(NativeUi.Description("保存済み検索元の進捗（編集中の内容は保存後に反映）"));AddIndexProgress(owner,p);string Roots(string k)=>cfg[k] is JsonArray a?string.Join(Environment.NewLine,a.Select(x=>x!.GetValue<string>())):"";var files=Field(p,"ファイル検索対象（1行1フォルダ）",Roots("fileRoots"),true);var grep=Field(p,"Grep検索対象（1行1フォルダ）",Roots("grepRoots"),true);var consent=new CheckBox{Text="本文のローカル保存を許可（インデックス暗号化）",AutoSize=true,Checked=(bool?)cfg["allowContentCache"]??false};p.Controls.Add(consent);Label(p,"許可されたデータのみ登録してください。権限変更後もキャッシュが残る場合があります。");var watch=new CheckBox{Text="変更通知による更新",AutoSize=true,Checked=(bool?)cfg["watchChanges"]??true};p.Controls.Add(watch);var daily=new CheckBox{Text="毎日指定時刻に両検索を再照合",AutoSize=true,Checked=cfg["dailyRefreshTime"]!=null};p.Controls.Add(daily);var time=new DateTimePicker{Format=DateTimePickerFormat.Custom,CustomFormat="HH:mm",ShowUpDown=true,Width=130};if(TimeOnly.TryParseExact((string?)cfg["dailyRefreshTime"],"HH:mm",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out var savedTime))time.Value=DateTime.Today.Add(savedTime.ToTimeSpan());else time.Value=DateTime.Today.AddHours(3);time.Enabled=daily.Checked;daily.CheckedChanged+=(_,_)=>time.Enabled=daily.Checked;p.Controls.Add(time);Label(p,"定時更新には設定タブの「自動更新を登録」が必要です。ログオン中のローカル時刻で実行します。");var nums=new Dictionary<string,NumericUpDown>();foreach(var (k,l,v,min,max) in new[]{("intervalMinutes","更新間隔（分）",60,1,1440),("maxFileMB","最大文書サイズ MB",50,1,200),("maxCacheMB","キャッシュ目安上限 MB",5120,64,1000000),("scanDelayMs","走査待機 ms",0,0,1000),("scanBatchSize","走査バッチ件数",1000,100,10000),("maxResults","最大結果件数",1000,1,10000)}){Label(p,l);var n=new WheelSafeNumber{Minimum=min,Maximum=max,Value=Math.Clamp((int?)cfg[k]??v,min,max)};nums[k]=n;p.Controls.Add(n);}Action(p,"保存",()=>{JsonArray Parse(TextBox t){var a=new JsonArray();foreach(var s in t.Lines.Select(x=>x.Trim()).Where(x=>x.Length>0).Distinct(StringComparer.OrdinalIgnoreCase)){if(!Path.IsPathFullyQualified(s))throw new ArgumentException("絶対パスを指定してください: "+s);a.Add(s);}return a;}cfg["schemaVersion"]=1;cfg["fileRoots"]=Parse(files);cfg["grepRoots"]=Parse(grep);cfg["allowContentCache"]=consent.Checked;cfg["watchChanges"]=watch.Checked;cfg["dailyRefreshTime"]=daily.Checked?time.Value.ToString("HH:mm",System.Globalization.CultureInfo.InvariantCulture):null;foreach(var (k,n) in nums)cfg[k]=(int)n.Value;Atomic(path,cfg.ToJsonString());owner.ResetSearchViews();d.Close();});owner.Theme(d);d.ShowDialog(owner.DialogHost);}
     static string CustomToolPath => Path.Combine(Program.UserDir, "Tools.json");
     static List<Tool> ReadCustomTools()
     {
@@ -186,10 +187,11 @@ static class NativeSettings
         items[index] = items[index] with { IconId = icon };
         WriteCustomTools(items);
     }
-    internal static void CustomTools(Launcher owner)
+    internal static Form CreateCustomTools(Launcher owner)
     {
         var items = ReadCustomTools();
-        using var d = new Form { Text = "独自ツールの管理", Size = new Size(640, 590), StartPosition = FormStartPosition.CenterParent, Font = owner.Font };
+        Tool[] original=items.ToArray();
+        var d = new Form { Text = "独自ツールの管理", Size = new Size(640, 590), StartPosition = FormStartPosition.CenterParent, Font = owner.Font };
         var p = Panel(d);
         var list = new ListBox { Width = 480, Height = 160, DisplayMember = nameof(Tool.Name) };
         p.Controls.Add(list);
@@ -236,7 +238,8 @@ static class NativeSettings
         Action(editActions, "削除", () => { if (list.SelectedIndex < 0) return; items.RemoveAt(list.SelectedIndex); Refresh(-1); });
         p.Controls.Add(iconStatus);
         p.Controls.Add(NativeUi.Description("入力内容とアイコンは「追加」または「更新」で一覧に反映し、「保存」で確定します。"));
-        Action(p, "保存", () => { WriteCustomTools(items); owner.ReloadCatalog(); d.Close(); });
-        owner.Theme(d); d.ShowDialog(owner);
+        Action(p, "保存", () => { if(!ReadCustomTools().SequenceEqual(original))throw new InvalidOperationException("登録内容が別の画面で変更されました。再読み込みしてから編集してください。");WriteCustomTools(items);original=items.ToArray();owner.ReloadCatalog();MessageBox.Show(d,"保存しました。",d.Text); });
+        Action(p,"再読み込み",()=>{if(!items.SequenceEqual(original)&&MessageBox.Show(d,"編集中の内容を破棄して再読み込みしますか？",d.Text,MessageBoxButtons.YesNo)!=DialogResult.Yes)return;items=ReadCustomTools();original=items.ToArray();Refresh(items.Count>0?0:-1);});
+        return d;
     }
 }

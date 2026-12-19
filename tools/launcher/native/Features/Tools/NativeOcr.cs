@@ -7,9 +7,9 @@ static class NativeOcr
 {
     internal const string Title = "画像のOCRテキスト化";
 
-    internal static void Show()
+    internal static Form CreateForm()
     {
-        using var form = new Form { Text = Title, Icon = Program.AppIcon.Value, StartPosition = FormStartPosition.CenterScreen,
+        var form = new Form { Text = Title, Icon = Program.AppIcon.Value, StartPosition = FormStartPosition.CenterScreen,
             ClientSize = new Size(1000, 650), MinimumSize = new Size(580, 360) };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(12) };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -65,13 +65,14 @@ static class NativeOcr
             try
             {
                 var (text, warning) = await Recognize(path, mode, stop.Token);
+                if (form.IsDisposed) return;
                 result.Text = text;
                 status.Text = warning.Length != 0 ? "一部のページを読み取れませんでした。" :
                     text.Length == 0 ? "テキストを検出できませんでした。" : "テキストを取得しました。";
                 if (warning.Length != 0) MessageBox.Show(form, warning, Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             catch (OperationCanceledException) { status.Text = "中止しました。"; }
-            catch (Exception e) { status.Text = "取得できませんでした。"; MessageBox.Show(form, e.Message, Title); }
+            catch (Exception e) { if (!form.IsDisposed) { status.Text = "取得できませんでした。"; MessageBox.Show(form, e.Message, Title); } }
             finally
             {
                 active = null;
@@ -82,6 +83,8 @@ static class NativeOcr
             }
         };
         form.FormClosing += (_, e) => { if (active != null) { e.Cancel = true; active.Cancel(); } };
+        form.Tag=(Func<bool>)(()=>{if(active==null)return true;active.Cancel();return false;});
+        form.Disposed += (_, _) => active?.Cancel();
         form.AcceptButton = run;
         layout.Controls.Add(NativeUi.Description("画像は OCR、PDF は文字抽出または全ページ OCR を選択できます。"), 0, 0);
         layout.Controls.Add(fileRow, 0, 1);
@@ -91,7 +94,7 @@ static class NativeOcr
         footer.Controls.Add(status);
         layout.Controls.Add(footer, 0, 3);
         form.Controls.Add(layout);
-        ToolCommandRunner.ShowStandalone(form);
+        return form;
     }
 
     static async Task<(string Text, string Warning)> Recognize(string path, string mode, CancellationToken token)

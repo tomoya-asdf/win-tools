@@ -18,12 +18,12 @@ static class ToolCommandRunner
         NativeUi.FitToScreen(form);
         Application.Run(form);
     }
-    static bool IsAdministrator()
+    internal static bool IsAdministrator()
     {
         using var identity = WindowsIdentity.GetCurrent();
         return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
-    static string LaunchStandalone(string argument, bool elevate = false)
+    internal static string LaunchStandalone(string argument, bool elevate = false)
     {
         try
         {
@@ -36,21 +36,25 @@ static class ToolCommandRunner
     }
     internal static int RunStandalone(string argument)
     {
-        switch (argument)
+        if (argument == "--folder-logs" && !IsAdministrator()) return LaunchStandalone(argument, true) == "Launched" ? 0 : 1;
+        using var form = argument switch
         {
-            case "--folder-compare": FolderComparison.Show(); break;
-            case "--work-logs": Events(); break;
-            case "--file-monitor": ShowFileOperationMonitor(); break;
-            case "--file-inventory": NativeInventory.Show(false); break;
-            case "--sheet-inventory": NativeInventory.Show(true); break;
-            case "--ocr": NativeOcr.Show(); break;
-            case "--folder-logs":
-                if (!IsAdministrator()) return LaunchStandalone(argument, true) == "Launched" ? 0 : 1;
-                FolderLogs(); break;
-            default: throw new ArgumentException(nameof(argument));
-        }
+            "--folder-compare" => FolderComparison.CreateForm(), "--work-logs" => CreateEvents(),
+            "--file-monitor" => CreateFileOperationMonitor(), "--file-inventory" => NativeInventory.CreateForm(false),
+            "--sheet-inventory" => NativeInventory.CreateForm(true), "--ocr" => NativeOcr.CreateForm(),
+            "--folder-logs" => CreateFolderLogs(), _ => throw new ArgumentException(nameof(argument))
+        };
+        ShowStandalone(form);
         return 0;
     }
+    internal static Form CreateView(Launcher owner,string kind) => kind switch
+    {
+        "FolderCompare" => FolderComparison.CreateForm(), "WorkLogs" => CreateEvents(),
+        "FileMonitor" => CreateFileOperationMonitor(), "FileInventory" => NativeInventory.CreateForm(false),
+        "SheetInventory" => NativeInventory.CreateForm(true), "Ocr" => NativeOcr.CreateForm(),
+        "TemporaryManager" => NativeTemporary.CreateManager(owner), "CustomToolManager" => NativeSettings.CreateCustomTools(owner),
+        "FolderLogs" => CreateFolderLogs(), _ => throw new ArgumentException(kind)
+    };
     static FlowLayoutPanel Bar(Form d){var bar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,Padding=new Padding(0,0,0,8)};d.Controls.Add(bar);bar.SendToBack();return bar;}
     static ListView List(Form d,params string[] columns){var list=new ListView{Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false};foreach(var c in columns)list.Columns.Add(c,Math.Max(100,820/columns.Length));d.Controls.Add(list);list.BringToFront();return list;}
     static void Row(ListView list,object? tag,params string[] values){var r=new ListViewItem(values){Tag=tag};list.Items.Add(r);}
@@ -65,7 +69,7 @@ static class ToolCommandRunner
             case "FolderLogs": return LaunchStandalone("--folder-logs", !IsAdministrator());
             case "TemporaryCopy": var source=Ask(owner,"コピーするファイル・フォルダ（パス入力可）","");if(string.IsNullOrEmpty(source))return "Cancelled";var target=Ask(owner,"一時保存先",NativeSetup.CopyFolder(),true);if(string.IsNullOrEmpty(target))return "Cancelled";Program.Open(NativeTemporary.Copy(source,target));return "Launched";
             case "TemporaryClear": return NativeTemporary.Clear(NativeSetup.CopyFolder(),owner) ? "Succeeded" : "Cancelled";
-            case "TemporaryManager": NativeTemporary.ShowManager(owner); return "Launched";
+            case "TemporaryManager": using (var dialog = NativeTemporary.CreateManager(owner)) { owner.Theme(dialog); dialog.ShowDialog(owner); } return "Launched";
             case "FileInventory": return LaunchStandalone("--file-inventory");
             case "SheetInventory": return LaunchStandalone("--sheet-inventory");
             case "FileMonitor": return LaunchStandalone("--file-monitor");
@@ -135,16 +139,16 @@ static class ToolCommandRunner
         }
     }
 
-    static void ShowFileOperationMonitor()
+    static Form CreateFileOperationMonitor()
     {
-        using var dialog = Dialog(null,"ファイル操作監視");
+        var dialog = Dialog(null,"ファイル操作監視");
         dialog.ClientSize = new Size(1220, 760);
         var bar = Bar(dialog);
         bar.WrapContents = true;
         var folder = new TextBox { Width=360 };
         var sub = new CheckBox { Text="サブフォルダ",AutoSize=true };
         var notifications = new CheckBox { Text="通知", Checked=true, AutoSize=true };
-        using var notifier = new NotifyIcon { Icon = Program.AppIcon.Value, Visible = true, Text = "Win Tools ファイル監視" };
+        var notifier = new NotifyIcon { Icon = Program.AppIcon.Value, Visible = false, Text = "Win Tools ファイル監視" };
         bar.Controls.Add(folder);
         bar.Controls.Add(sub);
         bar.Controls.Add(notifications);
@@ -154,7 +158,7 @@ static class ToolCommandRunner
             if (picker.ShowDialog(dialog) == DialogResult.OK) folder.Text = picker.SelectedPath;
         });
         bar.Controls.Add(browse);
-        using var timer = new System.Windows.Forms.Timer { Interval=250 };
+        var timer = new System.Windows.Forms.Timer { Interval=250 };
         FileSystemWatcher? watcher = null;
         var queue = new ConcurrentQueue<string[]>();
         int dropped = 0;
@@ -203,6 +207,7 @@ static class ToolCommandRunner
         }
         void SetRunning(bool state)
         {
+            notifier.Visible = state;
             start.Enabled = !state && Directory.Exists(folder.Text);
             folder.Enabled = browse.Enabled = sub.Enabled = !state;
             stop.Enabled = state;
@@ -248,14 +253,15 @@ static class ToolCommandRunner
             NativeUi.StyleMonitorButton(start, dark);
             NativeUi.StyleMonitorButton(stop, dark);
         };
-        try { ShowStandalone(dialog); }
-        finally { watcher?.Dispose(); }
+        dialog.Disposed += (_,_)=>{timer.Dispose();watcher?.Dispose();notifier.Dispose();};
+        return dialog;
     }
-    static void Events(){using var d=Dialog(null,"業務イベントログ取得");var list=List(d,"時刻","カテゴリ","ID","メッセージ");var bar=Bar(d);var kind=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};kind.Items.AddRange(new object[]{"Errors","Restart","Logon","WindowsUpdate","Defender","All"});kind.SelectedIndex=0;bar.Controls.Add(kind);var hours=new NumericUpDown{Minimum=1,Maximum=8760,Value=24};bar.Controls.Add(new Label{Text="過去（時間）",AutoSize=true});bar.Controls.Add(hours);var max=new NumericUpDown{Minimum=1,Maximum=100000,Value=100};bar.Controls.Add(max);bar.Controls.Add(Launcher.Button("取得",async()=>{bar.Enabled=false;try{var k=kind.Text;var h=(int)hours.Value;var n=(int)max.Value;var rows=await Task.Run(()=>ReadEvents(k,h,n));if(d.IsDisposed)return;list.Items.Clear();foreach(var r in rows)Row(list,r[3],r);}catch(Exception e){if(!d.IsDisposed)MessageBox.Show(d,e.Message);}finally{if(!d.IsDisposed)bar.Enabled=true;}}));list.ItemActivate+=(_,_)=>{if(list.SelectedItems.Count>0)Detail(d,(string)list.SelectedItems[0].Tag!);};ShowStandalone(d);}
+    static Form CreateEvents(){var d=Dialog(null,"業務イベントログ取得");var list=List(d,"時刻","カテゴリ","ID","メッセージ");var bar=Bar(d);var kind=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};kind.Items.AddRange(new object[]{"Errors","Restart","Logon","WindowsUpdate","Defender","All"});kind.SelectedIndex=0;bar.Controls.Add(kind);var hours=new NumericUpDown{Minimum=1,Maximum=8760,Value=24};bar.Controls.Add(new Label{Text="過去（時間）",AutoSize=true});bar.Controls.Add(hours);var max=new NumericUpDown{Minimum=1,Maximum=100000,Value=100};bar.Controls.Add(max);bar.Controls.Add(Launcher.Button("取得",async()=>{bar.Enabled=false;try{var k=kind.Text;var h=(int)hours.Value;var n=(int)max.Value;var rows=await Task.Run(()=>ReadEvents(k,h,n));if(d.IsDisposed)return;list.Items.Clear();foreach(var r in rows)Row(list,r[3],r);}catch(Exception e){if(!d.IsDisposed)MessageBox.Show(d,e.Message);}finally{if(!d.IsDisposed)bar.Enabled=true;}}));list.ItemActivate+=(_,_)=>{if(list.SelectedItems.Count>0)Detail(d,(string)list.SelectedItems[0].Tag!);};return d;}
     static List<string[]> ReadEvents(string kind,int hours,int max){var defs=new[]{("Errors","System","Level=1 or Level=2 or Level=3"),("Errors","Application","Level=1 or Level=2 or Level=3"),("Restart","System","(Provider[@Name='User32'] and EventID=1074) or (Provider[@Name='EventLog'] and (EventID=6005 or EventID=6006 or EventID=6008)) or (Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=41)"),("Logon","Security","Provider[@Name='Microsoft-Windows-Security-Auditing'] and (EventID=4624 or EventID=4625 or EventID=4634 or EventID=4647 or EventID=4800 or EventID=4801)"),("WindowsUpdate","Microsoft-Windows-WindowsUpdateClient/Operational","EventID>=0"),("Defender","Microsoft-Windows-Windows Defender/Operational","Level=1 or Level=2 or Level=3")};var rows=new Dictionary<string,(DateTime Time,string[] Row)>();var errors=new List<string[]>();foreach(var (category,log,condition) in defs.Where(x=>kind=="All"||x.Item1==kind)){try{var query=new EventLogQuery(log,PathType.LogName,$"*[System[({condition}) and TimeCreated[timediff(@SystemTime) <= {hours*3600000L}]]]"){ReverseDirection=true};using var reader=new EventLogReader(query);for(int i=0;i<max;i++){using var e=reader.ReadEvent();if(e==null)break;var key=log+":"+e.RecordId;if(rows.TryGetValue(key,out var existing)){if(!existing.Row[1].Contains(category))existing.Row[1]+=", "+category;continue;}string message;try{message=e.FormatDescription()??e.ToXml();}catch{message=e.ToXml();}var stamp=e.TimeCreated??DateTime.MinValue;rows[key]=(stamp,[stamp.ToString("yyyy-MM-dd HH:mm:ss"),category,e.Id.ToString(),message]);}}catch(Exception e){errors.Add(["",category,"Error",log+": "+e.Message]);}}return rows.Values.OrderByDescending(r=>r.Time).Take(max).Select(r=>r.Row).Concat(errors).ToList();}
-    static void FolderLogs()
+    static Form CreateFolderLogs()
     {
-        using var dialog = Dialog(null,"フォルダ操作ログ取得（管理者）");
+        var dialog = Dialog(null,"フォルダ操作ログ取得（管理者）");
+        bool administrator=IsAdministrator();
         var bar = Bar(dialog);
         var drive = new TextBox { Width=45,Text=Path.GetPathRoot(Environment.SystemDirectory)!.TrimEnd('\\') };
         var name = new TextBox { Width=145,PlaceholderText="名前で絞り込み" };
@@ -265,8 +271,9 @@ static class ToolCommandRunner
         var stop = new Button { Text="停止", AutoSize=true, Enabled=false };
         bar.Controls.AddRange([start,stop]);
         var log = new CaptureLog(dialog,bar,"時刻","操作","名前","パス参考値");
-        using var timer = new System.Windows.Forms.Timer { Interval=1000 };
+        var timer = new System.Windows.Forms.Timer { Interval=1000 };
         CancellationTokenSource? session = null;
+        FolderLogSession? helper=null;
         UsnJournal.Position? position = null;
         string volume = "", term = "";
         DateTime since = default;
@@ -277,6 +284,7 @@ static class ToolCommandRunner
             session?.Cancel();
             stop.Enabled = false;
             if (reading) return;
+            helper?.Dispose();helper=null;
             session?.Dispose();
             session = null;
             if (!dialog.IsDisposed) start.Enabled = drive.Enabled = name.Enabled = hours.Enabled = true;
@@ -288,12 +296,17 @@ static class ToolCommandRunner
             reading = true;
             try
             {
-                var next = await Task.Run(()=>UsnJournal.Read(volume,since,DateTime.MaxValue,position == null ? 5000 : 100000,term,position,token),token);
+                int limit=position==null?5000:100000;
+                if(!administrator)helper??=await FolderLogSession.Connect(token);
+                var next = administrator
+                    ? await Task.Run(()=>UsnJournal.Read(volume,since,DateTime.MaxValue,limit,term,position,token),token)
+                    : await helper!.Read(volume,since,limit,term,position,token);
                 if (token.IsCancellationRequested || dialog.IsDisposed) return;
                 position = next.Next;
                 log.Append(next.Rows.Reverse().Select(row=>new[] { row.TimeCreated.ToString("yyyy-MM-dd HH:mm:ss.fff"),row.Operation,row.Name,row.PathHint??"" }));
             }
             catch (OperationCanceledException) { }
+            catch (System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==1223){if(!dialog.IsDisposed)End();}
             catch (Exception e)
             {
                 if (!dialog.IsDisposed && !token.IsCancellationRequested) MessageBox.Show(dialog,e.Message,dialog.Text);
@@ -328,7 +341,7 @@ static class ToolCommandRunner
         stop.Click += (_,_)=>End();
         timer.Tick += async (_,_)=>await Poll();
         dialog.FormClosing += (_,_)=>End();
-        try { ShowStandalone(dialog); }
-        finally { session?.Dispose(); }
+        dialog.Disposed += (_,_)=>{timer.Dispose();session?.Cancel();helper?.Dispose();session?.Dispose();};
+        return dialog;
     }
 }

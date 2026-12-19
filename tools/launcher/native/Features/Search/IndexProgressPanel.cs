@@ -131,7 +131,7 @@ sealed class IndexProgressPanel : TableLayoutPanel
             finally { busy = false; }
         }
         refresh.Tick += async (_, _) => await Update(); dialog.Shown += (_, _) => { refresh.Start(); _ = Update(); }; dialog.FormClosed += (_, _) => refresh.Stop();
-        owner.Theme(dialog); dialog.ShowDialog(owner);
+        owner.Theme(dialog); dialog.ShowDialog(owner.DialogHost);
     }
     protected override void Dispose(bool disposing) { if (disposing) { timer.Stop(); base.Dispose(disposing); timer.Dispose(); } else base.Dispose(disposing); }
 }

@@ -17,6 +17,8 @@ SDK の既定の C# ファイル glob でサブフォルダもビルド対象で
 .\tests\search\Smoke-Test.ps1 -Engine ".\bin\WinTools.Search.exe"
 ```
 
+Windows Shell ビューの実機試験は `WinTools.Launcher.exe --self-test-explorer --log explorer-test.log` で実行します。専用一時フォルダーをナビゲートし、戻る操作と表示モード変更を確認します。
+
 ## 確認事項
 
 - ランチャー: 連続起動、トレイ復帰、起動キー、設定移行、履歴・定型文、外観設定・リセット。

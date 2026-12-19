@@ -14,7 +14,7 @@ static class ExecutionHistoryPanel
         internal long? Duration => TableSort.Number(Get("DurationMs"));
     }
 
-    internal static void Build(Launcher owner, TabPage page)
+    internal static void Build(Launcher owner, Control page)
     {
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(12) };
         grid.RowStyles.Add(new(SizeType.AutoSize));
@@ -61,7 +61,7 @@ static class ExecutionHistoryPanel
         {
             if (list.Items.Count == 0) return;
             using var save = new SaveFileDialog { Filter = "CSV|*.csv", FileName = "ツール実行履歴.csv" };
-            if (save.ShowDialog(owner) != DialogResult.OK) return;
+            if (save.ShowDialog(owner.DialogHost) != DialogResult.OK) return;
             try
             {
                 var lines = list.Items.Cast<ListViewItem>().Select(row => {
@@ -70,7 +70,7 @@ static class ExecutionHistoryPanel
                 });
                 File.WriteAllLines(save.FileName, lines.Prepend(string.Join(",", CsvFields)), new UTF8Encoding(true));
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { MessageBox.Show(owner, e.Message, "ツール実行履歴"); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { MessageBox.Show(owner.DialogHost, e.Message, "ツール実行履歴"); }
         }
         void Detail()
         {
@@ -78,7 +78,7 @@ static class ExecutionHistoryPanel
             using var dialog = new Form { Text = "ツール実行履歴の詳細", Size = new Size(800, 500), StartPosition = FormStartPosition.CenterParent };
             dialog.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both,
                 Text = string.Join(Environment.NewLine, CsvFields.Select(field => field + ": " + entry.Get(field))) });
-            owner.Theme(dialog); dialog.ShowDialog(owner);
+            owner.Theme(dialog); dialog.ShowDialog(owner.DialogHost);
         }
         bar.Controls.Add(query); bar.Controls.Add(filter);
         bar.Controls.Add(Launcher.Button("更新", Reload)); bar.Controls.Add(Launcher.Button("CSV保存", Export));

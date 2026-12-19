@@ -61,6 +61,7 @@ static class Resident
 
     static int RunPrimary(bool background, out bool restart)
     {
+        ReleaseUpdate.CleanOldHelpers();
         restart = false;
         bool restartRequested = false;
         using var form = new Launcher();
@@ -140,7 +141,7 @@ static class Resident
         };
         UpdateHotkeyLabels();
         bool exiting = false;
-        void Exit() { exiting = true; form.Close(); }
+        void Exit() { if(!form.ReadyToCloseTools()){MessageBox.Show(form,"ツールの処理を中止しています。完了後に再度終了してください。","Win Tools");return;} exiting = true; form.Close(); }
         form.ExitRequested += Exit;
         using var updater = new ReleaseUpdate(form, tray, Exit);
         form.CheckForUpdates = () => updater.Check(true);
@@ -178,7 +179,7 @@ static class Resident
                 updateTimer.Start();
             }
         };
-        form.RestartRequested += () => { restartRequested = true; exiting = true; form.Close(); };
+        form.RestartRequested += () => { if(!form.ReadyToCloseTools()){MessageBox.Show(form,"ツールの処理を中止しています。完了後に再起動してください。","Win Tools");return;} restartRequested = true; exiting = true; form.Close(); };
         menu.Opening += (_, _) => check.Enabled = exit.Enabled = form.Enabled && !form.OwnedForms.Any(f => f.Visible);
         form.FormClosing += (_, e) => {
             if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; form.HideToTray(); }
@@ -192,6 +193,7 @@ static class Resident
         var server = Task.Run(() => Listen(dispatcher, Reveal, stop.Token));
         try
         {
+            form.RestoreExplorerSession();
             if (!background) Reveal();
             Application.Run(context);
             restart = restartRequested;

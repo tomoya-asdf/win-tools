@@ -2,15 +2,25 @@ using System.Text.Json;
 
 namespace WinTools;
 
+sealed record WorkspaceDisplayStyle(string Font, float Size, int? Color, int? Background, int Opacity)
+{
+    internal WorkspaceDisplayStyle Normalize() => this with { Font = string.IsNullOrWhiteSpace(Font) ? "Yu Gothic UI" : Font, Size = Math.Clamp(Size,10,40), Opacity = Math.Clamp(Opacity,50,100) };
+}
+
 sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int Width = 600, int Height = 460,
     string NameFont = "Yu Gothic UI", float NameSize = 17, int? NameColor = null, bool SaveLayoutOnExit = false, string Monitor = "Cursor", bool EnableWindows10WallpaperFallback = false, string? DefaultWallpaper = null,
-    bool FullWidthBanner = false, bool ClickThroughBanner = true)
+    bool FullWidthBanner = false, bool ClickThroughBanner = true, int? NameBackground = null, WorkspaceDisplayStyle? CompactStyle = null)
 {
     static string Store => Path.Combine(Program.UserDir, "WorkspaceAppearance.json");
     internal static WorkspaceAppearance Read()
     {
         var a = File.Exists(Store) ? JsonSerializer.Deserialize<WorkspaceAppearance>(File.ReadAllText(Store)) ?? new() : new();
         return a with { Width = Math.Clamp(a.Width, 320, 1000), Height = Math.Clamp(a.Height, 240, 800), NameSize = Math.Clamp(a.NameSize, 10, 40) };
+    }
+    internal WorkspaceDisplayStyle Style(bool compact, int defaultOpacity)
+    {
+        var detailed = new WorkspaceDisplayStyle(NameFont,NameSize,NameColor,NameBackground,defaultOpacity).Normalize();
+        return compact ? (CompactStyle ?? detailed).Normalize() : detailed;
     }
     internal static void Edit(Form owner, Action apply)
     {
@@ -39,34 +49,50 @@ sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int
         var clickThrough = new CheckBox { Text = "縮小時はクリック透過（Ctrl を押しながら詳細を開く）", Checked = a.ClickThroughBanner, AutoSize = true };
         var width = new NumericUpDown { Minimum = 320, Maximum = 1000, Value = a.Width };
         var height = new NumericUpDown { Minimum = 240, Maximum = 800, Value = a.Height };
-        double originalOpacity = owner.Opacity;
-        bool savedOpacity = false;
-        var opacity = new NumericUpDown { Minimum = 50, Maximum = 100, Increment = 5, Value = new Palette().Int("WorkspaceOpacityPercent", 96, 50, 100), Width = 120 };
-        opacity.ValueChanged += (_, _) => owner.Opacity = (double)opacity.Value / 100;
-        Font selected = new(a.NameFont,a.NameSize,FontStyle.Bold);
-        int? color = a.NameColor;
         void Row(string name, Control field)
         {
             var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
             row.Controls.Add(new Label { Text = name, AutoSize = true, MinimumSize = new Size(180, 0), TextAlign = ContentAlignment.MiddleLeft }); row.Controls.Add(field); p.Controls.Add(row);
         }
-        Row("表示モニター",display); Row("表示位置",corner); p.Controls.Add(top); p.Controls.Add(fullWidth); p.Controls.Add(clickThrough); p.Controls.Add(autoSave); p.Controls.Add(wallpaperFallback); Row("既定の壁紙", defaultWallpaper); p.Controls.Add(browseWallpaper); Row("幅 (px)",width); Row("高さ (px)",height); Row("不透明度 (%) 100=不透明", opacity);
-        var font = Launcher.Button($"{selected.Name} / {selected.Size:g} pt");
-        font.Click += (_,_) => { using var picker = new FontDialog { Font = selected, MinSize = 10, MaxSize = 40, FontMustExist = true };
-            if (picker.ShowDialog(d) == DialogResult.OK) { var old = selected; selected = (Font)picker.Font.Clone(); old.Dispose(); font.Text = $"{selected.Name} / {selected.Size:g} pt"; } };
-        Row("名前のフォント・サイズ",font);
-        var paint = Launcher.Button(color.HasValue ? Color.FromArgb(color.Value).Name : "テーマ既定");
-        paint.Click += (_,_) => { using var picker = new ColorDialog { Color = color.HasValue ? Color.FromArgb(color.Value) : NativeUi.Accent(new Palette().Dark) };
-            if (picker.ShowDialog(d) == DialogResult.OK) { color = picker.Color.ToArgb(); paint.Text = picker.Color.Name; } };
-        Row("名前の色",paint);
-        p.Controls.Add(Launcher.Button("色を既定に戻す", () => { color = null; paint.Text = "テーマ既定"; }));
+        Row("表示モニター",display); Row("表示位置",corner); p.Controls.Add(top); p.Controls.Add(autoSave); p.Controls.Add(wallpaperFallback); Row("既定の壁紙", defaultWallpaper); p.Controls.Add(browseWallpaper); Row("幅 (px)",width); Row("高さ (px)",height);
+        int defaultOpacity = new Palette().Int("WorkspaceOpacityPercent",96,50,100);
+        Func<WorkspaceDisplayStyle> EditStyle(string title, WorkspaceDisplayStyle saved)
+        {
+            p.Controls.Add(NativeUi.Heading(title));
+            var opacity = new NumericUpDown { Minimum=50, Maximum=100, Increment=5, Value=saved.Opacity, Width=120 };
+            Row("不透明度 (%)",opacity);
+            string family = saved.Font; float size = saved.Size;
+            var font = Launcher.Button($"{family} / {size:g} pt");
+            font.Click += (_,_) =>
+            {
+                using var current = new Font(family,size,FontStyle.Bold);
+                using var picker = new FontDialog { Font=current, MinSize=10, MaxSize=40, FontMustExist=true };
+                if (picker.ShowDialog(d)==DialogResult.OK) { family=picker.Font.Name; size=picker.Font.Size; font.Text=$"{family} / {size:g} pt"; }
+            };
+            Row("名前のフォント・サイズ",font);
+            Func<int?> ColorField(string label,int? initial,Color fallback)
+            {
+                int? value=initial;
+                var buttons=new FlowLayoutPanel { AutoSize=true, WrapContents=false };
+                var paint=Launcher.Button(value.HasValue?Color.FromArgb(value.Value).Name:"テーマ既定");
+                paint.Click+=(_,_)=>{using var picker=new ColorDialog{Color=value.HasValue?Color.FromArgb(value.Value):fallback};if(picker.ShowDialog(d)==DialogResult.OK){value=picker.Color.ToArgb();paint.Text=picker.Color.Name;}};
+                buttons.Controls.Add(paint);buttons.Controls.Add(Launcher.Button("既定",()=>{value=null;paint.Text="テーマ既定";})); Row(label,buttons);
+                return ()=>value;
+            }
+            var textColor=ColorField("名前の色",saved.Color,NativeUi.Accent(new Palette().Dark));
+            var background=ColorField("名前の背景色",saved.Background,NativeUi.Background(new Palette().Dark));
+            return ()=>new WorkspaceDisplayStyle(family,size,textColor(),background(),(int)opacity.Value);
+        }
+        var detail=EditStyle("詳細表示",a.Style(false,defaultOpacity));
+        var compact=EditStyle("縮小表示",a.Style(true,defaultOpacity));
+        p.Controls.Add(fullWidth); p.Controls.Add(clickThrough);
         p.Controls.Add(Launcher.Button("保存", () =>
         {
-            try { Palette.SaveWorkspaceOpacity((int)opacity.Value); NativeSettings.Atomic(Store,JsonSerializer.Serialize(new WorkspaceAppearance(values[corner.SelectedIndex],top.Checked,(int)width.Value,(int)height.Value,selected.Name,selected.Size,color,autoSave.Checked,screens[display.SelectedIndex].Id,wallpaperFallback.Checked,string.IsNullOrWhiteSpace(defaultWallpaper.Text) ? null : Path.GetFullPath(defaultWallpaper.Text),fullWidth.Checked,clickThrough.Checked))); savedOpacity = true; apply(); d.Close(); }
+            try { var style=detail(); Palette.SaveWorkspaceOpacity(style.Opacity); NativeSettings.Atomic(Store,JsonSerializer.Serialize(new WorkspaceAppearance(values[corner.SelectedIndex],top.Checked,(int)width.Value,(int)height.Value,style.Font,style.Size,style.Color,autoSave.Checked,screens[display.SelectedIndex].Id,wallpaperFallback.Checked,string.IsNullOrWhiteSpace(defaultWallpaper.Text) ? null : Path.GetFullPath(defaultWallpaper.Text),fullWidth.Checked,clickThrough.Checked,style.Background,compact()))); apply(); d.Close(); }
             catch (Exception e) { MessageBox.Show(d,e.Message,d.Text); }
         }));
         NativeUi.Apply(d,new Palette().Dark); NativeUi.FitToScreen(d,owner);
         bool wasTop = owner.TopMost; owner.TopMost = false;
-        try { d.ShowDialog(owner); } finally { if (!owner.IsDisposed) { owner.TopMost = wasTop; if (!savedOpacity) owner.Opacity = originalOpacity; } selected.Dispose(); }
+        try { d.ShowDialog(owner); } finally { if (!owner.IsDisposed) owner.TopMost = wasTop; }
     }
 }

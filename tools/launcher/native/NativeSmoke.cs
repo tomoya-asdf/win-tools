@@ -97,6 +97,10 @@ static class NativeSmoke
         if (oldPlacement is not { Maximized: true, Minimized: false }) return Fail();
         var oldAppearance = System.Text.Json.JsonSerializer.Deserialize<WorkspaceAppearance>("{\"Corner\":\"TR\",\"Width\":600,\"Height\":460}");
         if (oldAppearance is not { SaveLayoutOnExit: false, Corner: "TR", Monitor: "Cursor" }) return Fail();
+        if(oldAppearance.Style(false,88)!=oldAppearance.Style(true,88))return Fail();
+        var compactStyle=new WorkspaceDisplayStyle("Yu Gothic UI",14,Color.Red.ToArgb(),Color.Blue.ToArgb(),66);
+        var appearanceRoundTrip=System.Text.Json.JsonSerializer.Deserialize<WorkspaceAppearance>(System.Text.Json.JsonSerializer.Serialize(oldAppearance with {CompactStyle=compactStyle}));
+        if(appearanceRoundTrip?.Style(true,88)!=compactStyle||appearanceRoundTrip.Style(false,88).Opacity!=88)return Fail();
         var secondary = new Rectangle(-1920,0,1920,1080);
         var restored = WorkspaceDesktop.RestoreBounds(oldPlacement with { X=1900,Y=1200,Width=800,Height=600 },secondary,new Rectangle(-1920,0,1920,1040));
         if(restored != new Rectangle(-800,440,800,600))return Fail();
@@ -129,10 +133,14 @@ static class NativeSmoke
             Workspaces.MergeLayout(layoutWorkspace, new Dictionary<string, WorkspaceDesktop.Placement>()).Memo != memo ||
             Workspaces.Catalog([commandRoundTrip]).Single().Keywords!.Contains(memo, StringComparison.Ordinal)) return Fail();
         if (!WorkspaceTargets.IsValid(@"instance:2|C:\Windows\notepad.exe") || WorkspaceTargets.LaunchValue(@"instance:2|C:\Windows\notepad.exe") != @"C:\Windows\notepad.exe") return Fail();
-        string[] kinds=["FolderCompare","WorkLogs","FolderLogs","TemporaryManager","FileMonitor","FileInventory","SheetInventory","Ocr","CaptureWorkspace"];
+        string[] kinds=["FolderCompare","WorkLogs","FolderLogs","TemporaryManager","FileMonitor","FileInventory","SheetInventory","Ocr","CaptureWorkspace","SplitExplorer","CustomToolManager",..ToolTabs.DefaultKinds];
         if(!kinds.All(k=>tools.Any(t=>t.Kind==k)))return Fail();
         if(tools.Any(t=>t.Kind is "TemporaryCopy" or "TemporaryClear"))return Fail();
-        if(tools.Any(t=>t.Kind is "TemporaryWatch" or "ClipboardHistory" or "ExecutionHistory"))return Fail();
+        if(tools.Any(t=>t.Kind is "TemporaryWatch"))return Fail();
+        if(!ToolTabs.Normalize(["Settings","CustomTool","SplitExplorer","Settings","Workspace","CustomToolManager"]).SequenceEqual(["Settings","SplitExplorer","CustomToolManager"]))return Fail();
+        var layout=ExplorerLayout.Default() with {Columns=3,Panes=Enumerable.Range(0,6).Select(i=>ExplorerLayout.NewPane($@"C:\{i}")).ToArray(),Active=5};
+        var layoutRead=System.Text.Json.JsonSerializer.Deserialize<ExplorerLayout>(System.Text.Json.JsonSerializer.Serialize(layout))?.Normalize();
+        if(layoutRead==null||layoutRead.Panes.Length!=6||layoutRead.Columns!=3||layoutRead.Active!=5||layoutRead.Panes[5].Tabs[0].Path!=@"C:\5")return Fail();
         var migrated=Palette.ParseLegacy("@{\nSchemaVersion = 2\nTheme = 'Dark'\nShowInTaskbar = $true\nWindowWidth = 900\n}");
         var parsed=Palette.Parse(Palette.Serialize(migrated));
         if(!Equals(parsed["Theme"],"Dark")||!Equals(parsed["ShowInTaskbar"],true)||!Equals(parsed["WindowWidth"],900))return Fail();
@@ -151,6 +159,11 @@ static class NativeSmoke
         var root=Path.Combine(Path.GetTempPath(),"WinToolsNativeSmoke-"+Guid.NewGuid().ToString("N"));
         try{
             if (!CompatibilityCache(root)) return Fail();
+            if (!Launcher.TabLayoutSmoke(Path.Combine(root,"tool-tabs.json"))) return Fail();
+            string explorerStore=Path.Combine(root,"explorer.json");
+            new ExplorerStore(layout,[new("six panes",layout)]).Save(explorerStore);
+            var stored=ExplorerStore.Read(explorerStore);
+            if(stored.Last.Panes.Length!=6||stored.Last.Active!=5||stored.Favorites.Length!=1||stored.Favorites[0].Layout.Panes.Length!=6)return Fail();
             var left=Directory.CreateDirectory(Path.Combine(root,"left")).FullName;
             var right=Directory.CreateDirectory(Path.Combine(root,"right")).FullName;
             var src=Path.Combine(left,"test.txt");File.WriteAllText(src,"abc");File.WriteAllText(Path.Combine(right,"test.txt"),"xyz");
@@ -242,8 +255,63 @@ static class NativeSmoke
         catch (FileNotFoundException) { }
         if (File.ReadAllText(Path.Combine(root, launcher)) != "old") return Fail();
         foreach (var name in new[] { launcher, search, catalog }) File.WriteAllText(Path.Combine(stage, name), "new");
+        const string sdk="Everything64.dll";
+        File.WriteAllText(Path.Combine(stage,sdk),"sdk");
+        var locked=new FileStream(Path.Combine(bin,search),FileMode.Open,FileAccess.Read,FileShare.None);
+        var unlock=Task.Run(async()=>{await Task.Delay(400);locked.Dispose();});
         ReleaseUpdate.ReplaceFiles(root, bin, stage, backup);
+        unlock.GetAwaiter().GetResult();
+        if(File.Exists(Program.SearchEngine))
+        {
+            // Simulate a search process still running from this installation; never target the real indexer.
+            var processRoot=Directory.CreateDirectory(Path.Combine(root,"process-test")).FullName;
+            var executable=Path.Combine(processRoot,search);File.Copy(Program.SearchEngine,executable);
+            var start=new System.Diagnostics.ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true};
+            start.ArgumentList.Add("serve");start.ArgumentList.Add("--base");start.ArgumentList.Add(Path.Combine(processRoot,"cache"));
+            using var child=System.Diagnostics.Process.Start(start)!;
+            try
+            {
+                ReleaseUpdate.CloseInstallationProcesses(Path.Combine(processRoot,launcher),executable);
+                if(!child.WaitForExit(5000))return Fail();
+            }
+            finally{if(!child.HasExited){child.Kill();child.WaitForExit();}}
+        }
         return (File.ReadAllText(Path.Combine(root, launcher)) == "new" &&
-            new[] { search, catalog }.All(name => File.ReadAllText(Path.Combine(bin, name)) == "new")) || Fail();
+            new[] { search, catalog }.All(name => File.ReadAllText(Path.Combine(bin, name)) == "new") && File.ReadAllText(Path.Combine(bin,sdk))=="sdk") || Fail();
+    }
+
+    // Interactive Shell integration smoke; uses a temporary folder and a transparent host.
+    internal static bool ExplorerShellSmoke()
+    {
+        string root=Path.Combine(Path.GetTempPath(),"WinToolsExplorerSmoke-"+Guid.NewGuid().ToString("N"));
+        string next=Path.Combine(root,"next");Directory.CreateDirectory(next);
+        try
+        {
+            using var form=new Form{ShowInTaskbar=false,Opacity=0,Size=new Size(600,400)};
+            var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=2};
+            for(int i=0;i<2;i++){grid.ColumnStyles.Add(new(SizeType.Percent,50));grid.RowStyles.Add(new(SizeType.Percent,50));}
+            var browsers=Enumerable.Range(0,4).Select(i=>new ShellExplorerView(root,4,"WinTools.SplitExplorer.Smoke."+i)).ToArray();
+            string? error=null;var navigations=new int[4];
+            for(int i=0;i<browsers.Length;i++)
+            {
+                int index=i;browsers[i].Error+=message=>error=message;browsers[i].Navigated+=()=>navigations[index]++;
+                grid.Controls.Add(browsers[i],i%2,i/2);
+            }
+            var browser=browsers[0];
+            form.Controls.Add(grid);form.Show();
+            bool WaitFor(Func<bool> condition)
+            {
+                var timer=System.Diagnostics.Stopwatch.StartNew();
+                while(!condition()&&error==null&&timer.ElapsedMilliseconds<8000){Application.DoEvents();Thread.Sleep(10);}
+                if(error!=null)Console.Error.WriteLine(error);
+                return condition()&&error==null;
+            }
+            if(!WaitFor(()=>navigations.All(n=>n>=1)))return Fail();
+            browser.Navigate(next);if(!WaitFor(()=>navigations[0]>=2)||!browser.LocationPath.Equals(next,StringComparison.OrdinalIgnoreCase)||browsers.Skip(1).Any(b=>!b.LocationPath.Equals(root,StringComparison.OrdinalIgnoreCase)))return Fail();
+            browser.Navigate(ShellExplorerView.Back);if(!WaitFor(()=>navigations[0]>=3)||!browser.LocationPath.Equals(root,StringComparison.OrdinalIgnoreCase))return Fail();
+            browser.SetViewMode(3);if(browser.ViewMode!=3)return Fail();
+            return true;
+        }
+        finally{Directory.Delete(root,true);}
     }
 }

@@ -200,10 +200,10 @@ static class NativeTemporary
         return true;
     }
 
-    internal static void ShowManager(Launcher owner)
+    internal static Form CreateManager(Launcher owner)
     {
         var folder = ValidateFolder(NativeSetup.CopyFolder());
-        using var dialog = new Form { Text = "一時保存の管理", Font = owner.Font, StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(820, 520), MinimumSize = new Size(600, 360) };
+        var dialog = new Form { Text = "一時保存の管理", Font = owner.Font, StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(820, 520), MinimumSize = new Size(600, 360) };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 3 };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -255,7 +255,7 @@ static class NativeTemporary
         actions.Controls.Add(status);
         layout.Controls.Add(actions, 0, 2);
         dialog.Controls.Add(layout);
-        RefreshItems(); owner.Theme(dialog); NativeUi.FitToScreen(dialog, owner); dialog.ShowDialog(owner);
+        RefreshItems(); dialog.VisibleChanged += (_,_)=>{if(dialog.Visible)RefreshItems();}; return dialog;
 
     }
 

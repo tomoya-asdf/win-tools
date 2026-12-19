@@ -16,6 +16,7 @@ static class Program
     internal static readonly Lazy<Icon> AppIcon = new(() => System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? SystemIcons.Application);
     [STAThread] static int Main(string[] args)
     {
+        if(args is ["--folder-logs-worker",_])return FolderLogSession.Run(args[1]);
         if (args.Length > 0 && args[0] == "--desktop-helper")
         {
             try { return DesktopHelper.Run(args[1..]); }
@@ -28,6 +29,13 @@ static class Program
             if (args is ["--apply-update", _, _, _, _]) return ReleaseUpdate.Apply(args[1], int.Parse(args[2]), args[3], args[4]);
             if (args is ["--self-test"] or ["--self-test", "--log", _])
                 return RunSelfTest(args.Length == 3 ? args[2] : null);
+            if (args is ["--self-test-explorer", "--log", _])
+            {
+                using var writer=new StreamWriter(args[2],false){AutoFlush=true};var previous=Console.Error;Console.SetError(writer);
+                try{bool passed=NativeSmoke.ExplorerShellSmoke();writer.WriteLine(passed?"Explorer shell smoke passed.":"Explorer shell smoke failed.");return passed?0:2;}
+                catch(Exception e){writer.WriteLine(e);return 1;}
+                finally{Console.SetError(previous);}
+            }
             if (args is ["--temporary-copy", _] or ["--temporary-copy", _, "--folder", _])
             {
                 Open(NativeTemporary.Copy(args[1], args.Length == 4 ? args[3] : null));
