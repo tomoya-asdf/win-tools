@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32;
 
@@ -7,8 +8,52 @@ using Microsoft.Win32;
 static class EverythingSearch
 {
     const string Dll = "Everything64.dll";
-    static EverythingSearch() => NativeLibrary.SetDllImportResolver(typeof(EverythingSearch).Assembly, (name, assembly, searchPath) =>
-        name == Dll ? NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory,Dll)) : IntPtr.Zero);
+    static readonly Lazy<nint> Module = new(LoadSdk);
+    static EverythingSearch() => NativeLibrary.SetDllImportResolver(typeof(EverythingSearch).Assembly, (name, assembly, searchPath) => name == Dll ? Module.Value : IntPtr.Zero);
+
+    // Older WinTools updaters replace only the existing executable files. Embed the
+    // SDK and its license so those installations do not require a separate download.
+    static nint LoadSdk()
+    {
+        var assembly = typeof(EverythingSearch).Assembly;
+        byte[] Resource(string name)
+        {
+            using var source = assembly.GetManifestResourceStream(name) ?? throw new DllNotFoundException(name);
+            using var buffer = new MemoryStream();
+            source.CopyTo(buffer);
+            return buffer.ToArray();
+        }
+        var binary = Resource(Dll);
+        var digest = SHA256.HashData(binary);
+        bool Valid(string path, byte[] expected)
+        {
+            try { using var file = File.OpenRead(path); return SHA256.HashData(file).SequenceEqual(expected); }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+        string alongside = Path.Combine(AppContext.BaseDirectory,Dll);
+        if (Valid(alongside,digest)) return NativeLibrary.Load(alongside);
+        string directory = Path.Combine(Path.GetTempPath(),"WinTools.EverythingSdk",Convert.ToHexString(digest));
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory,Dll);
+        void PlaceResource(string destination, byte[] resource)
+        {
+            byte[] expected = SHA256.HashData(resource);
+            if (Valid(destination,expected)) return;
+            string temporary = Path.Combine(directory,Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                File.WriteAllBytes(temporary,resource);
+                try { File.Move(temporary,destination,true); }
+                catch (IOException) when (Valid(destination,expected)) { }
+            }
+            finally { File.Delete(temporary); }
+            if (!Valid(destination,expected)) throw new IOException("Everything SDK の検証に失敗しました。");
+        }
+        PlaceResource(Path.Combine(directory,"LICENSE-Everything.txt"),Resource("LICENSE-Everything.txt"));
+        PlaceResource(path,binary);
+        return NativeLibrary.Load(path);
+    }
     [DllImport(Dll)] static extern void Everything_Reset();
     [DllImport(Dll, CharSet = CharSet.Unicode, ExactSpelling = true)] static extern void Everything_SetSearchW(string query);
     [DllImport(Dll)] static extern void Everything_SetMatchPath(bool enabled);

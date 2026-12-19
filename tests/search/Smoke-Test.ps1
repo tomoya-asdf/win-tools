@@ -110,4 +110,14 @@ try {
   if ($LASTEXITCODE -ne 0 -or $replies.Count -ne 2 -or $replies[0].rows.Count -ne 130 -or $replies[1].rows.Count -ne 130) {
     throw 'Persistent query engine failed'
   }
+  # Older WinTools updaters copy only the search executable. SDK loading must still succeed.
+  $exeOnly=Join-Path $root 'exe-only'
+  New-Item -ItemType Directory $exeOnly | Out-Null
+  $isolatedEngine=Join-Path $exeOnly 'WinTools.Search.exe'
+  Copy-Item -LiteralPath $Engine -Destination $isolatedEngine
+  $sdkRequest=@{mode='files';query='WinToolsSdkSmokeNeverIndexed';backend='everything'} | ConvertTo-Json -Compress
+  $sdkReply=$sdkRequest | & $isolatedEngine serve --base $base | ConvertFrom-Json
+  if ($LASTEXITCODE -ne 0 -or ($sdkReply.error -and $sdkReply.error -notmatch 'Everything.*(見つかりません|起動していません|準備中)')) {
+    throw "Embedded Everything SDK loading failed: $($sdkReply.error)"
+  }
 } finally { Remove-Item $root -Recurse -Force }
