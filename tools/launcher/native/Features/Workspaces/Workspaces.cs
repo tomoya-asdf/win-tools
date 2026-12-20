@@ -49,6 +49,7 @@ static class Workspaces
     }
     internal static async Task<string> Run(Launcher owner, string id)
     {
+        if(!WorkspaceApplication.IsHost)return WorkspaceApplication.Launch("run",id);
         var workspace = Read().Find(item => item.Id == Guid.Parse(id)) ??
             throw new InvalidOperationException("ワークスペースが見つかりません。ツール一覧を更新してください。");
         bool supported = await VirtualDesktopControl.EnsureAsync();
@@ -85,6 +86,7 @@ static class Workspaces
 
     internal static async Task Manage(Launcher owner)
     {
+        if(!WorkspaceApplication.IsHost){WorkspaceApplication.Launch("manage");return;}
         // Configuration remains accessible even if private desktop API is blocked.
         await VirtualDesktopControl.EnsureAsync();
         var items = Read();

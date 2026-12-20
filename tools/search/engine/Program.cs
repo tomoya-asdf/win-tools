@@ -17,6 +17,7 @@ record SearchSettings {
  public string? dailyRefreshTime {get;init;}
  public int maxFileMB {get;init;}=50;
  public int maxCacheMB {get;init;}=0; // 0: no configured cache cap; disk reserve still applies
+ public int minFreeGiB {get;init;}=10; // soft reserve on the index volume
  public int scanBatchSize {get;init;}=1000;
  public int scanDelayMs {get;init;}=0;
  public int maxResults {get;init;}=1000;
@@ -32,7 +33,7 @@ static class Program {
  static long CurrentUnixTimeSeconds()=>DateTimeOffset.UtcNow.ToUnixTimeSeconds();
  static SearchSettings LoadSettings(){
   var c=File.Exists(PathInDataDirectory("SearchSettings.json"))?JsonSerializer.Deserialize<SearchSettings>(File.ReadAllText(PathInDataDirectory("SearchSettings.json")))??throw new InvalidDataException("Empty settings"):new SearchSettings();
-  if(c.schemaVersion!=1||c.intervalMinutes is <1 or >1440||c.maxFileMB is <1 or >200||(c.maxCacheMB != 0 && (c.maxCacheMB is <64 or >2000000))||c.scanBatchSize is <100 or >10000||c.scanDelayMs is <0 or >1000||c.maxResults is <1 or >10000)throw new InvalidDataException("Invalid search settings");
+  if(c.schemaVersion!=1||c.intervalMinutes is <1 or >1440||c.maxFileMB is <1 or >200||(c.maxCacheMB != 0 && (c.maxCacheMB is <64 or >2000000))||c.minFreeGiB is <1 or >1024||c.scanBatchSize is <100 or >10000||c.scanDelayMs is <0 or >1000||c.maxResults is <1 or >10000)throw new InvalidDataException("Invalid search settings");
   if(c.dailyRefreshTime != null && !DailyRefresh.Valid(c.dailyRefreshTime)) throw new InvalidDataException("Invalid daily refresh time (HH:mm)");
   string[] Normalize(string[] roots)=>roots.Select(x=>Path.IsPathFullyQualified(x)?Path.TrimEndingDirectorySeparator(Path.GetFullPath(x)):throw new InvalidDataException("Absolute root required")).Distinct(PathComparer).ToArray();
   return c with {fileRoots=Normalize(c.fileRoots),grepRoots=Normalize(c.grepRoots)};
@@ -51,23 +52,39 @@ static class Program {
  CREATE VIRTUAL TABLE IF NOT EXISTS content USING fts5(body,content='chunks',content_rowid='id',columnsize=0,tokenize='trigram');
  CREATE TABLE IF NOT EXISTS states(root TEXT PRIMARY KEY,updated INTEGER,status TEXT);
  CREATE TABLE IF NOT EXISTS usn_checkpoints(root TEXT PRIMARY KEY,checkpoint TEXT NOT NULL);
- CREATE TRIGGER IF NOT EXISTS files_insert AFTER INSERT ON files BEGIN INSERT INTO names(rowid,path) VALUES(new.id,new.path); END;
- CREATE TRIGGER IF NOT EXISTS files_update_names AFTER UPDATE OF name,path ON files BEGIN INSERT INTO names(names,rowid,path) VALUES('delete',old.id,old.path); INSERT INTO names(rowid,path) VALUES(new.id,new.path); END;
- CREATE TRIGGER IF NOT EXISTS files_delete AFTER DELETE ON files BEGIN INSERT INTO names(names,rowid,path) VALUES('delete',old.id,old.path); DELETE FROM chunks WHERE file_id=old.id; END;
  CREATE TRIGGER IF NOT EXISTS chunks_insert AFTER INSERT ON chunks BEGIN INSERT INTO content(rowid,body) VALUES(new.id,new.body); END;
  CREATE TRIGGER IF NOT EXISTS chunks_delete AFTER DELETE ON chunks BEGIN INSERT INTO content(content,rowid,body) VALUES('delete',old.id,old.body); END;
  """);
  if(grep) ExecuteNonQuery(db,"DROP TRIGGER IF EXISTS files_insert; DROP TRIGGER IF EXISTS files_update_names; DROP TRIGGER IF EXISTS files_delete; CREATE TRIGGER IF NOT EXISTS grep_files_delete AFTER DELETE ON files BEGIN DELETE FROM chunks WHERE file_id=old.id; END;");
+ else ExecuteNonQuery(db,"""
+ CREATE TRIGGER IF NOT EXISTS files_insert AFTER INSERT ON files BEGIN INSERT INTO names(rowid,path) VALUES(new.id,new.path); END;
+ CREATE TRIGGER IF NOT EXISTS files_update_names AFTER UPDATE OF name,path ON files BEGIN INSERT INTO names(names,rowid,path) VALUES('delete',old.id,old.path); INSERT INTO names(rowid,path) VALUES(new.id,new.path); END;
+ CREATE TRIGGER IF NOT EXISTS files_delete AFTER DELETE ON files BEGIN INSERT INTO names(names,rowid,path) VALUES('delete',old.id,old.path); DELETE FROM chunks WHERE file_id=old.id; END;
+ """);
  return db;}
  static void CheckCapacity(SearchSettings settings)
  {
   if(settings.maxCacheMB>0 && IndexStorage.Bytes(DataDirectory)>=settings.maxCacheMB*1048576L) throw new IOException("Cache soft limit reached");
-  if(new DriveInfo(Path.GetPathRoot(DataDirectory)!).AvailableFreeSpace<2L*1024*1024*1024) throw new IOException("Index disk free space below 2 GiB");
+  if(new DriveInfo(Path.GetPathRoot(DataDirectory)!).AvailableFreeSpace<settings.minFreeGiB*1073741824L) throw new IOException($"Index disk free space below {settings.minFreeGiB} GiB");
  }
  static void Maintain(SqliteConnection db,bool compact=false)
  {
   ExecuteNonQuery(db,"PRAGMA optimize; PRAGMA incremental_vacuum(4096); PRAGMA wal_checkpoint(TRUNCATE);");
-  if(compact) ExecuteNonQuery(db,"INSERT INTO names(names) VALUES('optimize'); INSERT INTO content(content) VALUES('optimize'); PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");
+  if(compact)
+  {
+   var settings=LoadSettings();
+   CheckCapacity(settings with {maxCacheMB=0});
+   ExecuteNonQuery(db,"INSERT INTO names(names) VALUES('optimize'); INSERT INTO content(content) VALUES('optimize'); PRAGMA wal_checkpoint(TRUNCATE);");
+   // Incremental auto-vacuum avoids a full database-sized temporary copy.
+   while(true)
+   {
+    using var beforeCommand=CreateCommand(db,"PRAGMA freelist_count");
+    long before=Convert.ToInt64(beforeCommand.ExecuteScalar());if(before==0)break;
+    ExecuteNonQuery(db,"PRAGMA incremental_vacuum(4096); PRAGMA wal_checkpoint(TRUNCATE);");
+    using var afterCommand=CreateCommand(db,"PRAGMA freelist_count");
+    if(Convert.ToInt64(afterCommand.ExecuteScalar())>=before)break;
+   }
+  }
  }
  static void ScanBoth(SqliteConnection files,SqliteConnection grep,SearchSettings config)
  {
@@ -112,12 +129,14 @@ static class Program {
  // Retain the two hot commands across the entire root scan, including batch commits.
  sealed class EntryLookup : IDisposable
  {
-  readonly SqliteCommand lookup, seen;
+  readonly SqliteCommand lookup, seen, insert, update;
   internal EntryLookup(SqliteConnection db, string root, long generation)
   {
    lookup = CreateCommand(db,"SELECT id,size,mtime,extracted,error,is_dir FROM files WHERE root=$p0 AND path=$p1",root,"");
    seen = CreateCommand(db,"UPDATE files SET seen=$p0 WHERE id=$p1",generation,0L);
-   lookup.Prepare(); seen.Prepare();
+   insert = CreateCommand(db,"INSERT INTO files(root,path,name,ext,size,mtime,is_dir,seen) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7) RETURNING id",root,"","","",0L,0L,0,generation);
+   update = CreateCommand(db,"UPDATE files SET size=$p0,mtime=$p1,is_dir=$p2,ext=$p3,seen=$p4 WHERE id=$p5",0L,0L,0,"",generation,0L);
+   lookup.Prepare(); seen.Prepare(); insert.Prepare(); update.Prepare();
   }
   internal IndexedFileEntry? Find(string path)
   {
@@ -126,7 +145,16 @@ static class Program {
    return row.Read() ? new(row.GetInt64(0),row.GetInt64(1),row.GetInt64(2),row.GetInt64(3),row.GetString(4),row.GetInt64(5)) : null;
   }
   internal void Mark(long id) { seen.Parameters[1].Value = id; seen.ExecuteNonQuery(); }
-  public void Dispose() { lookup.Dispose(); seen.Dispose(); }
+  internal long Insert(string path,string name,string extension,long size,long modified,bool directory) {
+   insert.Parameters[1].Value=path; insert.Parameters[2].Value=name; insert.Parameters[3].Value=extension;
+   insert.Parameters[4].Value=size; insert.Parameters[5].Value=modified; insert.Parameters[6].Value=directory?1:0;
+   return (long)insert.ExecuteScalar()!;
+  }
+  internal void Update(long id,long size,long modified,bool directory,string extension) {
+   update.Parameters[0].Value=size;update.Parameters[1].Value=modified;update.Parameters[2].Value=directory?1:0;
+   update.Parameters[3].Value=extension;update.Parameters[5].Value=id;update.ExecuteNonQuery();
+  }
+  public void Dispose() { lookup.Dispose(); seen.Dispose(); insert.Dispose(); update.Dispose(); }
  }
  static (bool Eligible, bool Ready, bool Changed) IndexFileSystemEntry(SqliteConnection db, SearchSettings c, string root, FileSystemInfo item, long generation, bool grep, EntryLookup lookup, bool journalChange = false)
  {
@@ -140,15 +168,13 @@ static class Program {
   long id;
   if (old == null)
   {
-   using var insert = CreateCommand(db, "INSERT INTO files(root,path,name,ext,size,mtime,is_dir,seen) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7) RETURNING id",
-    root, item.FullName, item.Name, extension, size, modified, directory ? 1 : 0, generation);
-   id = (long)insert.ExecuteScalar()!;
+   id = lookup.Insert(item.FullName,item.Name,extension,size,modified,directory);
   }
   else
   {
    id = old.Id;
    if (changed)
-    ExecuteNonQuery(db, "UPDATE files SET size=$p0,mtime=$p1,is_dir=$p2,ext=$p3,seen=$p4 WHERE id=$p5", size, modified, directory ? 1 : 0, extension, generation, id);
+    lookup.Update(id,size,modified,directory,extension);
    else if (generation != 0)
     lookup.Mark(id);
   }
@@ -400,6 +426,7 @@ static class Program {
    predicates.Add(contentSearch ? "regex_body(c.body)" : "regex_match(f.name,f.path)");
   }
   var terms = pattern == null ? (request.query ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) : [];
+  var ftsTerms = new List<string>();
   foreach (var term in terms)
   {
    if (term.StartsWith("ext:", StringComparison.OrdinalIgnoreCase))
@@ -407,12 +434,9 @@ static class Program {
     predicates.Add("f.ext=" + AddParameter("." + term[4..].TrimStart('.').ToLowerInvariant()));
     continue;
    }
-   if (term.Length >= 3)
+   if (term.EnumerateRunes().Count() >= 3)
    {
-    string table = contentSearch ? "content" : "names";
-    string rowId = contentSearch ? "c.id" : "f.id";
-    string phrase = "\"" + term.Replace("\"", "\"\"") + "\"";
-    predicates.Add(rowId + $" IN (SELECT rowid FROM {table} WHERE {table} MATCH " + AddParameter(phrase) + ")");
+    ftsTerms.Add("\"" + term.Replace("\"", "\"\"") + "\"");
    }
    else
    {
@@ -421,6 +445,13 @@ static class Program {
      ? $"instr(lower(c.body),lower({parameter}))>0"
      : $"(instr(lower(f.name),lower({parameter}))>0 OR instr(lower(f.path),lower({parameter}))>0)");
    }
+  }
+
+  if (ftsTerms.Count > 0)
+  {
+   string table = contentSearch ? "content" : "names";
+   string rowId = contentSearch ? "c.id" : "f.id";
+   predicates.Add(rowId + $" IN (SELECT rowid FROM {table} WHERE {table} MATCH " + AddParameter(string.Join(" AND ", ftsTerms)) + ")");
   }
 
   // Without body terms, return one row per file instead of one row per indexed chunk.
@@ -647,7 +678,7 @@ static class Program {
   if(a is ["--self-test"])
   {
    var day=new DateTime(2026,12,12,8,0,0);
-   return DailyRefresh.Valid("03:00") && !DailyRefresh.Valid("24:00") && !DailyRefresh.Valid("3:00") &&
+   return new SearchSettings().minFreeGiB==10 && DailyRefresh.Valid("03:00") && !DailyRefresh.Valid("24:00") && !DailyRefresh.Valid("3:00") &&
     DailyRefresh.Next(null,day)==null && DailyRefresh.Next("09:30",day)==day.Date.AddHours(9.5) &&
     DailyRefresh.Next("08:00",day)==day.AddDays(1) && DailyRefresh.Next("07:00",day)==day.Date.AddDays(1).AddHours(7) ? 0:2;
   }

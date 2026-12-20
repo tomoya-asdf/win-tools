@@ -9,6 +9,7 @@ Windows x64 / .NET 10 SDK でリポジトリ直下の `Build-WinTools.bat` を�
 - `tools/launcher/native/Features/`: 検索、設定、クリップボード、履歴、ツール、ワークスペース。仮想デスクトップ関連は `Features/Workspaces/VirtualDesktop/`。
 - `tools/launcher/native/Infrastructure/`: 画面共通部品、アイコン描画、一覧並べ替え。
 - `tools/search/engine/`: 検索インデックス、走査、文書抽出、進捗、定時更新。
+- `tools/workspace/native/`: ランチャーの共通ソースをリンクするワークスペース専用 EXE。単一 UI プロセスと名前付きパイプで管理、カード、メモを隔離します。
 - `tools/explorer/native/`: 分割エクスプローラの独立 EXE。Shell ビュー、配置保存、テーマの実装はランチャーと共有します。
 - `tools/logs/lib/`: NTFS USN Journal の読み取りライブラリ。
 
@@ -34,7 +35,7 @@ Windows Shell ビューの実機試験は `WinTools.Launcher.exe --self-test-exp
 
 ## リリース
 
-ランチャーの `WinTools.Launcher.csproj` と分割エクスプローラの `WinTools.Explorer.csproj` の Version、変更履歴、タグを一致させます。テスト後、変更をコミットし、対象ブランチと注釈付きタグを push します。
+Launcher / Search / Explorer / Workspace の各 `.csproj` の Version、変更履歴、タグを一致させます。テスト後、変更をコミットし、対象ブランチと注釈付きタグを push します。
 
 ```powershell
 git push origin main

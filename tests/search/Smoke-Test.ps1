@@ -40,6 +40,9 @@ try {
   }
   $r=Query @{mode='files';query='ECU';extension='txt';sort='name';descending=$true}
   if($r.rows.Count -ne 2 -or $r.rows[0].name -ne 'ECU-b.txt'){throw 'sort/filter failed'}
+  $r=Query @{mode='files';query='ECU-a txt'}; if($r.rows.Count -ne 1 -or $r.rows[0].name -ne 'ECU-a.txt'){throw 'multi-term path search failed'}
+  $r=Query @{mode='grep';query='ECU torque'}; if($r.rows.Count -ne 1 -or $r.rows[0].name -ne 'ECU-a.txt'){throw 'multi-term grep search failed'}
+  $r=Query @{mode='grep';query='torque brake'}; if($r.rows.Count -ne 0){throw 'AND semantics changed'}
   $r=Query @{mode='grep';query='制御'}; if($r.rows.Count -ne 1 -or $r.rows[0].body -notmatch '制御'){throw 'grep failed'}
   $r=Query @{mode='files';query='^ECU-[ab]\.txt$';regex=$true}; if($r.rows.Count -ne 2){throw 'filename regex failed'}
   $r=Query @{mode='grep';query='torque\s+制御';regex=$true}; if($r.rows.Count -ne 1 -or $r.rows[0].body -notmatch '制御'){throw 'grep regex failed'}

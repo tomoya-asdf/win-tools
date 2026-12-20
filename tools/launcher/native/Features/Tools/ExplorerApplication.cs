@@ -15,21 +15,23 @@ sealed record ExplorerSession(string Mode = "none", Rectangle? Bounds = null, bo
 
 static class ExplorerApplication
 {
+    sealed record WindowState(ExplorerLayout Layout,Rectangle Bounds,bool Maximized);
     static string ThemePath => Path.Combine(Program.UserDir, "SplitExplorerTheme.json");
-
+    static string WindowsPath => Path.Combine(Program.UserDir,"SplitExplorerWindows.json");
+    static WindowState[] ReadWindows()
+    {
+        try{return File.Exists(WindowsPath)?JsonSerializer.Deserialize<WindowState[]>(File.ReadAllText(WindowsPath),Program.Json)??[]:[];}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException){System.Diagnostics.Trace.WriteLine(e.Message);return [];}
+    }
     internal static int Run()
     {
         using var wake = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\WinTools.SplitExplorer.Activate");
         using var gate = new Mutex(false, @"Local\WinTools.SplitExplorer");
-        try
-        {
-            if (!gate.WaitOne(0)) { wake.Set(); return 0; }
-        }
+        try { if (!gate.WaitOne(0)) { wake.Set(); return 0; } }
         catch (AbandonedMutexException) { }
         try { return RunWindow(wake); }
         finally { gate.ReleaseMutex(); }
     }
-
     static int RunWindow(EventWaitHandle wake)
     {
         var palette = new Palette();
@@ -42,90 +44,95 @@ static class ExplorerApplication
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { System.Diagnostics.Trace.WriteLine(e.Message); }
         NativeUi.ActiveTheme = (selection ?? palette.Theme).Resolve(Palette.SystemDark);
         using var font = new Font("Yu Gothic UI", palette.Int("FontSize", 10, 9, 18));
-        using var form = new Form
+        using var context=new ApplicationContext();
+        var windows=new Dictionary<Form,SplitExplorerPanel>();
+        bool starting=true, closingAll=false;
+        string? lastJson=null;ExplorerSession? lastSession=null;Form? active=null;
+        WindowState Capture(Form form,SplitExplorerPanel panel)=>new(panel.CurrentLayout(),form.WindowState==FormWindowState.Normal?form.Bounds:form.RestoreBounds,form.WindowState==FormWindowState.Maximized);
+        bool Save(string mode)
         {
-            Text = "分割エクスプローラ", Font = font, Icon = Program.AppIcon.Value, AutoScaleMode = AutoScaleMode.Font,
-            StartPosition = FormStartPosition.CenterScreen, ClientSize = new Size(1280, 820), MinimumSize = new Size(640, 440)
-        };
-        SplitExplorerPanel? panel = null;
+            if(starting||windows.Count==0)return true;
+            try
+            {
+                var states=windows.Select(x=>Capture(x.Key,x.Value)).ToArray();
+                string json=JsonSerializer.Serialize(states);
+                if(json!=lastJson){AtomicFile.Write(WindowsPath,json);lastJson=json;}
+                var primary=states[0];var session=new ExplorerSession(mode,primary.Bounds,primary.Maximized);
+                if(lastSession!=session){session.Save();lastSession=session;}
+                return true;
+            }
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException){System.Diagnostics.Trace.WriteLine(e.Message);return false;}
+        }
+        void CloseAll()
+        {
+            if(!Save("none")){MessageBox.Show("配置を保存できないため終了を中止しました。","分割エクスプローラ");return;}
+            closingAll=true;foreach(var window in windows.Keys.ToArray())window.Close();
+        }
         void ApplyTheme()
         {
             NativeUi.ActiveTheme = (selection ?? new Palette().Theme).Resolve(Palette.SystemDark);
-            NativeUi.Apply(form, NativeUi.ActiveTheme);
-            panel?.RefreshTheme();
+            foreach(var (window,panel) in windows){NativeUi.Apply(window,NativeUi.ActiveTheme);panel.RefreshTheme();}
         }
-        void EditTheme()
+        void OpenWindow(ExplorerLayout layout,WindowState? state=null,bool primary=false)
         {
-            if (ThemeEditor.Edit(form, selection ?? new Palette().Theme, Palette.SystemDark) is not { } next) return;
-            try
+            string? path=primary?null:Path.Combine(Program.UserDir,"ExplorerWindows",Guid.NewGuid().ToString("N")+".json");
+            // Keep the old primary layout file for compatibility, and seed each other window independently.
+            var favorites=ExplorerStore.Read().Favorites;
+            new ExplorerStore(layout,favorites).Save(path);
+            var form=new Form{Text="分割エクスプローラ",Font=font,Icon=Program.AppIcon.Value,AutoScaleMode=AutoScaleMode.Font,
+                ClientSize=new Size(1280,820),MinimumSize=new Size(640,440),StartPosition=FormStartPosition.CenterScreen};
+            SplitExplorerPanel? panel=null;
+            void EditTheme()
             {
-                AtomicFile.Write(ThemePath, JsonSerializer.Serialize(next)); selection = next; ApplyTheme();
+                if(ThemeEditor.Edit(form,selection??new Palette().Theme,Palette.SystemDark) is not { } next)return;
+                try{AtomicFile.Write(ThemePath,JsonSerializer.Serialize(next));selection=next;ApplyTheme();}
+                catch(Exception e){MessageBox.Show(form,e.Message,form.Text);}
             }
-            catch (Exception e) { MessageBox.Show(form, e.Message, form.Text); }
+            void FollowTheme()
+            {
+                try{File.Delete(ThemePath);selection=null;ApplyTheme();}
+                catch(Exception e){MessageBox.Show(form,e.Message,form.Text);}
+            }
+            panel=new SplitExplorerPanel(EditTheme,FollowTheme,path,()=>OpenWindow(panel!.CurrentLayout()),CloseAll);
+            form.Controls.Add(panel);windows.Add(form,panel);NativeUi.Apply(form,NativeUi.ActiveTheme!);panel.RefreshTheme();NativeUi.FitToScreen(form);
+            if(state is { Bounds: { Width: >= 520, Height: >= 360 } bounds })
+            {
+                form.StartPosition=FormStartPosition.Manual;form.Bounds=bounds;NativeUi.KeepInArea(form,Screen.FromRectangle(bounds).WorkingArea);
+                if(state.Maximized)form.WindowState=FormWindowState.Maximized;
+            }
+            form.Activated+=(_,_)=>{active=form;var colors=(selection??new Palette().Theme).Resolve(Palette.SystemDark);if(colors!=NativeUi.ActiveTheme)ApplyTheme();};
+            form.FormClosing+=(_,e)=>{
+                if(closingAll)return;
+                if(e.CloseReason is CloseReason.WindowsShutDown or CloseReason.ApplicationExitCall)
+                {if(!Save("window")){e.Cancel=true;return;}closingAll=true;return;}
+                if(!Save(windows.Count==1?"none":"window")){e.Cancel=true;MessageBox.Show(form,"配置を保存できませんでした。","分割エクスプローラ");}
+            };
+            form.FormClosed+=(_,_)=>{
+                windows.Remove(form);if(active==form)active=null;
+                // Closing one of several windows removes just that one from the next session.
+                // Closing all through the explicit menu keeps the full pre-close snapshot.
+                if(!closingAll&&windows.Count>0)Save("window");
+                form.Dispose();if(path!=null)try{File.Delete(path);}catch(IOException){}catch(UnauthorizedAccessException){}
+                if(windows.Count==0)context.ExitThread();
+            };
+            form.Show();if(!starting)Save("window");
         }
-        void FollowTheme()
+        var previous=ReadWindows();
+        if(previous.Length==0)
         {
-            try { File.Delete(ThemePath); selection = null; ApplyTheme(); }
-            catch (Exception e) { MessageBox.Show(form, e.Message, form.Text); }
+            var legacy=ExplorerSession.Read();var layout=ExplorerStore.Read().Last;
+            OpenWindow(layout,legacy.Bounds is Rectangle b?new WindowState(layout,b,legacy.Maximized):null,true);
         }
-        using var context=new ApplicationContext();
-        var windows=new HashSet<Form>();
-        void Track(Form window){windows.Add(window);window.FormClosed+=(_,_)=>{windows.Remove(window);if(windows.Count==0)context.ExitThread();};}
-        void OpenAdditional(ExplorerLayout layout)
-        {
-            var path=Path.Combine(Program.UserDir,"ExplorerWindows",Guid.NewGuid().ToString("N")+".json");
-            new ExplorerStore(layout,ExplorerStore.Read().Favorites).Save(path);
-            var extra=new Form {Text="分割エクスプローラ",Font=font,Icon=Program.AppIcon.Value,ClientSize=new Size(1280,820),MinimumSize=new Size(640,440),StartPosition=FormStartPosition.CenterScreen};
-            SplitExplorerPanel? extraPanel=null;
-            void RefreshExtra(){NativeUi.Apply(extra,NativeUi.ActiveTheme??palette.Colors);extraPanel?.RefreshTheme();}
-            extraPanel=new SplitExplorerPanel(()=>{if(ThemeEditor.Edit(extra,selection??palette.Theme,Palette.SystemDark) is { } next){AtomicFile.Write(ThemePath,JsonSerializer.Serialize(next));selection=next;NativeUi.ActiveTheme=next.Resolve(Palette.SystemDark);RefreshExtra();}},()=>{File.Delete(ThemePath);selection=null;NativeUi.ActiveTheme=palette.Theme.Resolve(Palette.SystemDark);RefreshExtra();},path,()=>OpenAdditional(extraPanel!.CurrentLayout()));
-            extra.Controls.Add(extraPanel);RefreshExtra();NativeUi.FitToScreen(extra);NativeUi.RememberWindow(extra,"SplitExplorer.Secondary");Track(extra);
-            extra.FormClosed+=(_,_)=>{extra.Dispose();try{File.Delete(path);}catch(IOException){}catch(UnauthorizedAccessException){}};
-            extra.Show();
-        }
-        Track(form);
-        panel = new SplitExplorerPanel(EditTheme, FollowTheme, newWindow: () => OpenAdditional(panel!.CurrentLayout()));
-        form.Controls.Add(panel);
-        ApplyTheme();
-        var previous = ExplorerSession.Read();
-        NativeUi.FitToScreen(form);
-        if (previous.Bounds is { Width: >= 520, Height: >= 360 } bounds)
-        {
-            form.Bounds = bounds;
-            NativeUi.KeepInArea(form, Screen.FromRectangle(bounds).WorkingArea);
-            if (previous.Maximized) form.WindowState = FormWindowState.Maximized;
-        }
-        void Save(string mode)
-        {
-            if (form.WindowState != FormWindowState.Minimized)
-                previous = new(mode, form.WindowState == FormWindowState.Normal ? form.Bounds : form.RestoreBounds, form.WindowState == FormWindowState.Maximized);
-            else previous = previous with { Mode = mode };
-            try { previous.Save(); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { System.Diagnostics.Trace.WriteLine(e.Message); }
-        }
-        using var timer = new System.Windows.Forms.Timer { Interval = 250 };
-        timer.Tick += (_, _) =>
-        {
-            if (!wake.WaitOne(0)) return;
-            var target=windows.FirstOrDefault(w=>!w.IsDisposed);if(target==null)return;
-            if (target.WindowState == FormWindowState.Minimized) target.WindowState = FormWindowState.Normal;
-            target.Activate();
+        else foreach(var state in previous.Where(x=>x?.Layout!=null))OpenWindow(state.Layout,state,windows.Count==0);
+        if(windows.Count==0)OpenWindow(ExplorerStore.Read().Last,null,true);
+        starting=false;Save("window");
+        using var timer=new System.Windows.Forms.Timer{Interval=250};int ticks=0;
+        timer.Tick+=(_,_)=>{
+            if(++ticks%4==0&&!closingAll)Save("window");
+            if(!wake.WaitOne(0))return;
+            var target=active??windows.Keys.FirstOrDefault();if(target==null||target.IsDisposed)return;
+            if(target.WindowState==FormWindowState.Minimized)target.WindowState=FormWindowState.Normal;target.Activate();
         };
-        using var geometry = new System.Windows.Forms.Timer { Interval = 500 };
-        geometry.Tick += (_, _) => { geometry.Stop(); Save("window"); };
-        void QueueSave() { geometry.Stop(); geometry.Start(); }
-        form.Shown += (_, _) => { Save("window"); timer.Start(); };
-        form.Activated += (_, _) =>
-        {
-            var colors=(selection??new Palette().Theme).Resolve(Palette.SystemDark);
-            if(colors!=NativeUi.ActiveTheme)ApplyTheme();
-        };
-        form.Resize += (_, _) => QueueSave();
-        form.Move += (_, _) => QueueSave();
-        form.FormClosed += (_, _) => { geometry.Stop(); Save("none"); };
-        form.Show();
-        Application.Run(context);
-        timer.Stop();
-        return 0;
+        timer.Start();Application.Run(context);timer.Stop();return 0;
     }
 }

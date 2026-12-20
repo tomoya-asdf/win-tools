@@ -176,7 +176,11 @@ sealed class Launcher : Form, IMessageFilter
         Shown+=(_,_)=>{shown=true;if(dragEnabled){Application.AddMessageFilter(this);dragFilterRegistered=true;}FitTabMetrics();input.Focus();if(Environment.GetEnvironmentVariable("WINTOOLS_STARTUP_TRACE")=="1")Debug.WriteLine($"[WinTools startup] Window shown: {Program.Startup.ElapsedMilliseconds} ms");_=LoadTools();};
         dismiss.Tick+=(_,_)=>CheckDismiss();
         Deactivate+=(_,_)=>{if(shown&&palette.Bool("CloseOnDeactivate",false))dismiss.Start();};
-        Activated+=(_,_)=>{dismiss.Stop(); _ = RefreshWorkspaceIndicators();};
+        DateTime workspaceStamp=File.GetLastWriteTimeUtc(Path.Combine(Program.UserDir,"Workspaces.json"));
+        Activated+=(_,_)=>{dismiss.Stop();
+            var stamp=File.GetLastWriteTimeUtc(Path.Combine(Program.UserDir,"Workspaces.json"));
+            if(stamp!=workspaceStamp){workspaceStamp=stamp;ReloadCatalog();}
+            _ = RefreshWorkspaceIndicators();};
         FormClosed+=(_,_)=>{RemoveDragFilter();if(!shown)return;try{Directory.CreateDirectory(Program.UserDir);File.WriteAllText(Path.Combine(Program.UserDir,"WindowState.json"),JsonSerializer.Serialize(new{X=(restoredBounds??Bounds).X,Y=(restoredBounds??Bounds).Y,Width=(restoredBounds??Bounds).Width,Height=(restoredBounds??Bounds).Height,ConfiguredWidth=configuredWidth,ConfiguredHeight=configuredHeight}));}catch{}};
         SizeChanged+=(_,_)=>Round();DpiChanged+=(_,_)=>Round();list.ClientSizeChanged+=(_,_)=>FitToolColumns();FitToolColumns();Round();Theme(this);if(dragEnabled)AttachDragTree(this);ResumeLayout(true);
     }
@@ -298,7 +302,7 @@ sealed class Launcher : Form, IMessageFilter
         return null;
     }
     string LastRunText(Tool t) => LastRun(t)?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "";
-    void Filter(){if(category.SelectedIndex<0)return;var words=input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);list.BeginUpdate();try{list.Items.Clear();foreach(var t in items){if(toolTabs?.IsPinned(t.Kind)==true)continue;if(folder==null&&category.SelectedIndex!=0&&t.Category!=(string?)category.SelectedItem)continue;if(!words.All(w=>($"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}").Contains(w,StringComparison.OrdinalIgnoreCase)))continue;var row=new ListViewItem([t.Name,t.Category,LastRunText(t)]){Tag=t}; ApplyWorkspaceIndicator(row); list.Items.Add(row);}if(list.Items.Count>0)list.Items[0].Selected=true;}finally{list.EndUpdate();}back.Visible=folder!=null;category.Enabled=folder==null;status.Text=$"{list.Items.Count} 件";}
+    void Filter(){if(category.SelectedIndex<0)return;var words=input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);list.BeginUpdate();try{list.Items.Clear();foreach(var t in items){if(toolTabs?.IsPinned(t.Kind)==true)continue;if(folder==null&&category.SelectedIndex!=0&&t.Category!=(string?)category.SelectedItem)continue;string searchable=$"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}";if(!words.All(w=>searchable.Contains(w,StringComparison.OrdinalIgnoreCase)))continue;var row=new ListViewItem([t.Name,t.Category,LastRunText(t)]){Tag=t}; ApplyWorkspaceIndicator(row); list.Items.Add(row);}if(list.Items.Count>0)list.Items[0].Selected=true;}finally{list.EndUpdate();}back.Visible=folder!=null;category.Enabled=folder==null;status.Text=$"{list.Items.Count} 件";}
     void ApplyWorkspaceIndicator(ListViewItem row)
     {
         if (row.Tag is not Tool { Kind: "Workspace" } tool) return;
@@ -436,7 +440,7 @@ sealed class Launcher : Form, IMessageFilter
         finally{busy=false;}
     }
     internal void ResetSearchViews()=>toolTabs.ResetSearch();
-    internal void TabLayoutChanged(){FitTabMetrics();Filter();}
+    internal void TabLayoutChanged(bool membershipChanged){FitTabMetrics();if(membershipChanged)Filter();}
     void InitTab()=>toolTabs.InitSelected();
     internal static bool TabLayoutSmoke(string path)
     {

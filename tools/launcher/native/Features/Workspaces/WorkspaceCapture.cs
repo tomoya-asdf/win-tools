@@ -4,6 +4,7 @@ static class WorkspaceCapture
 {
     internal static bool Show(Launcher owner)
     {
+        if(!WorkspaceApplication.IsHost){WorkspaceApplication.Launch("capture");return true;}
         Guid desktop = WorkspaceDesktop.Current();
         var windows = WorkspaceDesktop.Windows(desktop);
         var folders = WorkspaceDesktop.ExplorerFolders();

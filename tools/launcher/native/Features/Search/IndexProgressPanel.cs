@@ -15,7 +15,39 @@ sealed class IndexProgressPanel : TableLayoutPanel
     record Root(string RootPath, bool Files, bool Grep, string State, long Processed, long Committed, long Eligible, long GrepReady, long GrepFailed, int SkippedPaths, string? Error, string? Method);
     // Root is the JSON property name; map explicitly to avoid a member with the type's name.
     record Snapshot(int SchemaVersion, int ProcessId, long ProcessStarted, DateTimeOffset Updated, bool Finished, Root[] Roots);
-    record Display(string Summary, string Details);
+    record Display(string Summary, string Details, long[][]? Capacity=null);
+    static readonly string[] DbNames = ["files.v2.encrypted.db", "grep.v2.encrypted.db"];
+    static readonly string[] Suffixes = ["", "-wal", "-shm", "-journal"];
+    static long[] Sizes(string name) => Suffixes.Select(suffix => {
+        try { return new FileInfo(Path.Combine(Data,name+suffix)).Length; }
+        catch (FileNotFoundException) { return 0L; }
+        catch (DirectoryNotFoundException) { return 0L; }
+    }).ToArray();
+    static string MiB(long bytes) => $"{bytes/1048576d:N1} MiB";
+    static string CapacityText(long[][] sizes) => $"合計 {MiB(sizes.Sum(x=>x.Sum()))}  |  ファイル {MiB(sizes[0].Sum())}  |  Grep {MiB(sizes[1].Sum())}";
+    static string CapacityDetails(long[][] sizes, int reserve) {
+        var lines = sizes.Select((x,i) => $"{(i==0?"ファイル":"Grep")}：{MiB(x.Sum())}\r\n  DB {MiB(x[0])} / WAL {MiB(x[1])} / SHM {MiB(x[2])} / journal {MiB(x[3])}");
+        var drive = new DriveInfo(Path.GetPathRoot(Data)!);
+        return CapacityText(sizes)+"\r\n"+string.Join("\r\n",lines)+$"\r\nドライブ空き {drive.AvailableFreeSpace/1073741824d:N1} GiB / 確保目安 {reserve} GiB";
+    }
+    sealed class CapacityChart : Control {
+        long[][] values = [[0,0,0,0],[0,0,0,0]];
+        static readonly Color[] Colors = [Color.SteelBlue,Color.DarkOrange,Color.MediumSeaGreen,Color.MediumPurple];
+        internal CapacityChart() { DoubleBuffered=true; Height=108; Dock=DockStyle.Top; }
+        internal void UpdateValues(long[][] next) { if(values.SelectMany(x=>x).SequenceEqual(next.SelectMany(x=>x)))return; values=next; Invalidate(); }
+        protected override void OnPaint(PaintEventArgs e) {
+            base.OnPaint(e); var g=e.Graphics;
+            int row=Math.Max(Font.Height+6,22), left=TextRenderer.MeasureText("ファイル",Font).Width+12, width=Math.Max(1,ClientSize.Width-left-12);
+            long max=Math.Max(1,values.Max(x=>x.Sum()));
+            for(int i=0;i<2;i++) {
+                int y=5+i*row; TextRenderer.DrawText(g,i==0?"ファイル":"Grep",Font,new Point(4,y),ForeColor);
+                int x=left; long cumulative=0;
+                for(int j=0;j<4;j++) { cumulative+=values[i][j]; int end=left+(int)(width*(double)cumulative/max); using var brush=new SolidBrush(Colors[j]); if(end>x)g.FillRectangle(brush,x,y,end-x,row-6); x=end; }
+            }
+            int lx=4, ly=5+2*row; string[] labels=["DB","WAL","SHM","journal"];
+            for(int j=0;j<4;j++) { using var brush=new SolidBrush(Colors[j]);g.FillRectangle(brush,lx,ly+3,12,12);TextRenderer.DrawText(g,labels[j],Font,new Point(lx+15,ly),ForeColor);lx+=TextRenderer.MeasureText(labels[j],Font).Width+27; }
+        }
+    }
 
     public IndexProgressPanel(Launcher owner, string mode)
     {
@@ -55,26 +87,23 @@ sealed class IndexProgressPanel : TableLayoutPanel
         try
         {
             string settings = Path.Combine(Data, "SearchSettings.json"), progress = Path.Combine(Data, "ScanProgress.json");
-            string[] files = [], grep = []; bool consent = false;
+            string[] files = [], grep = []; bool consent = false; int reserve=10;
             if (File.Exists(settings))
             {
                 using var doc = OpenJson(settings); var cfg = doc.RootElement;
                 string[] Paths(string key) => cfg.TryGetProperty(key, out var a) ? a.EnumerateArray().Select(x => Path.TrimEndingDirectorySeparator(Path.GetFullPath(x.GetString()!))).Distinct(CI).ToArray() : [];
+                if(cfg.TryGetProperty("minFreeGiB",out var minimum)) reserve=minimum.GetInt32();
                 files = Paths("fileRoots"); grep = Paths("grepRoots"); consent = cfg.TryGetProperty("allowContentCache", out var c) && c.GetBoolean();
             }
             if (!consent) grep = [];
             var roots = (mode=="grep" ? Array.Empty<string>() : files).Select(path=>(Path:path,Files:true,Grep:false))
                 .Concat((mode=="files" ? Array.Empty<string>() : grep).Select(path=>(Path:path,Files:false,Grep:true))).ToArray();
-            string SizeText(string name)
-            {
-                long Size(string suffix) { var info=new FileInfo(Path.Combine(Data,name+suffix)); return info.Exists?info.Length:0; }
-                return $"DB {Size("")/1048576d:N1} MiB / WAL {Size("-wal")/1048576d:N1} MiB / SHM {Size("-shm")/1048576d:N1} MiB";
-            }
-            string capacity="ファイル: "+SizeText("files.v2.encrypted.db")+"\r\nGrep: "+SizeText("grep.v2.encrypted.db");
+            var sizes=DbNames.Select(Sizes).ToArray();
+            string capacity=CapacityText(sizes), breakdown=CapacityDetails(sizes,reserve);
             if (roots.Length == 0)
             {
                 string message = mode == "grep" && !consent ? "Grep：本文キャッシュが無効です" : "インデックス：検索元が未登録です";
-                return new(message+"\r\n"+capacity, capacity+"\r\n"+message + "。設定タブの「検索元・設定」を確認してください。");
+                return new(message+"\r\n"+capacity, breakdown+"\r\n"+message + "。設定タブの「検索元・設定」を確認してください。",sizes);
             }
             Snapshot? snap = null;
             if (File.Exists(progress))
@@ -117,7 +146,7 @@ sealed class IndexProgressPanel : TableLayoutPanel
             if (snap != null) headline += $"（{snap.Updated.ToLocalTime():HH:mm:ss}）";
             string updated = snap == null ? "進捗記録なし（今すぐ更新を実行してください）" : $"最終記録：{snap.Updated.ToLocalTime():yyyy-MM-dd HH:mm:ss}";
             string notes = "件数は今回の走査分です。処理件数はファイル・フォルダを含み、DB反映はコミット済みの件数です。\r\n全件数は走査終了まで不明です。本文対象は発見済みの対応ファイルのみ、抽出済は再利用・空文書・文字数上限到達を含みます。未コミット分は中断時に取り消されることがあります。\r\n設定変更後は「今すぐ更新」で最新の条件を反映してください。自動更新を使用していない場合、更新要求が残ったら再度実行してください。";
-            return new(headline + "\r\n" + numbers + "\r\n" + capacity, headline + "\r\n" + numbers + "\r\n" + capacity + "\r\n" + updated + "\r\n\r\n" + string.Join("\r\n\r\n", detail) + "\r\n\r\n" + notes);
+            return new(headline + "\r\n" + numbers + "\r\n" + capacity, headline + "\r\n" + numbers + "\r\n" + breakdown + "\r\n" + updated + "\r\n\r\n" + string.Join("\r\n\r\n", detail) + "\r\n\r\n" + notes,sizes);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException or ArgumentException or FormatException or NotSupportedException)
         { return new("インデックス：状態を取得できません（再試行中）", "状態取得エラー：" + e.Message); }
@@ -125,15 +154,17 @@ sealed class IndexProgressPanel : TableLayoutPanel
     void ShowDetails(Launcher owner)
     {
         using var dialog = new Form { Text = "検索インデックスの進捗", Size = new Size(720, 480), StartPosition = FormStartPosition.CenterParent, Font = owner.Font, MinimizeBox = false };
+        var chart = new CapacityChart();
         var body = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true };
         var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
-        footer.Controls.Add(Launcher.Button("閉じる", dialog.Close)); dialog.Controls.Add(body); dialog.Controls.Add(footer);
+        footer.Controls.Add(Launcher.Button("閉じる", dialog.Close)); dialog.Controls.Add(body); dialog.Controls.Add(chart); dialog.Controls.Add(footer);
         using var refresh = new System.Windows.Forms.Timer { Interval = 1000 };
         bool busy = false;
         async Task Update()
         {
             if (busy || dialog.IsDisposed) return; busy = true;
-            try { var value = await Task.Run(() => Read(mode)); if (!dialog.IsDisposed && body.Text != value.Details) { int pos = body.SelectionStart; body.Text = value.Details; body.SelectionStart = Math.Min(pos, body.TextLength); body.ScrollToCaret(); } }
+            try { var value = await Task.Run(() => Read(mode)); if(!dialog.IsDisposed&&value.Capacity!=null)chart.UpdateValues(value.Capacity); if (!dialog.IsDisposed && body.Text != value.Details) { int pos = body.SelectionStart; body.Text = value.Details; body.SelectionStart = Math.Min(pos, body.TextLength); body.ScrollToCaret(); } }
+            catch (Exception e) when(e is IOException or UnauthorizedAccessException) { if(!dialog.IsDisposed)body.Text=e.Message; }
             finally { busy = false; }
         }
         refresh.Tick += async (_, _) => await Update(); dialog.Shown += (_, _) => { refresh.Start(); _ = Update(); }; dialog.FormClosed += (_, _) => refresh.Stop();

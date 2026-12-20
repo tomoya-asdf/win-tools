@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationIcon>../../launcher/native/WinTools.ico</ApplicationIcon>
+    <Version>2.11.7</Version>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <AssemblyName>WinTools.Workspace</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../launcher/native/**/*.cs" Exclude="../../launcher/native/obj/**;../../launcher/native/bin/**" />
+    <Compile Include="../../logs/lib/UsnJournal.cs" Link="UsnJournal.cs" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.0" />
+    <PackageReference Include="SQLite3MC.PCLRaw.bundle" Version="2.7.1" />
+  </ItemGroup>
+</Project>

@@ -17,7 +17,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
     const string LauncherName = "WinTools.Launcher.exe";
     static readonly Version Current = Assembly.GetExecutingAssembly().GetName().Version!;
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(5) };
-    static readonly string[] Files = [LauncherName, "WinTools.Search.exe", "WinTools.Explorer.exe", "WinTools.Builtins.json"];
+    static readonly string[] Files = [LauncherName, "WinTools.Search.exe", "WinTools.Explorer.exe", "WinTools.Workspace.exe", "WinTools.Builtins.json"];
     static readonly string[] OptionalFiles = ["Everything64.dll","LICENSE-Everything.txt"];
     const string StagingPrefix = ".wintools-update-";
     const string HelperPrefix = "WinTools.Updater-";
@@ -50,7 +50,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
             var root = json.RootElement;
             var tag = root.GetProperty("tag_name").GetString() ?? "";
             available = null;
-            bool repair = !File.Exists(Path.Combine(Program.SupportDir,"WinTools.Explorer.exe"));
+            bool repair = !File.Exists(Path.Combine(Program.SupportDir,"WinTools.Explorer.exe")) || !File.Exists(Path.Combine(Program.SupportDir,"WinTools.Workspace.exe"));
             if (tag.StartsWith('v') && Version.TryParse(tag[1..], out var version) &&
                 (new Version(version.Major, version.Minor, Math.Max(0, version.Build), Math.Max(0, version.Revision)) > Current ||
                  repair && version.ToString(3) == Current.ToString(3)))
@@ -73,7 +73,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
             }
             else if (available != null)
                 tray.ShowBalloonTip(5000, "Win Tools", available.Tag=="v"+Current.ToString(3)
-                    ? "分割エクスプローラの専用 EXE を補完できます。通知領域メニューから更新してください。"
+                    ? "分割エクスプローラ・ワークスペースの専用 EXE を補完できます。通知領域メニューから更新してください。"
                     : $"{available.Tag} を利用できます。通知領域メニューから更新できます。", ToolTipIcon.Info);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -88,7 +88,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
     async Task Offer(Release release, CancellationToken token)
     {
         string description=release.Tag=="v"+Current.ToString(3)
-            ? $"現在のバージョン {release.Tag}\n分割エクスプローラの専用 EXE がありません。\n\n配布ファイルを補完して再起動しますか？"
+            ? $"現在のバージョン {release.Tag}\n分割エクスプローラ・ワークスペースの専用 EXE がありません。\n\n配布ファイルを補完して再起動しますか？"
             : $"現在のバージョン v{Current.ToString(3)}\n新しいバージョン {release.Tag}\n\nダウンロードして再起動しますか？";
         if (MessageBox.Show(owner.DialogHost, description,
             "Win Tools の更新", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
@@ -179,6 +179,18 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
             if (FileVersionInfo.GetVersionInfo(Path.Combine(source, LauncherName)).ProductVersion?.Split('+')[0] != tag[1..])
                 throw new IOException("配布 ZIP のバージョンがリリースと一致しません。");
             indexer.Stop();
+            // The workspace host can have unsaved memo text. Ask it to flush and exit, never kill it.
+            var workspaceExe=Path.Combine(bin,"WinTools.Workspace.exe");
+            bool workspaceRunning=false;
+            foreach(var process in Process.GetProcessesByName("WinTools.Workspace"))using(process)
+                if(!process.HasExited&&string.Equals(ImagePath(process),workspaceExe,StringComparison.OrdinalIgnoreCase))workspaceRunning=true;
+            if(workspaceRunning&&File.Exists(workspaceExe))
+            {
+                using var request=Process.Start(new ProcessStartInfo(workspaceExe,"--workspace exit"){UseShellExecute=false});
+                if(request!=null&&!request.WaitForExit(6000))throw new IOException("ワークスペースを終了してから更新してください。");
+                foreach(var process in Process.GetProcessesByName("WinTools.Workspace"))using(process)
+                    if(!process.HasExited&&string.Equals(ImagePath(process),workspaceExe,StringComparison.OrdinalIgnoreCase)&&!process.WaitForExit(10000))throw new IOException("ワークスペースを終了してから更新してください。");
+            }
             CloseInstallationProcesses(launcher,Path.Combine(bin,"WinTools.Search.exe"),Path.Combine(bin,"WinTools.Explorer.exe"));
             ReplaceFiles(launcherDir, bin, source, backup);
         }

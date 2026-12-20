@@ -114,11 +114,12 @@ static class NativeUi
             table.ColumnHeadersDefaultCellStyle.BackColor=background;table.ColumnHeadersDefaultCellStyle.ForeColor=Color.FromArgb(theme.Text);
             table.RowHeadersDefaultCellStyle.BackColor=background;table.RowHeadersDefaultCellStyle.ForeColor=Color.FromArgb(theme.Text);
         }
+        if(control is ToolStrip strip)StyleMenu(strip,theme);
         if(control.ContextMenuStrip is {IsDisposed:false} menu)StyleMenu(menu,theme);
         foreach(Control child in control.Controls)Apply(child,theme);
     }
     static Color Blend(Color a,Color b)=>Color.FromArgb((a.R*4+b.R)/5,(a.G*4+b.G)/5,(a.B*4+b.B)/5);
-    internal static void StyleMenu(ContextMenuStrip menu,ThemeColors theme)
+    internal static void StyleMenu(ToolStrip menu,ThemeColors theme)
     {
         var renderer=new ToolStripProfessionalRenderer(new ThemeMenuColors(theme));
         void ApplyMenu(ToolStrip strip)

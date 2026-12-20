@@ -70,13 +70,16 @@ sealed class SplitExplorerPanel : UserControl
     List<ExplorerSavedLayout> saved;
     int active,layoutColumns;
     bool rebuilding,disposed,layoutTree,fittingCanvas;
+    readonly bool externalSession;
     string? lastSerialized;
+    DateTime favoriteStamp;
+    long favoriteLength=-1;
     ExplorerLayout? pendingLayout;
 
     bool Dark => NativeUi.ActiveTheme?.Dark ?? false;
-    internal SplitExplorerPanel(Action editTheme, Action followLauncherTheme, string? storePath=null, Action? newWindow=null)
+    internal SplitExplorerPanel(Action editTheme, Action followLauncherTheme, string? storePath=null, Action? newWindow=null, Action? closeAll=null)
     {
-        Dock=DockStyle.Fill;this.storePath=storePath;sharedFavorites=newWindow!=null;
+        Dock=DockStyle.Fill;this.storePath=storePath;sharedFavorites=newWindow!=null;externalSession=closeAll!=null;
         var store=ExplorerStore.Read(storePath);saved=store.Favorites.ToList();
         if(sharedFavorites){if(!File.Exists(FavoritesPath))new ExplorerStore(store.Last,saved.ToArray()).Save(FavoritesPath);saved=ExplorerStore.Read(FavoritesPath).Favorites.ToList();}
         var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(8)};
@@ -90,6 +93,7 @@ sealed class SplitExplorerPanel : UserControl
             NativeUi.MenuButton("配置・操作",
                 NativeUi.Button("列幅・行高を均等化",()=>Guard(()=>ApplyLayout(Snapshot() with {SplitRatios=null}))),
                 NativeUi.Button("新規ウィンドウ",()=>newWindow?.Invoke()),
+                NativeUi.Button("全ウィンドウを保存して終了",()=>closeAll?.Invoke()),
                 NativeUi.Button("現在の配置を保存…",()=>Guard(SaveFavorite)),NativeUi.Button("登録した配置を削除",()=>Guard(DeleteFavorite)),
                 NativeUi.Button("次ペインに同じ場所",()=>Guard(CopyLocationToNext)),
                 NativeUi.Button("キー操作",()=>MessageBox.Show(FindForm(),"Alt+← / → / ↑：戻る / 進む / 親\nCtrl+L：アドレス\nCtrl+F：フォルダー内を検索\nCtrl+T / W：タブ追加 / 閉じる\nCtrl+Tab / Ctrl+Shift+Tab：タブ切替\nAlt+1〜9：ペイン切替\nF5：更新\n標準のコピー・貼り付けやドラッグ＆ドロップも利用できます。","分割エクスプローラ"))),
@@ -98,8 +102,8 @@ sealed class SplitExplorerPanel : UserControl
         {
             count.Width=columns.Width=Math.Max(76*DeviceDpi/96,TextRenderer.MeasureText("99",Font).Width+SystemInformation.VerticalScrollBarWidth+24*DeviceDpi/96);
         }
-        FontChanged+=(_,_)=>{FitNumbers();FitCanvas();};
-        DpiChangedAfterParent+=(_,_)=>{FitNumbers();FitCanvas();};FitNumbers();
+        FontChanged+=(_,_)=>{FitNumbers();FitFavoriteWidth();FitCanvas();};
+        DpiChangedAfterParent+=(_,_)=>{FitNumbers();FitFavoriteWidth();FitCanvas();};FitNumbers();
         status.Margin=new Padding(2,7,0,0);
         host.Controls.Add(canvas);
         host.Layout+=(_,_)=>FitCanvas();
@@ -107,7 +111,7 @@ sealed class SplitExplorerPanel : UserControl
         RefreshFavorites(null);pendingLayout=store.Last;
         HandleCreated+=(_,_)=>{if(pendingLayout!=null){var layout=pendingLayout;pendingLayout=null;ApplyLayout(layout);}saveTimer.Start();};
         HandleDestroyed+=(_,_)=>{if(!disposed)saveTimer.Stop();};
-        saveTimer.Tick+=(_,_)=>{if(sharedFavorites){var next=ExplorerStore.Read(FavoritesPath).Favorites;if(JsonSerializer.Serialize(next)!=JsonSerializer.Serialize(saved)){string? selected=favorites.SelectedItem as string;saved=next.ToList();RefreshFavorites(selected);}}Persist();};
+        saveTimer.Tick+=(_,_)=>{if(sharedFavorites){var info=new FileInfo(FavoritesPath);if(info.Exists&&(info.LastWriteTimeUtc!=favoriteStamp||info.Length!=favoriteLength)){favoriteStamp=info.LastWriteTimeUtc;favoriteLength=info.Length;var next=ExplorerStore.Read(FavoritesPath).Favorites;if(JsonSerializer.Serialize(next)!=JsonSerializer.Serialize(saved)){string? selected=favorites.SelectedItem as string;saved=next.ToList();RefreshFavorites(selected);}}}if(!externalSession)Persist();};
     }
     void Guard(Action action){try{action();}catch(Exception e){status.Text=e.Message;}}
     ExplorerPaneState[] ResizePanes(int number)=>panes.Select(p=>p.Snapshot()).Take(number)
@@ -227,9 +231,17 @@ sealed class SplitExplorerPanel : UserControl
     void RefreshFavorites(string? name)
     {
         favorites.Items.Clear();favorites.Items.AddRange(saved.Select(x=>x.Name).Cast<object>().ToArray());
-        int width=saved.Select(x=>TextRenderer.MeasureText(x.Name,favorites.Font).Width+SystemInformation.VerticalScrollBarWidth+24).DefaultIfEmpty(180).Max();
-        favorites.Width=Math.Clamp(width,180,400); favorites.DropDownWidth=Math.Max(favorites.Width,Math.Min(width,Screen.FromControl(this).WorkingArea.Width));
+        FitFavoriteWidth();
         int index=saved.FindIndex(x=>x.Name==name);favorites.SelectedIndex=index>=0?index:saved.Count>0?0:-1;
+    }
+    void FitFavoriteWidth()
+    {
+        int minimum=180*DeviceDpi/96;
+        int width=saved.Select(x=>TextRenderer.MeasureText(x.Name,favorites.Font).Width+SystemInformation.VerticalScrollBarWidth+64*DeviceDpi/96).DefaultIfEmpty(minimum).Max();
+        int screenWidth=Screen.FromControl(this).WorkingArea.Width;
+        favorites.Width=Math.Min(Math.Max(minimum,width),Math.Max(minimum,screenWidth-100*DeviceDpi/96));
+        favorites.DropDownWidth=Math.Max(favorites.Width,Math.Min(width,screenWidth));
+        favorites.Margin=new Padding(8*DeviceDpi/96,3,8*DeviceDpi/96,3);
     }
     void SaveFavorite()
     {

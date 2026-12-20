@@ -264,7 +264,7 @@ static class NativeSmoke
         try { ReleaseUpdate.ReplaceFiles(root, bin, stage, backup); return Fail(); }
         catch (FileNotFoundException) { }
         if (File.ReadAllText(Path.Combine(root, launcher)) != "old") return Fail();
-        foreach (var name in new[] { launcher, search, explorer, catalog }) File.WriteAllText(Path.Combine(stage, name), "new");
+        foreach (var name in new[] { launcher, search, explorer, "WinTools.Workspace.exe", catalog }) File.WriteAllText(Path.Combine(stage, name), "new");
         const string sdk="Everything64.dll";
         File.WriteAllText(Path.Combine(stage,sdk),"sdk");
         var locked=new FileStream(Path.Combine(bin,search),FileMode.Open,FileAccess.Read,FileShare.None);
@@ -287,7 +287,7 @@ static class NativeSmoke
             finally{if(!child.HasExited){child.Kill();child.WaitForExit();}}
         }
         return (File.ReadAllText(Path.Combine(root, launcher)) == "new" &&
-            new[] { search, explorer, catalog }.All(name => File.ReadAllText(Path.Combine(bin, name)) == "new") && File.ReadAllText(Path.Combine(bin,sdk))=="sdk") || Fail();
+            new[] { search, explorer, "WinTools.Workspace.exe", catalog }.All(name => File.ReadAllText(Path.Combine(bin, name)) == "new") && File.ReadAllText(Path.Combine(bin,sdk))=="sdk") || Fail();
     }
 
     // Interactive Shell integration smoke; uses a temporary folder and a transparent host.

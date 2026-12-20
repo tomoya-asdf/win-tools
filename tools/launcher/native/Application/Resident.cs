@@ -185,7 +185,6 @@ static class Resident
             if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; form.HideToTray(); }
         };
         tray.DoubleClick += (_, _) => Reveal();
-        form.FormClosing += (_,e)=>{if(!e.Cancel && !WorkspaceMemoWindow.PrepareExit()) e.Cancel=true;};
         form.FormClosed += (_, _) => context.ExitThread();
         tray.Visible = true;
         updateTimer.Start();
@@ -195,7 +194,8 @@ static class Resident
         try
         {
             form.RestoreExplorerSession();
-            WorkspaceMemoWindow.Restore();
+            if(File.Exists(Path.Combine(Program.UserDir,"WorkspaceMemoWindows.json")))
+                try{WorkspaceApplication.Launch("restore");}catch(Exception e){Trace.WriteLine(e.Message);}
             if (!background) Reveal();
             Application.Run(context);
             restart = restartRequested;

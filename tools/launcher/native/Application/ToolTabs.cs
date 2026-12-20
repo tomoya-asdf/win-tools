@@ -48,11 +48,12 @@ sealed class ToolTabs : IDisposable
         tabs.MouseDown+=(_,e)=>{dragStart=null;dragged=null;if(e.Button!=MouseButtons.Left)return;int i=HeaderAt(e.Location);if(i>0&&tabs.TabPages[i].Tag is string kind){dragStart=e.Location;dragged=kind;}};
         tabs.MouseMove+=(_,e)=>{if(e.Button!=MouseButtons.Left||dragStart is not Point start||dragged==null)return;var size=SystemInformation.DragSize;if(Math.Abs(e.X-start.X)<size.Width/2&&Math.Abs(e.Y-start.Y)<size.Height/2)return;string kind=dragged;dragStart=null;dragged=null;Drag(tabs,kind);};
         tabs.MouseUp+=(_,_)=>{dragStart=null;dragged=null;};
-        tabs.DragEnter+=(_,e)=>Effect(e); tabs.DragOver+=(_,e)=>Effect(e);
+        tabs.DragEnter+=(_,e)=>HeaderEffect(e); tabs.DragOver+=(_,e)=>HeaderEffect(e);
         tabs.DragDrop+=(_,e)=>SafeEdit(()=>
         {
             if(Data(e) is not string kind)return;
             Point point=tabs.PointToClient(new Point(e.X,e.Y));int index=HeaderAt(point);
+            if(index<0)return;
             if(index==0){Unpin(kind);return;}
             int position=pinned.Length;
             if(index>0){var rect=tabs.GetTabRect(index);position=index-1+(point.X>=rect.Left+rect.Width/2?1:0);}
@@ -71,6 +72,7 @@ sealed class ToolTabs : IDisposable
     int HeaderAt(Point point){for(int i=0;i<tabs.TabCount;i++)if(tabs.GetTabRect(i).Contains(point))return i;return -1;}
     static void Drag(Control source,string kind){var data=new DataObject();data.SetData(DragFormat,false,kind);source.DoDragDrop(data,DragDropEffects.Move);}
     string? Data(DragEventArgs e) => e.Data?.GetDataPresent(DragFormat,false)==true && e.Data.GetData(DragFormat,false) is string kind && views.ContainsKey(kind) ? kind : null;
+    void HeaderEffect(DragEventArgs e){Effect(e);if(HeaderAt(tabs.PointToClient(new Point(e.X,e.Y)))<0)e.Effect=DragDropEffects.None;}
     void Effect(DragEventArgs e)=>e.Effect=Data(e)!=null?DragDropEffects.Move:DragDropEffects.None;
 
     void AddTab(View view)
@@ -91,24 +93,38 @@ sealed class ToolTabs : IDisposable
         foreach(Control c in view.Tab.Controls.Cast<Control>().Where(c=>c!=view.Content).ToArray())c.Dispose();
         view.Tab.Controls.Add(view.Content);
     }
-    void SetLayout(string[] next)
+    void SetLayout(string[] next,string? moved=null)
     {
+        if(pinned.SequenceEqual(next))return;
         NativeSettings.Atomic(storePath,JsonSerializer.Serialize(next));
-        string? selected=tabs.SelectedTab?.Tag as string;
+        bool membershipChanged=!pinned.ToHashSet(StringComparer.Ordinal).SetEquals(next);
+        string? selected=moved??tabs.SelectedTab?.Tag as string;
         editing=true; tabs.SuspendLayout();
         try
         {
-            foreach(var view in views.Values.Where(v=>v.Tab!=null).ToArray())
+            foreach(var view in views.Values.Where(v=>v.Tab!=null&&!next.Contains(v.Tool.Kind)).ToArray())
             {
                 if(view.Content.Parent==view.Tab)view.Tab!.Controls.Remove(view.Content);
                 tabs.TabPages.Remove(view.Tab!);view.Tab!.Dispose();view.Tab=null;
             }
             pinned=next;
-            foreach(string kind in pinned)AddTab(views[kind]);
+            if(moved!=null&&views.TryGetValue(moved,out var moving))
+            {
+                if(moving.Tab==null)AddTab(moving);
+                int target=Array.IndexOf(pinned,moved)+1;
+                if(tabs.TabPages.IndexOf(moving.Tab!)!=target){tabs.TabPages.Remove(moving.Tab!);tabs.TabPages.Insert(target,moving.Tab!);}
+            }
+            for(int i=0;i<pinned.Length;i++)
+            {
+                var view=views[pinned[i]];
+                if(view.Tab==null)AddTab(view);
+                var page=view.Tab!;
+                if(tabs.TabPages.IndexOf(page)!=i+1){tabs.TabPages.Remove(page);tabs.TabPages.Insert(i+1,page);}
+            }
             tabs.SelectedTab=selected!=null&&views.TryGetValue(selected,out var viewSelected)&&viewSelected.Tab!=null?viewSelected.Tab:search;
         }
         finally{editing=false;tabs.ResumeLayout(true);}
-        owner.TabLayoutChanged();
+        owner.TabLayoutChanged(membershipChanged);
         InitSelected();
     }
     internal void Pin(string kind,int position=int.MaxValue)
@@ -116,9 +132,9 @@ sealed class ToolTabs : IDisposable
         if(!views.ContainsKey(kind))return;
         var next=pinned.ToList();int old=next.IndexOf(kind);
         if(old>=0){next.RemoveAt(old);if(old<position&&position!=int.MaxValue)position--;}
-        next.Insert(Math.Clamp(position,0,next.Count),kind);SetLayout(next.ToArray());tabs.SelectedTab=views[kind].Tab;
+        next.Insert(Math.Clamp(position,0,next.Count),kind);SetLayout(next.ToArray(),kind);tabs.SelectedTab=views[kind].Tab;
     }
-    internal void Unpin(string kind){if(IsPinned(kind))SetLayout(pinned.Where(x=>x!=kind).ToArray());tabs.SelectedTab=search;}
+    internal void Unpin(string kind){if(IsPinned(kind))SetLayout(pinned.Where(x=>x!=kind).ToArray());}
     internal void InitSelected(){if(editing)return;if(tabs.SelectedTab?.Tag is string kind&&views.TryGetValue(kind,out var view)&&view.Window==null)Build(view);}
     internal void RestoreExplorerSession()
     {
