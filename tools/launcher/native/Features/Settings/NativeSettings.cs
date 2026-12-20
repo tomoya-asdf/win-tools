@@ -59,6 +59,10 @@ static class NativeSettings
             Number("TemporaryRetentionDays", "一時保存の保存期間（日）", NativeTemporary.DefaultRetentionDays, 1, NativeTemporary.MaxRetentionDays);
             p.Controls.Add(NativeUi.Description("保存期間は下の保存ボタンで確定します。期限を過ぎたコピーは Win Tools の起動中に自動で削除します。"));
         });
+        p.Controls.Add(NativeUi.Heading("CLI / MCP連携"));
+        Action(p,"CLIをユーザーPATHに登録",()=>IntegrationSettings.ChangePath(true));
+        Action(p,"CLIのPATH登録を解除",()=>IntegrationSettings.ChangePath(false));
+        Action(p,"MCP連携…",()=>IntegrationSettings.ShowMcp(owner));
         p.Controls.Add(NativeUi.Heading("外観"));
         var theme=palette.Theme;
         var themeLabel=NativeUi.Description(theme.Name);

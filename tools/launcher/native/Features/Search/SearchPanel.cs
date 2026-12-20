@@ -73,18 +73,7 @@ sealed class SearchPanel : UserControl
     readonly SemaphoreSlim queryLock = new(1,1);
     Process? engine;
 
-    Process StartQueryEngine()
-    {
-        var exe = Program.SearchEngine;
-        if (!File.Exists(exe)) throw new FileNotFoundException("検索エンジンがありません。配布用 ZIP を使用してください。");
-        var start = new ProcessStartInfo(exe)
-        {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true,
-            StandardInputEncoding = new System.Text.UTF8Encoding(false), StandardOutputEncoding = System.Text.Encoding.UTF8
-        };
-        foreach (var arg in new[] { "serve", "--base", Data }) start.ArgumentList.Add(arg);
-        return Process.Start(start) ?? throw new InvalidOperationException("検索エンジンを起動できません。");
-    }
+    Process StartQueryEngine() => CommandRegistry.StartSearch();
 
     async Task Search()
     {

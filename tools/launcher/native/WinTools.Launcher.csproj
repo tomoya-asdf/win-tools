@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ApplicationIcon>WinTools.ico</ApplicationIcon>
-    <Version>2.11.8</Version>
+    <Version>2.12.0</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <AssemblyName>WinTools.Launcher</AssemblyName>
   </PropertyGroup>
