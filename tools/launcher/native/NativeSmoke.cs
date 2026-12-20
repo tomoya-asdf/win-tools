@@ -133,12 +133,20 @@ static class NativeSmoke
             Workspaces.MergeLayout(layoutWorkspace, new Dictionary<string, WorkspaceDesktop.Placement>()).Memo != memo ||
             Workspaces.Catalog([commandRoundTrip]).Single().Keywords!.Contains(memo, StringComparison.Ordinal)) return Fail();
         if (!WorkspaceTargets.IsValid(@"instance:2|C:\Windows\notepad.exe") || WorkspaceTargets.LaunchValue(@"instance:2|C:\Windows\notepad.exe") != @"C:\Windows\notepad.exe") return Fail();
-        string[] kinds=["FolderCompare","WorkLogs","FolderLogs","TemporaryManager","FileMonitor","FileInventory","SheetInventory","Ocr","CaptureWorkspace","SplitExplorer","CustomToolManager",..ToolTabs.DefaultKinds];
+        string[] kinds=["FolderCompare","WorkLogs","FolderLogs","TemporaryManager","FileMonitor","FileInventory","SheetInventory","Ocr","CaptureWorkspace","SplitExplorer",..ToolTabs.DefaultKinds];
         if(!kinds.All(k=>tools.Any(t=>t.Kind==k)))return Fail();
         if(tools.Any(t=>t.Kind is "TemporaryCopy" or "TemporaryClear"))return Fail();
         if(tools.Any(t=>t.Kind is "TemporaryWatch"))return Fail();
-        if(!ToolTabs.Normalize(["Settings","CustomTool","SplitExplorer","Settings","Workspace","CustomToolManager"]).SequenceEqual(["Settings","SplitExplorer","CustomToolManager"]))return Fail();
-        var layout=ExplorerLayout.Default() with {Columns=3,Panes=Enumerable.Range(0,6).Select(i=>ExplorerLayout.NewPane($@"C:\{i}")).ToArray(),Active=5};
+        if(!ToolTabs.Normalize(["Settings","CustomTool","SplitExplorer","Settings","Workspace","CustomToolManager"]).SequenceEqual(["Settings","SplitExplorer"]))return Fail();
+        var theme=new ThemeEntry("Custom:test","Test",ThemeSelection.Presets[3].Colors);
+        var themeSelection=new ThemeSelection(theme.Id,[theme]);
+        var restoredTheme=ThemeSelection.Read(theme.Id,themeSelection.SerializeCustom());
+        if(restoredTheme.Resolve(false)!=theme.Colors||restoredTheme.Name!="Test"||ThemeSelection.Read("missing","[]").Selected!="System")return Fail();
+        string query="資料 & report";
+        string searchFolder=@"C:\Shared Files\資料";
+        string searchPath=ShellExplorerView.SearchPath(searchFolder,query);
+        if(ShellExplorerView.SearchArgument(searchPath,"scope")!=searchFolder||ShellExplorerView.SearchArgument(searchPath,"query")!=query)return Fail();
+        var layout=ExplorerLayout.Default() with {Columns=3,Panes=Enumerable.Range(0,6).Select(i=>ExplorerLayout.NewPane($@"C:\{i}") with {Name=$"作業 {i}"}).ToArray(),Active=5};
         var layoutRead=System.Text.Json.JsonSerializer.Deserialize<ExplorerLayout>(System.Text.Json.JsonSerializer.Serialize(layout))?.Normalize();
         if(layoutRead==null||layoutRead.Panes.Length!=6||layoutRead.Columns!=3||layoutRead.Active!=5||layoutRead.Panes[5].Tabs[0].Path!=@"C:\5")return Fail();
         var migrated=Palette.ParseLegacy("@{\nSchemaVersion = 2\nTheme = 'Dark'\nShowInTaskbar = $true\nWindowWidth = 900\n}");
@@ -163,7 +171,8 @@ static class NativeSmoke
             string explorerStore=Path.Combine(root,"explorer.json");
             new ExplorerStore(layout,[new("six panes",layout)]).Save(explorerStore);
             var stored=ExplorerStore.Read(explorerStore);
-            if(stored.Last.Panes.Length!=6||stored.Last.Active!=5||stored.Favorites.Length!=1||stored.Favorites[0].Layout.Panes.Length!=6)return Fail();
+            if(stored.Last.Panes.Length!=6||stored.Last.Active!=5||stored.Favorites.Length!=1||stored.Favorites[0].Layout.Panes.Length!=6||
+                stored.Last.Panes[5].Name!="作業 5"||stored.Favorites[0].Layout.Panes[2].Name!="作業 2")return Fail();
             var left=Directory.CreateDirectory(Path.Combine(root,"left")).FullName;
             var right=Directory.CreateDirectory(Path.Combine(root,"right")).FullName;
             var src=Path.Combine(left,"test.txt");File.WriteAllText(src,"abc");File.WriteAllText(Path.Combine(right,"test.txt"),"xyz");
@@ -247,6 +256,7 @@ static class NativeSmoke
         var backup = Path.Combine(root, "backup");
         const string launcher = "WinTools.Launcher.exe";
         const string search = "WinTools.Search.exe";
+        const string explorer = "WinTools.Explorer.exe";
         const string catalog = "WinTools.Builtins.json";
         File.WriteAllText(Path.Combine(root, launcher), "old");
         foreach (var name in new[] { search, catalog }) File.WriteAllText(Path.Combine(bin, name), "old");
@@ -254,7 +264,7 @@ static class NativeSmoke
         try { ReleaseUpdate.ReplaceFiles(root, bin, stage, backup); return Fail(); }
         catch (FileNotFoundException) { }
         if (File.ReadAllText(Path.Combine(root, launcher)) != "old") return Fail();
-        foreach (var name in new[] { launcher, search, catalog }) File.WriteAllText(Path.Combine(stage, name), "new");
+        foreach (var name in new[] { launcher, search, explorer, catalog }) File.WriteAllText(Path.Combine(stage, name), "new");
         const string sdk="Everything64.dll";
         File.WriteAllText(Path.Combine(stage,sdk),"sdk");
         var locked=new FileStream(Path.Combine(bin,search),FileMode.Open,FileAccess.Read,FileShare.None);
@@ -277,7 +287,7 @@ static class NativeSmoke
             finally{if(!child.HasExited){child.Kill();child.WaitForExit();}}
         }
         return (File.ReadAllText(Path.Combine(root, launcher)) == "new" &&
-            new[] { search, catalog }.All(name => File.ReadAllText(Path.Combine(bin, name)) == "new") && File.ReadAllText(Path.Combine(bin,sdk))=="sdk") || Fail();
+            new[] { search, explorer, catalog }.All(name => File.ReadAllText(Path.Combine(bin, name)) == "new") && File.ReadAllText(Path.Combine(bin,sdk))=="sdk") || Fail();
     }
 
     // Interactive Shell integration smoke; uses a temporary folder and a transparent host.
@@ -285,6 +295,8 @@ static class NativeSmoke
     {
         string root=Path.Combine(Path.GetTempPath(),"WinToolsExplorerSmoke-"+Guid.NewGuid().ToString("N"));
         string next=Path.Combine(root,"next");Directory.CreateDirectory(next);
+        File.WriteAllText(Path.Combine(root,"next.txt"),"search smoke");
+        File.WriteAllText(Path.Combine(root,"other.txt"),"unrelated");
         try
         {
             using var form=new Form{ShowInTaskbar=false,Opacity=0,Size=new Size(600,400)};
@@ -310,8 +322,57 @@ static class NativeSmoke
             browser.Navigate(next);if(!WaitFor(()=>navigations[0]>=2)||!browser.LocationPath.Equals(next,StringComparison.OrdinalIgnoreCase)||browsers.Skip(1).Any(b=>!b.LocationPath.Equals(root,StringComparison.OrdinalIgnoreCase)))return Fail();
             browser.Navigate(ShellExplorerView.Back);if(!WaitFor(()=>navigations[0]>=3)||!browser.LocationPath.Equals(root,StringComparison.OrdinalIgnoreCase))return Fail();
             browser.SetViewMode(3);if(browser.ViewMode!=3)return Fail();
-            return true;
+            string query=ShellExplorerView.SearchPath(root,"next");
+            browser.Navigate(query);
+            if(!WaitFor(()=>navigations[0]>=4)||browser.LocationPath!=query||browsers.Skip(1).Any(b=>!b.LocationPath.Equals(root,StringComparison.OrdinalIgnoreCase)))return Fail();
+            if(!WaitFor(()=>browser.ItemCount>=2)||browser.ItemCount!=2)return Fail();
+            browser.Navigate(ShellExplorerView.Back);
+            if(!WaitFor(()=>navigations[0]>=5)||!browser.LocationPath.Equals(root,StringComparison.OrdinalIgnoreCase))return Fail();
+            form.Hide();
+            return ExplorerPanelSmoke(root);
         }
         finally{Directory.Delete(root,true);}
+    }
+    static bool ExplorerPanelSmoke(string root)
+    {
+        string storePath=Path.Combine(root,"layout.json");
+        var layout=ExplorerLayout.Default() with {Panes=Enumerable.Range(0,4)
+            .Select(i=>ExplorerLayout.NewPane(root) with {Name=$"作業 {i+1}"}).ToArray()};
+        var maximum=layout with {Columns=4,Panes=Enumerable.Range(0,9)
+            .Select(i=>ExplorerLayout.NewPane(root) with {Name=$"作業 {i+1}"}).ToArray()};
+        new ExplorerStore(layout,[new("最大配置",maximum)]).Save(storePath);
+        using var form=new Form{ShowInTaskbar=false,Opacity=0,Size=new Size(1280,820),Font=new Font("Yu Gothic UI",12)};
+        using var panel=new SplitExplorerPanel(()=>{},()=>{},storePath);
+        form.Controls.Add(panel);form.Show();Application.DoEvents();
+        IEnumerable<Control> Descendants(Control control)=>control.Controls.Cast<Control>().SelectMany(c=>new[]{c}.Concat(Descendants(c)));
+        var controls=Descendants(panel).ToArray();
+        var panes=controls.OfType<ExplorerPane>().ToArray();
+        var numbers=controls.OfType<NumericUpDown>().ToArray();
+        if(panes.Length!=4||numbers.Length!=2||numbers.Any(n=>n.Width<TextRenderer.MeasureText("99",n.Font).Width+25))return Fail();
+        if(panes.Any(p=>p.Snapshot().Name==null))return Fail();
+        var more=Descendants(panes[0]).OfType<Button>().Single(b=>b.Text=="⋯");
+        var menu=more.ContextMenuStrip!;
+        for(int i=0;i<2;i++)
+        {
+            menu.Show(more,new Point(0,more.Height));Application.DoEvents();menu.Close();Application.DoEvents();
+            if(menu.IsDisposed)return Fail();
+        }
+        numbers[0].Value=3;
+        controls.OfType<Button>().Single(b=>b.Text=="適用").PerformClick();
+        Application.DoEvents();
+        if(!menu.IsDisposed||Descendants(panel).OfType<ExplorerPane>().Count()!=3)return Fail();
+        using var largeFont=new Font("Yu Gothic UI",18);
+        form.Font=largeFont;form.Size=new Size(700,440);Application.DoEvents();
+        controls.OfType<Button>().Single(b=>b.Text=="呼び出し").PerformClick();
+        Application.DoEvents();
+        var resized=Descendants(panel).OfType<ExplorerPane>().ToArray();
+        int minimumWidth=TextRenderer.MeasureText("このフォルダーを検索",largeFont).Width;
+        if(resized.Length!=9||resized.Any(p=>p.ClientSize.Width<minimumWidth||
+            Descendants(p).OfType<TextBox>().Any(t=>t.Width<40)))return Fail();
+        numbers[0].Value=3;numbers[1].Value=2;
+        controls.OfType<Button>().Single(b=>b.Text=="適用").PerformClick();
+        Application.DoEvents();
+        form.Close();
+        return ExplorerStore.Read(storePath).Last.Panes.Select(p=>p.Name).SequenceEqual(["作業 1","作業 2","作業 3"])||Fail();
     }
 }

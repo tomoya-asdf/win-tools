@@ -38,6 +38,7 @@ sealed class CommandPalette : Form
             entries=[];
             void Add(string name,string alias,Action action)=>entries.Add(new(name,alias,()=>{action();return Task.CompletedTask;}));
             Add("検索インデックスを更新","refresh index",NativeSettings.RequestSearchRefresh);
+            Add("独自ツールの管理","custom tools",()=>{owner.OpenTab(0);owner.ManageCustomTools();});
             entries.Add(new("作業ワークスペースの管理","workspace manage",async()=>{owner.OpenTab(0);await Workspaces.Manage(owner);}));
             foreach(var t in tools)
                 entries.Add(new(t.Name+"  ["+t.Category+"]",$"{t.Name} {t.Keywords} {t.Kind} {t.Path}",async()=>{

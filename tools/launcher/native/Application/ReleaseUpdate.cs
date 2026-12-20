@@ -17,7 +17,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
     const string LauncherName = "WinTools.Launcher.exe";
     static readonly Version Current = Assembly.GetExecutingAssembly().GetName().Version!;
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(5) };
-    static readonly string[] Files = [LauncherName, "WinTools.Search.exe", "WinTools.Builtins.json"];
+    static readonly string[] Files = [LauncherName, "WinTools.Search.exe", "WinTools.Explorer.exe", "WinTools.Builtins.json"];
     static readonly string[] OptionalFiles = ["Everything64.dll","LICENSE-Everything.txt"];
     const string StagingPrefix = ".wintools-update-";
     const string HelperPrefix = "WinTools.Updater-";
@@ -50,8 +50,10 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
             var root = json.RootElement;
             var tag = root.GetProperty("tag_name").GetString() ?? "";
             available = null;
+            bool repair = !File.Exists(Path.Combine(Program.SupportDir,"WinTools.Explorer.exe"));
             if (tag.StartsWith('v') && Version.TryParse(tag[1..], out var version) &&
-                new Version(version.Major, version.Minor, Math.Max(0, version.Build), Math.Max(0, version.Revision)) > Current)
+                (new Version(version.Major, version.Minor, Math.Max(0, version.Build), Math.Max(0, version.Revision)) > Current ||
+                 repair && version.ToString(3) == Current.ToString(3)))
             {
                 foreach (var asset in root.GetProperty("assets").EnumerateArray())
                 {
@@ -61,7 +63,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
                         available = new(tag, digest[7..]);
                     break;
                 }
-                if (available == null) throw new IOException("新しいリリースの配布 ZIP または SHA-256 が見つかりません。");
+                if (available == null) throw new IOException("リリースの配布 ZIP または SHA-256 が見つかりません。");
             }
             if (token.IsCancellationRequested) return;
             if (interactive)
@@ -70,7 +72,9 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
                 else await Offer(available, token);
             }
             else if (available != null)
-                tray.ShowBalloonTip(5000, "Win Tools", $"{available.Tag} を利用できます。通知領域メニューから更新できます。", ToolTipIcon.Info);
+                tray.ShowBalloonTip(5000, "Win Tools", available.Tag=="v"+Current.ToString(3)
+                    ? "分割エクスプローラの専用 EXE を補完できます。通知領域メニューから更新してください。"
+                    : $"{available.Tag} を利用できます。通知領域メニューから更新できます。", ToolTipIcon.Info);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception e)
@@ -83,7 +87,10 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
 
     async Task Offer(Release release, CancellationToken token)
     {
-        if (MessageBox.Show(owner.DialogHost, $"現在のバージョン v{Current.ToString(3)}\n新しいバージョン {release.Tag}\n\nダウンロードして再起動しますか？",
+        string description=release.Tag=="v"+Current.ToString(3)
+            ? $"現在のバージョン {release.Tag}\n分割エクスプローラの専用 EXE がありません。\n\n配布ファイルを補完して再起動しますか？"
+            : $"現在のバージョン v{Current.ToString(3)}\n新しいバージョン {release.Tag}\n\nダウンロードして再起動しますか？";
+        if (MessageBox.Show(owner.DialogHost, description,
             "Win Tools の更新", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
         string id=Guid.NewGuid().ToString("N");
@@ -172,7 +179,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
             if (FileVersionInfo.GetVersionInfo(Path.Combine(source, LauncherName)).ProductVersion?.Split('+')[0] != tag[1..])
                 throw new IOException("配布 ZIP のバージョンがリリースと一致しません。");
             indexer.Stop();
-            CloseInstallationProcesses(launcher,Path.Combine(bin,"WinTools.Search.exe"));
+            CloseInstallationProcesses(launcher,Path.Combine(bin,"WinTools.Search.exe"),Path.Combine(bin,"WinTools.Explorer.exe"));
             ReplaceFiles(launcherDir, bin, source, backup);
         }
         catch (Exception e)
@@ -250,7 +257,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
         var path=new StringBuilder(32768);uint length=(uint)path.Capacity;
         return QueryFullProcessImageName(handle.DangerousGetHandle(),0,path,ref length)?path.ToString():null;
     }
-    internal static void CloseInstallationProcesses(string launcher,string search)
+    internal static void CloseInstallationProcesses(string launcher,string search,string? explorer=null)
     {
         void Close(string executable,bool background)
         {
@@ -277,7 +284,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
                 catch(System.ComponentModel.Win32Exception e){throw new IOException($"Win Tools のプロセスを停止できませんでした（PID {process.Id}）。\n{executable}\n{e.Message}",e);}
             }
         }
-        Close(launcher,false);Close(search,true);
+        Close(launcher,false);if(explorer!=null)Close(explorer,false);Close(search,true);
     }
 
     sealed class IndexerPause(string engine) : IDisposable

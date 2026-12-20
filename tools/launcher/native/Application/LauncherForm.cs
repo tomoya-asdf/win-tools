@@ -79,6 +79,7 @@ sealed class Launcher : Form, IMessageFilter
     {
         Icon = Program.AppIcon.Value;
         dragEnabled=palette.Bool("DragToMove",true);
+        NativeUi.ActiveTheme=palette.Colors;
         dark=palette.Dark;
         Text="Win Tools"; Font=new Font("Yu Gothic UI",palette.Int("FontSize",10,9,18)); AutoScaleMode=AutoScaleMode.Font; FormBorderStyle=FormBorderStyle.None; ControlBox=false; MinimizeBox=false; MaximizeBox=false; ShowInTaskbar=palette.Bool("ShowInTaskbar",false); TopMost=palette.Bool("AlwaysOnTop",false); Opacity=WindowOpacity; Padding=new Padding(12); KeyPreview=true; DoubleBuffered=true; SuspendLayout();
         var area=Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -112,8 +113,9 @@ sealed class Launcher : Form, IMessageFilter
         tabs.DrawItem+=(_,e)=>NativeUi.DrawTab(tabs,e,dark);
         var page=new TabPage("ツール検索"); tabs.TabPages.Add(page);
         var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(12)};grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.Controls.Add(grid);
-        var top=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3};top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));input.PlaceholderText="ツール名・キーワードで検索";input.Margin=new Padding(0,8,8,12);top.Controls.Add(input,0,0);top.Controls.Add(category,1,0);top.Controls.Add(back,2,0);grid.Controls.Add(top,0,0);category.Items.AddRange(new object[]{"すべて","一覧作成","一時保存","Windows ツール","アプリ","Excel マクロ"});category.Items.Add("作業ワークスペース");category.SelectedIndex=0;
-        category.DropDownWidth = 190;
+        var top=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3,Margin=new Padding(0,0,0,8)};top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));input.PlaceholderText="ツール名・キーワードで検索";input.Margin=new Padding(0,7,10,7);input.Anchor=AnchorStyles.Left|AnchorStyles.Right;category.Anchor=AnchorStyles.Left;back.Anchor=AnchorStyles.Left;top.Controls.Add(input,0,0);top.Controls.Add(category,1,0);top.Controls.Add(back,2,0);grid.Controls.Add(top,0,0);category.Items.AddRange(new object[]{"すべて","一覧作成","一時保存","Windows ツール","アプリ","Excel マクロ"});category.Items.Add("作業ワークスペース");category.SelectedIndex=0;
+        category.Width = Math.Max(170,TextRenderer.MeasureText("作業ワークスペース",Font).Width+SystemInformation.VerticalScrollBarWidth+20);
+        category.DropDownWidth = category.Width;
         list.Columns.Add("名前",490);list.Columns.Add("カテゴリ",180);list.Columns.Add("最終実行日時",190);
         list.ShowItemToolTips = true;
         list.OwnerDraw = true;
@@ -145,8 +147,9 @@ sealed class Launcher : Form, IMessageFilter
         VisibleChanged += (_, _) => { if (Visible) { workspaceStatusTimer.Start(); _ = RefreshWorkspaceIndicators(); } else workspaceStatusTimer.Stop(); };
         Disposed += (_, _) => { workspaceStatusTimer.Dispose(); toolIcons.Dispose(); };
         grid.Controls.Add(list,0,1);
-        var footer=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};
+        var footer=new FlowLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Dock=DockStyle.Fill,Margin=new Padding(0,6,0,0)};
         footer.Controls.Add(Button("開く",OpenTool));footer.Controls.Add(Button("更新",()=>_ = LoadTools()));
+        footer.Controls.Add(Button("独自ツールの管理", ManageCustomTools));
         footer.Controls.Add(Button("作業ワークスペースの管理", async () =>
         {
             if (busy) return;
@@ -154,7 +157,8 @@ sealed class Launcher : Form, IMessageFilter
             catch (Exception e) { MessageBox.Show(this, e.Message, "作業ワークスペースの管理"); }
             finally { busy = false; RefreshWorkspaceAvailability(); }
         }));
-        footer.Controls.Add(status);footer.Controls.Add(NativeUi.Description("ツールをタブにドラッグ／タブをツール検索へドラッグ"));grid.Controls.Add(footer,0,2);
+        status.Anchor=AnchorStyles.Left;status.Margin=new Padding(8,8,3,3);
+        footer.Controls.Add(status);grid.Controls.Add(footer,0,2);
         toolTabs=new ToolTabs(this,tabs,page,list,tabLayoutPath);
         // Auto-sized outer rows reserve enough height for the heading and the close button at any font size.
         var shell=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Margin=new Padding(0)};
@@ -165,7 +169,7 @@ sealed class Launcher : Form, IMessageFilter
         windowFooter.Controls.Add(Button("閉じる",HideToTray));
         shell.Controls.Add(heading,0,0);shell.Controls.Add(tabs,0,1);shell.Controls.Add(windowFooter,0,2);Controls.Add(shell);
         heading.DoubleClick+=(_,_)=>ToggleExpanded();
-        tabs.HandleCreated+=(_,_)=>FitTabMetrics();tabs.FontChanged+=(_,_)=>FitTabMetrics();tabs.DpiChangedAfterParent+=(_,_)=>FitTabMetrics();
+        NativeUi.ConfigureTabMetrics(tabs,14);
         input.TextChanged+=(_,_)=>Filter();category.SelectedIndexChanged+=(_,_)=>Filter();list.ItemActivate+=(_,_)=>OpenTool();back.Click+=(_,_)=>{var parent=folder==null?null:Path.GetDirectoryName(folder);folder=string.Equals(parent,Program.UserTools,StringComparison.OrdinalIgnoreCase)?null:parent;items=[];input.Clear();_=LoadTools();};
         input.KeyDown+=(_,e)=>{if(e.Modifiers==Keys.None && e.KeyCode==Keys.Enter){OpenTool();e.SuppressKeyPress=true;}else if(e.Modifiers==Keys.None && (e.KeyCode is Keys.Up or Keys.Down) && list.Items.Count>0){int i=list.SelectedIndices.Count>0?list.SelectedIndices[0]:0;i=Math.Clamp(i+(e.KeyCode==Keys.Down?1:-1),0,list.Items.Count-1);list.Items[i].Selected=true;list.Items[i].EnsureVisible();e.SuppressKeyPress=true;}};
         tabs.SelectedIndexChanged+=(_,_)=>{InitTab(); _ = RefreshWorkspaceIndicators();};
@@ -176,7 +180,7 @@ sealed class Launcher : Form, IMessageFilter
         FormClosed+=(_,_)=>{RemoveDragFilter();if(!shown)return;try{Directory.CreateDirectory(Program.UserDir);File.WriteAllText(Path.Combine(Program.UserDir,"WindowState.json"),JsonSerializer.Serialize(new{X=(restoredBounds??Bounds).X,Y=(restoredBounds??Bounds).Y,Width=(restoredBounds??Bounds).Width,Height=(restoredBounds??Bounds).Height,ConfiguredWidth=configuredWidth,ConfiguredHeight=configuredHeight}));}catch{}};
         SizeChanged+=(_,_)=>Round();DpiChanged+=(_,_)=>Round();list.ClientSizeChanged+=(_,_)=>FitToolColumns();FitToolColumns();Round();Theme(this);if(dragEnabled)AttachDragTree(this);ResumeLayout(true);
     }
-    internal static Button Button(string text,Action? action=null){var b=new Button{Text=text,AutoSize=true,Padding=new Padding(9,4,9,4),MinimumSize=new Size(0,30),Margin=new Padding(3,4,3,4)};if(action!=null)b.Click+=(_,_)=>action();return b;}
+    internal static Button Button(string text,Action? action=null)=>NativeUi.Button(text,action);
     // A deactivation can be temporary (owned dialog, native file picker or UAC).
     // Keep checking until external focus is stable; never close an active modal operation.
     void CheckDismiss(){
@@ -225,12 +229,7 @@ sealed class Launcher : Form, IMessageFilter
     }
     void FitTabMetrics()
     {
-        if(!tabs.IsHandleCreated||tabs.TabCount==0)return;
-        using var graphics=tabs.CreateGraphics();
-        var sizes=tabs.TabPages.Cast<TabPage>().Select(p=>TextRenderer.MeasureText(graphics,p.Text,tabs.Font,new Size(int.MaxValue,int.MaxValue),TextFormatFlags.SingleLine|TextFormatFlags.NoPadding)).ToArray();
-        int padding=Math.Max(16,24*tabs.DeviceDpi/96);
-        var size=new Size(0,sizes.Max(s=>s.Height)+padding/2);
-        if(tabs.ItemSize!=size)tabs.ItemSize=size;
+        NativeUi.FitTabMetrics(tabs,14);
     }
     // Ordinary left-drag works on non-interactive surfaces, including lazily created tabs.
     // Keep text selection, list selection, tab clicks, splitters and scrollbars functional.
@@ -424,12 +423,34 @@ sealed class Launcher : Form, IMessageFilter
         _ = RefreshWorkspaceIndicators();
     }
     internal void ReloadCatalog()=>_ = LoadTools();
+    internal void ManageCustomTools()
+    {
+        if(busy)return;
+        try
+        {
+            busy=true;
+            using var dialog=NativeSettings.CreateCustomTools(this);
+            Theme(dialog);dialog.ShowDialog(this);
+        }
+        catch(Exception e){MessageBox.Show(this,e.Message,"独自ツールの管理");}
+        finally{busy=false;}
+    }
     internal void ResetSearchViews()=>toolTabs.ResetSearch();
     internal void TabLayoutChanged(){FitTabMetrics();Filter();}
     void InitTab()=>toolTabs.InitSelected();
     internal static bool TabLayoutSmoke(string path)
     {
-        using var form=new Launcher(path);_=form.Handle;_=form.tabs.Handle;form.FitTabMetrics();
+        using var form=new Launcher(path);
+        _=form.Handle;_=form.tabs.Handle;
+        bool Fits()
+        {
+            int textWidth=TextRenderer.MeasureText(form.tabs.TabPages[0].Text,form.tabs.Font).Width;
+            return form.tabs.GetTabRect(0).Width>=textWidth+12*form.tabs.DeviceDpi/96;
+        }
+        if(!Fits())return false;
+        using var largeFont=new Font(form.Font.FontFamily,18);
+        form.Font=largeFont;Application.DoEvents();
+        if(!Fits())return false;
         return form.toolTabs.Smoke()&&form.tabs.GetTabRect(0).Width>=20;
     }
 }

@@ -34,6 +34,15 @@ static class ToolCommandRunner
         }
         catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223) { return "Cancelled"; }
     }
+    internal static void LaunchExplorer()
+    {
+        string executable=Path.Combine(Program.SupportDir,"WinTools.Explorer.exe");
+        // Older updaters only extract the launcher, search engine and built-in catalog.
+        // Their first launch uses the same isolated entry point until a complete ZIP is installed.
+        if(!File.Exists(executable)){LaunchStandalone("--split-explorer");return;}
+        using var process=Process.Start(new ProcessStartInfo(executable){UseShellExecute=false})
+            ?? throw new IOException("分割エクスプローラを起動できませんでした。");
+    }
     internal static int RunStandalone(string argument)
     {
         if (argument == "--folder-logs" && !IsAdministrator()) return LaunchStandalone(argument, true) == "Launched" ? 0 : 1;
@@ -52,7 +61,7 @@ static class ToolCommandRunner
         "FolderCompare" => FolderComparison.CreateForm(), "WorkLogs" => CreateEvents(),
         "FileMonitor" => CreateFileOperationMonitor(), "FileInventory" => NativeInventory.CreateForm(false),
         "SheetInventory" => NativeInventory.CreateForm(true), "Ocr" => NativeOcr.CreateForm(),
-        "TemporaryManager" => NativeTemporary.CreateManager(owner), "CustomToolManager" => NativeSettings.CreateCustomTools(owner),
+        "TemporaryManager" => NativeTemporary.CreateManager(owner),
         "FolderLogs" => CreateFolderLogs(), _ => throw new ArgumentException(kind)
     };
     static FlowLayoutPanel Bar(Form d){var bar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,Padding=new Padding(0,0,0,8)};d.Controls.Add(bar);bar.SendToBack();return bar;}

@@ -8,7 +8,7 @@ using Microsoft.Win32;
 namespace WinTools;
 static class NativeSettings
 {
-    internal static void Atomic(string path,string text){Directory.CreateDirectory(Path.GetDirectoryName(path)!);var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";try{File.WriteAllText(tmp,text,new UTF8Encoding(false));File.Move(tmp,path,true);}finally{File.Delete(tmp);}}
+    internal static void Atomic(string path,string text)=>AtomicFile.Write(path,text);
     static FlowLayoutPanel Panel(Control parent){var p=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoScroll=true,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(12)};parent.Controls.Add(p);NativeUi.ResponsiveFields(p);return p;}
     static void Label(FlowLayoutPanel p,string text)=>p.Controls.Add(new Label{Text=text,AutoSize=true,MaximumSize=new Size(600,0)});
     static TextBox Field(FlowLayoutPanel p,string name,string value,bool multi=false){Label(p,name);var t=new TextBox{Text=value,Width=480,Multiline=multi,Height=multi?85:25,ScrollBars=multi?ScrollBars.Vertical:ScrollBars.None};p.Controls.Add(t);return t;}
@@ -42,7 +42,15 @@ static class NativeSettings
         var startupActions=NativeUi.ActionRow(p);
         Action(startupActions,"スタートアップに登録・更新",()=>{using var key=Registry.CurrentUser.CreateSubKey(RunKey);key.SetValue(RunName,StartupCommand,RegistryValueKind.String);StartupStatus();});
         Action(startupActions,"スタートアップを解除",()=>{using var key=Registry.CurrentUser.OpenSubKey(RunKey,true);key?.DeleteValue(RunName,false);StartupStatus();});
-        void SettingRow(string label,Control field){var row=new TableLayoutPanel{ColumnCount=2,RowCount=1,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=new Padding(3,2,3,2)};row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,190));row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));row.Controls.Add(new Label{Text=label,AutoSize=true,Anchor=AnchorStyles.Left},0,0);field.Anchor=AnchorStyles.Left;row.Controls.Add(field,1,0);p.Controls.Add(row);}
+        void SettingRow(string label,Control field)
+        {
+            var row=new TableLayoutPanel{ColumnCount=2,RowCount=1,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=new Padding(3,4,3,4)};
+            int labelWidth=Math.Max(200,TextRenderer.MeasureText(label,owner.Font).Width+16);
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,labelWidth));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            row.Controls.Add(new Label{Text=label,AutoSize=true,Anchor=AnchorStyles.Left},0,0);
+            field.Anchor=AnchorStyles.Left;row.Controls.Add(field,1,0);p.Controls.Add(row);
+        }
         WheelSafeNumber Number(string key,string label,int def,int min,int max){var field=new WheelSafeNumber{Minimum=min,Maximum=max,Value=palette.Int(key,def,min,max),Width=120};SettingRow(label,field);fields[key]=()=>(int)field.Value;restore.Add(saved=>field.Value=saved.Int(key,def,min,max));return field;}
         void Bool(string key,string label,bool def){var field=new CheckBox{Text=label,Checked=palette.Bool(key,def),AutoSize=true};p.Controls.Add(field);fields[key]=()=>field.Checked;restore.Add(saved=>field.Checked=saved.Bool(key,def));}
         void Choice(string key,string label,string def,string[] choices,string[] captions){var field=new WheelSafeChoice{DropDownStyle=ComboBoxStyle.DropDownList,Width=220};field.Items.AddRange(captions);field.SelectedIndex=Array.IndexOf(choices,palette.Choice(key,def,choices));SettingRow(label,field);fields[key]=()=>choices[field.SelectedIndex];restore.Add(saved=>field.SelectedIndex=Array.IndexOf(choices,saved.Choice(key,def,choices)));}
@@ -52,7 +60,17 @@ static class NativeSettings
             p.Controls.Add(NativeUi.Description("保存期間は下の保存ボタンで確定します。期限を過ぎたコピーは Win Tools の起動中に自動で削除します。"));
         });
         p.Controls.Add(NativeUi.Heading("外観"));
-        Choice("Theme","テーマ","System",["System","Light","Dark"],["システムに従う","ライト","ダーク"]);
+        var theme=palette.Theme;
+        var themeLabel=NativeUi.Description(theme.Name);
+        p.Controls.Add(themeLabel);
+        Action(p,"テーマの選択・編集…",()=>
+        {
+            if(ThemeEditor.Edit(p.FindForm()??owner,theme,Palette.SystemDark) is not { } next)return;
+            theme=next;themeLabel.Text=theme.Name;
+        });
+        fields["Theme"]=()=>theme.Selected;
+        fields["CustomThemes"]=()=>theme.SerializeCustom();
+        restore.Add(saved=>{theme=saved.Theme;themeLabel.Text=theme.Name;});
         Number("FontSize","文字サイズ",10,9,18); Number("CornerRadius","角丸 (px)",24,0,32); Number("OpacityPercent","不透明度 (%)",96,50,100);
         int workspaceSettingsStart = p.Controls.Count;
         p.Controls.Add(NativeUi.Heading("ワークスペース表示"));

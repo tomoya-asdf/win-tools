@@ -7,10 +7,9 @@ namespace WinTools;
 sealed class ToolTabs : IDisposable
 {
     internal static readonly string[] DefaultKinds = ["FilesSearch","GrepSearch","ClipboardHistory","ExecutionHistory","Settings"];
-    static readonly string[] OtherKinds = ["FileInventory","SheetInventory","FolderCompare","WorkLogs","FolderLogs","TemporaryManager","FileMonitor","Ocr","CustomToolManager","SplitExplorer"];
+    static readonly string[] OtherKinds = ["FileInventory","SheetInventory","FolderCompare","WorkLogs","FolderLogs","TemporaryManager","FileMonitor","Ocr","SplitExplorer"];
     const string DragFormat = "WinTools.ToolTab.Kind";
     static string Store => Path.Combine(Program.UserDir,"ToolTabs.json");
-    sealed record ExplorerSession(string Mode="none",Rectangle? Bounds=null,bool Maximized=false);
     internal static bool CanHost(string kind) => DefaultKinds.Contains(kind,StringComparer.Ordinal) || OtherKinds.Contains(kind,StringComparer.Ordinal);
     internal static string[] Normalize(IEnumerable<string> kinds) => kinds.Where(CanHost).Distinct(StringComparer.Ordinal).ToArray();
     sealed class View(Tool tool)
@@ -26,9 +25,6 @@ sealed class ToolTabs : IDisposable
     readonly TabPage search;
     readonly Dictionary<string,View> views;
     readonly string storePath;
-    readonly string explorerSessionPath;
-    readonly System.Windows.Forms.Timer sessionTimer=new(){Interval=300};
-    ExplorerSession explorerSession=new();
     bool sessionReady;
     string[] pinned;
     bool disposing, editing;
@@ -42,10 +38,6 @@ sealed class ToolTabs : IDisposable
     internal ToolTabs(Launcher owner,TabControl tabs,TabPage search,ListView list,string? layoutPath=null)
     {
         this.owner=owner;this.tabs=tabs;this.search=search;storePath=layoutPath??Store;
-        explorerSessionPath=Path.Combine(Path.GetDirectoryName(storePath)!,"SplitExplorerSession.json");
-        try{if(File.Exists(explorerSessionPath))explorerSession=JsonSerializer.Deserialize<ExplorerSession>(File.ReadAllText(explorerSessionPath))??new();}
-        catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException){System.Diagnostics.Trace.WriteLine(e.Message);}
-        sessionTimer.Tick+=(_,_)=>{sessionTimer.Stop();SaveExplorerSession();};
         views=Catalog.Builtins().Where(t=>CanHost(t.Kind)).ToDictionary(t=>t.Kind,t=>new View(t),StringComparer.Ordinal);
         pinned=DefaultKinds.Where(views.ContainsKey).ToArray();
         try { if(File.Exists(storePath)) pinned=Normalize(JsonSerializer.Deserialize<string[]>(File.ReadAllText(storePath))??DefaultKinds).Where(views.ContainsKey).ToArray(); }
@@ -71,6 +63,7 @@ sealed class ToolTabs : IDisposable
         var menu=new ContextMenuStrip();
         menu.Items.Add("サブウィンドウで開く",null,(_,_)=>{if(menu.Tag is string kind) _=owner.ExecuteTool(views[kind].Tool);});
         menu.Items.Add("ツール検索に戻す",null,(_,_)=>SafeEdit(()=>{if(menu.Tag is string kind)Unpin(kind);}));
+        if(NativeUi.ActiveTheme is { } theme)NativeUi.StyleMenu(menu,theme);
         tabs.MouseUp+=(_,e)=>{if(e.Button!=MouseButtons.Right)return;int i=HeaderAt(e.Location);if(i<=0)return;menu.Tag=tabs.TabPages[i].Tag;menu.Show(tabs,e.Location);};
         tabs.Disposed+=(_,_)=>menu.Dispose();
     }
@@ -126,36 +119,25 @@ sealed class ToolTabs : IDisposable
         next.Insert(Math.Clamp(position,0,next.Count),kind);SetLayout(next.ToArray());tabs.SelectedTab=views[kind].Tab;
     }
     internal void Unpin(string kind){if(IsPinned(kind))SetLayout(pinned.Where(x=>x!=kind).ToArray());tabs.SelectedTab=search;}
-    internal void InitSelected(){if(editing)return;if(tabs.SelectedTab?.Tag is string kind&&views.TryGetValue(kind,out var view)&&view.Window==null)Build(view);SaveExplorerSession();}
+    internal void InitSelected(){if(editing)return;if(tabs.SelectedTab?.Tag is string kind&&views.TryGetValue(kind,out var view)&&view.Window==null)Build(view);}
     internal void RestoreExplorerSession()
     {
         if(sessionReady)return;sessionReady=true;
-        if(explorerSession.Mode=="window")Open("SplitExplorer",true);
-        else if(explorerSession.Mode=="tab"&&views["SplitExplorer"].Tab is { } tab){tabs.SelectedTab=tab;InitSelected();}
-    }
-    void SaveExplorerSession()
-    {
-        if(disposing||editing||!sessionReady)return;
-        try
+        if(ExplorerSession.Read().Mode is "window" or "tab")
         {
-            var view=views["SplitExplorer"];
-            var next=explorerSession with {Mode=view.Window!=null?"window":view.Tab!=null&&tabs.SelectedTab==view.Tab?"tab":"none"};
-            if(view.Window is {IsDisposed:false} window&&window.WindowState!=FormWindowState.Minimized)
-                next=next with {Bounds=window.WindowState==FormWindowState.Normal?window.Bounds:window.RestoreBounds,Maximized=window.WindowState==FormWindowState.Maximized};
-            if(next==explorerSession)return;
-            NativeSettings.Atomic(explorerSessionPath,JsonSerializer.Serialize(next));explorerSession=next;
+            try{ToolCommandRunner.LaunchExplorer();}
+            catch(Exception e){System.Diagnostics.Trace.WriteLine(e.Message);}
         }
-        catch(Exception e) when(e is IOException or UnauthorizedAccessException){System.Diagnostics.Trace.WriteLine(e.Message);}
     }
     internal void Open(string kind,bool window,bool show=true)
     {
+        if(kind=="SplitExplorer"){ToolCommandRunner.LaunchExplorer();return;}
         if(!views.TryGetValue(kind,out var view))return;
         if(!window&&view.Tab!=null){tabs.SelectedTab=view.Tab;InitSelected();if(view.Window!=null)view.Window.Activate();else owner.Reveal();return;}
         Build(view);
         if(view.Window is {IsDisposed:false} existing){if(existing.WindowState==FormWindowState.Minimized)existing.WindowState=FormWindowState.Normal;existing.Show();existing.Activate();return;}
         var form=new Form { Text=view.Tool.Name, Icon=Program.AppIcon.Value, Font=owner.Font, StartPosition=FormStartPosition.CenterScreen,
             ClientSize=new Size(1100,720), MinimumSize=new Size(520,360), KeyPreview=true, ShowInTaskbar=true };
-        if(kind=="SplitExplorer")form.ClientSize=new Size(1280,820);
         NativeUi.Apply(form,owner.DarkTheme);
         view.Window=form;
         form.Controls.Add(view.Content);
@@ -170,23 +152,10 @@ sealed class ToolTabs : IDisposable
                 foreach(Control child in view.Content.Controls.Cast<Control>().ToArray())child.Dispose();
                 view.Embedded=null;view.Built=false;
             }
-            SaveExplorerSession();
         };
         form.KeyDown+=(_,e)=>{if(owner.Shortcuts.Matches(ShortcutSettings.Id.PaletteLocal,e.KeyData)){owner.ShowCommandPalette?.Invoke();e.SuppressKeyPress=true;}};
         NativeUi.FitToScreen(form,owner.Visible?owner:null);
-        if(kind=="SplitExplorer")
-        {
-            if(explorerSession.Bounds is Rectangle bounds&&bounds.Width>=520&&bounds.Height>=360)
-            {
-                form.Bounds=bounds;NativeUi.KeepInArea(form,Screen.FromRectangle(bounds).WorkingArea);
-                if(explorerSession.Maximized)form.WindowState=FormWindowState.Maximized;
-            }
-            form.Move+=(_,_)=>{sessionTimer.Stop();sessionTimer.Start();};
-            form.Resize+=(_,_)=>{sessionTimer.Stop();sessionTimer.Start();};
-            form.ResizeEnd+=(_,_)=>SaveExplorerSession();
-        }
         if(show){form.Show();form.Activate();}else _=form.Handle;
-        SaveExplorerSession();
     }
     void Build(View view)
     {
@@ -200,7 +169,11 @@ sealed class ToolTabs : IDisposable
                 case "ClipboardHistory": break; // Resident owns the listener and its single view.
                 case "ExecutionHistory": ExecutionHistoryPanel.Build(owner,view.Content);break;
                 case "Settings": NativeSettings.Build(owner,view.Content);break;
-                case "SplitExplorer": view.Content.Controls.Add(new SplitExplorerPanel(owner));break;
+                case "SplitExplorer":
+                    var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),FlowDirection=FlowDirection.TopDown};
+                    panel.Controls.Add(NativeUi.Description("分割エクスプローラは独立したウィンドウで開きます。"));
+                    panel.Controls.Add(Launcher.Button("分割エクスプローラを開く",()=>_=owner.ExecuteTool(view.Tool)));
+                    view.Content.Controls.Add(panel);break;
                 default:
                     var embedded=ToolCommandRunner.CreateView(owner,kind);view.Embedded=embedded;
                     embedded.Font=owner.Font;embedded.AutoScaleMode=AutoScaleMode.Font;
@@ -241,5 +214,5 @@ sealed class ToolTabs : IDisposable
         Pin("ClipboardHistory",0);
         return pinned[0]=="ClipboardHistory"&&JsonSerializer.Deserialize<string[]>(File.ReadAllText(storePath))!.SequenceEqual(pinned);
     }
-    public void Dispose(){if(disposing)return;SaveExplorerSession();disposing=true;sessionTimer.Dispose();foreach(var view in views.Values){view.Window?.Dispose();view.Content.Dispose();}}
+    public void Dispose(){if(disposing)return;disposing=true;foreach(var view in views.Values){view.Window?.Dispose();view.Content.Dispose();}}
 }

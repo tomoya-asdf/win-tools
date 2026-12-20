@@ -23,9 +23,11 @@ static class Program
             catch (Exception) { return 4; } // Never enter the resident launcher or show a dialog.
         }
         ApplicationConfiguration.Initialize();
-        Application.AddMessageFilter(new EscapeWindows());
         try
         {
+            if (args is ["--split-explorer"]) return ExplorerApplication.Run();
+            NativeUi.ActiveTheme = new Palette().Colors;
+            Application.AddMessageFilter(new EscapeWindows());
             if (args is ["--apply-update", _, _, _, _]) return ReleaseUpdate.Apply(args[1], int.Parse(args[2]), args[3], args[4]);
             if (args is ["--self-test"] or ["--self-test", "--log", _])
                 return RunSelfTest(args.Length == 3 ? args[2] : null);

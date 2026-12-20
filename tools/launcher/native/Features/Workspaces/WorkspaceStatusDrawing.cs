@@ -21,8 +21,8 @@ static class WorkspaceStatusDrawing
         var header = e.Header;
         if (item is null || subItem is null || header is null) return;
         bool selected = item.Selected && (list.Focused || !list.HideSelection);
-        var background = selected ? SystemColors.Highlight : subItem.BackColor;
-        var foreground = selected ? SystemColors.HighlightText : subItem.ForeColor;
+        var background = selected ? NativeUi.Primary(NativeUi.ActiveTheme?.Dark??false) : subItem.BackColor;
+        var foreground = selected ? ThemeColors.Foreground(background) : subItem.ForeColor;
         var cell = e.Bounds;
         // The native first-subitem rectangle can span the full row in Details view.
         cell.Width = Math.Min(cell.Width, header.Width);

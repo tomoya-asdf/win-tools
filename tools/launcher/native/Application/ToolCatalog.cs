@@ -9,6 +9,7 @@ record Builtin(string Name,string Kind,string? Path,string? Keywords,bool GuiOnl
 static class Catalog
 {
     internal static Tool[] Builtins() => (JsonSerializer.Deserialize<Builtin[]>(File.ReadAllText(Path.Combine(Program.SupportDir,"WinTools.Builtins.json")),Program.Json)??[])
+        .Where(b=>b.Kind!="CustomToolManager")
         .Select(b=>new Tool(b.Name,b.Kind,b.GuiOnly?b.Kind:Path.Combine(Program.Root,b.Path??""),b.Keywords)).ToArray();
     static bool Visible(FileSystemInfo f) => (f.Attributes & (FileAttributes.ReparsePoint|FileAttributes.Hidden|FileAttributes.System))==0 && !f.Name.StartsWith('.') && !f.Name.StartsWith("~$");
     public static List<Tool> Read(string? folder)

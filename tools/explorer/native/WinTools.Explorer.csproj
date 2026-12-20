@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationIcon>../../launcher/native/WinTools.ico</ApplicationIcon>
+    <Version>2.11.5</Version>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <AssemblyName>WinTools.Explorer</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../launcher/native/Features/Tools/SplitExplorerPanel.cs" Link="SplitExplorerPanel.cs" />
+    <Compile Include="../../launcher/native/Features/Tools/ShellExplorerView.cs" Link="ShellExplorerView.cs" />
+    <Compile Include="../../launcher/native/Features/Tools/ShellFolderSearch.cs" Link="ShellFolderSearch.cs" />
+    <Compile Include="../../launcher/native/Features/Tools/ExplorerApplication.cs" Link="ExplorerApplication.cs" />
+    <Compile Include="../../launcher/native/Features/Settings/Palette.cs" Link="Palette.cs" />
+    <Compile Include="../../launcher/native/Features/Settings/ThemeColors.cs" Link="ThemeColors.cs" />
+    <Compile Include="../../launcher/native/Features/Settings/ThemeEditor.cs" Link="ThemeEditor.cs" />
+    <Compile Include="../../launcher/native/Infrastructure/NativeUi.cs" Link="NativeUi.cs" />
+    <Compile Include="../../launcher/native/Infrastructure/AtomicFile.cs" Link="AtomicFile.cs" />
+  </ItemGroup>
+</Project>

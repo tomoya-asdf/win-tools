@@ -67,6 +67,9 @@ sealed class ShellExplorerView : Panel, IMessageFilter
     {
         [PreserveSig] int GetCurrentViewMode(out uint mode);
         [PreserveSig] int SetCurrentViewMode(uint mode);
+        [PreserveSig] int GetFolder(in Guid iid,out nint folder);
+        [PreserveSig] int Item(int index,out nint pidl);
+        [PreserveSig] int ItemCount(uint flags,out int count);
     }
     [DllImport("shell32.dll",CharSet=CharSet.Unicode)] static extern int SHParseDisplayName(string name,nint bind,out nint pidl,uint attributes,out uint actual);
     [DllImport("shell32.dll")] static extern int SHGetNameFromIDList(nint pidl,uint kind,out nint name);
@@ -76,12 +79,31 @@ sealed class ShellExplorerView : Panel, IMessageFilter
     [DllImport("user32.dll")] static extern uint GetMessagePos();
     internal const string ThisPc = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
     internal const uint Back=0x4000, Forward=0x8000, ParentFolder=0x2000;
+    internal static string SearchPath(string scope, string query) =>
+        "search-ms:query=" + Uri.EscapeDataString(query.Trim()) + "&crumb=location:" + Uri.EscapeDataString(scope);
+    internal static bool IsSearch(string path) => path.StartsWith("search-ms:", StringComparison.OrdinalIgnoreCase);
+    internal static string? SearchArgument(string path, string key)
+    {
+        if(!IsSearch(path))return null;
+        foreach(string parameter in path["search-ms:".Length..].Split('&'))
+        {
+            int equal=parameter.IndexOf('=');
+            if(equal<0)continue;
+            string value=Uri.UnescapeDataString(parameter[(equal+1)..]);
+            if(key=="scope"&&parameter[..equal].Equals("crumb",StringComparison.OrdinalIgnoreCase)&&value.StartsWith("location:",StringComparison.OrdinalIgnoreCase))
+                return value["location:".Length..];
+            if(parameter[..equal].Equals(key,StringComparison.OrdinalIgnoreCase))return value;
+        }
+        return null;
+    }
     readonly string bag;
     readonly bool showTree;
     IExplorerBrowser? browser;
     BrowserEvents? events;
     uint cookie;
     bool initialized, filtering, destroying, navigationPending, restoreMode=true;
+    string? pendingSearch;
+    readonly Dictionary<string,string> searchLocations=new(StringComparer.OrdinalIgnoreCase);
     uint mode;
     internal string LocationPath {get;private set;}
     internal string DisplayName {get;private set;}
@@ -116,13 +138,21 @@ sealed class ShellExplorerView : Panel, IMessageFilter
     }
     internal void Navigate(string path)
     {
-        path=Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
+        path=path.Trim().Trim('"');
+        if(!IsSearch(path))path=Environment.ExpandEnvironmentVariables(path);
         if(path.Length==0)return;
         if(browser==null){LocationPath=path;EnsureBrowser();return;}
         nint pidl=0;
         try
         {
-            Marshal.ThrowExceptionForHR(SHParseDisplayName(path,0,out pidl,0,out _));
+            if(IsSearch(path))
+            {
+                string scope=SearchArgument(path,"scope")??throw new ArgumentException("検索対象のフォルダーがありません。");
+                string query=SearchArgument(path,"query")??throw new ArgumentException("検索条件がありません。");
+                pidl=ShellFolderSearch.Create(scope,query);
+            }
+            else Marshal.ThrowExceptionForHR(SHParseDisplayName(path,0,out pidl,0,out _));
+            pendingSearch=IsSearch(path)?path:null;
             navigationPending=true;Marshal.ThrowExceptionForHR(browser.BrowseToIDList(pidl,0));
         }
         catch(Exception e){navigationPending=false;Report(e.Message);}
@@ -130,7 +160,7 @@ sealed class ShellExplorerView : Panel, IMessageFilter
     }
     internal void Navigate(uint flags)
     {
-        try{if(browser!=null){navigationPending=true;Marshal.ThrowExceptionForHR(browser.BrowseToIDList(0,flags));}}
+        try{if(browser!=null){pendingSearch=null;navigationPending=true;Marshal.ThrowExceptionForHR(browser.BrowseToIDList(0,flags));}}
         catch(Exception e){navigationPending=false;Report(e.Message);}
     }
     static string? ItemName(nint pidl,uint type)
@@ -143,12 +173,15 @@ sealed class ShellExplorerView : Panel, IMessageFilter
     {
         if(destroying||IsDisposed)return;
         navigationPending=false;
-        LocationPath=ItemName(pidl,0x80058000)??ItemName(pidl,0x80028000)??LocationPath;
+        string location=ItemName(pidl,0x80058000)??ItemName(pidl,0x80028000)??LocationPath;
+        if(pendingSearch is { } requested)searchLocations[location]=requested;
+        pendingSearch=null;
+        LocationPath=searchLocations.GetValueOrDefault(location,location);
         DisplayName=ItemName(pidl,0)??LocationPath;
         if(restoreMode){restoreMode=false;SetViewMode(mode);}
         mode=ViewMode;Navigated?.Invoke();
     }
-    void Report(string message){navigationPending=false;if(!destroying&&!IsDisposed)Error?.Invoke(message);}
+    void Report(string message){navigationPending=false;pendingSearch=null;if(!destroying&&!IsDisposed)Error?.Invoke(message);}
     T? WithView<TInterface,T>(Func<TInterface,T> action) where TInterface:class
     {
         if(browser==null||!initialized||navigationPending)return default;
@@ -162,6 +195,7 @@ sealed class ShellExplorerView : Panel, IMessageFilter
         finally{Marshal.Release(pointer);}
     }
     internal uint ViewMode {get{uint current=WithView<IFolderView,uint>(v=>v.GetCurrentViewMode(out uint value)>=0?value:mode);return current>0?current:mode;}}
+    internal int ItemCount=>WithView<IFolderView,int>(v=>v.ItemCount(2,out int count)>=0?count:0);
     internal void SetViewMode(uint value)
     {
         mode=value;

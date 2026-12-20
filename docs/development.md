@@ -1,6 +1,6 @@
 # 開発・検証・リリース
 
-Windows x64 / .NET 10 SDK でリポジトリ直下の `Build-WinTools.bat` を実行します。`bin/` にランチャー・検索エンジンを発行し、ランチャーの `--self-test` を実行します。続けて PowerShell で検索テストを実行します。
+Windows x64 / .NET 10 SDK でリポジトリ直下の `Build-WinTools.bat` を実行します。`bin/` にランチャー・検索エンジン・分割エクスプローラを発行し、ランチャーの `--self-test` を実行します。続けて PowerShell で検索テストを実行します。
 
 ## ソース構成
 
@@ -9,6 +9,7 @@ Windows x64 / .NET 10 SDK でリポジトリ直下の `Build-WinTools.bat` を�
 - `tools/launcher/native/Features/`: 検索、設定、クリップボード、履歴、ツール、ワークスペース。仮想デスクトップ関連は `Features/Workspaces/VirtualDesktop/`。
 - `tools/launcher/native/Infrastructure/`: 画面共通部品、アイコン描画、一覧並べ替え。
 - `tools/search/engine/`: 検索インデックス、走査、文書抽出、進捗、定時更新。
+- `tools/explorer/native/`: 分割エクスプローラの独立 EXE。Shell ビュー、配置保存、テーマの実装はランチャーと共有します。
 - `tools/logs/lib/`: NTFS USN Journal の読み取りライブラリ。
 
 SDK の既定の C# ファイル glob でサブフォルダもビルド対象です。GitHub Actions、`Build-WinTools.bat`、配布物が参照する csproj、実行ファイル、`WinTools.Builtins.json` の場所は維持します。
@@ -17,7 +18,7 @@ SDK の既定の C# ファイル glob でサブフォルダもビルド対象で
 .\tests\search\Smoke-Test.ps1 -Engine ".\bin\WinTools.Search.exe"
 ```
 
-Windows Shell ビューの実機試験は `WinTools.Launcher.exe --self-test-explorer --log explorer-test.log` で実行します。専用一時フォルダーをナビゲートし、戻る操作と表示モード変更を確認します。
+Windows Shell ビューの実機試験は `WinTools.Launcher.exe --self-test-explorer --log explorer-test.log` で実行します。専用一時フォルダーを使ったナビゲーション・検索結果・戻る操作・表示モード変更、ペイン名保存、操作メニューの繰り返し表示、狭いウィンドウでの表示を確認します。
 
 ## 確認事項
 
@@ -33,7 +34,7 @@ Windows Shell ビューの実機試験は `WinTools.Launcher.exe --self-test-exp
 
 ## リリース
 
-ランチャーの `WinTools.Launcher.csproj` の Version、変更履歴、タグを一致させます。テスト後、変更をコミットし、対象ブランチと注釈付きタグを push します。
+ランチャーの `WinTools.Launcher.csproj` と分割エクスプローラの `WinTools.Explorer.csproj` の Version、変更履歴、タグを一致させます。テスト後、変更をコミットし、対象ブランチと注釈付きタグを push します。
 
 ```powershell
 git push origin main

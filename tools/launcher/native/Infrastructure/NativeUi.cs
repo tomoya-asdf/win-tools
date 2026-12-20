@@ -3,11 +3,21 @@ namespace WinTools;
 // Shared visual language for native launcher, settings and utility dialogs.
 static class NativeUi
 {
-    internal static Color Background(bool dark)=>ColorTranslator.FromHtml(dark?"#171B23":"#F2F5F9");
-    internal static Color Surface(bool dark)=>ColorTranslator.FromHtml(dark?"#242B36":"#FFFFFF");
-    internal static Color Text(bool dark)=>ColorTranslator.FromHtml(dark?"#E8EDF4":"#202B3C");
-    internal static Color Border(bool dark)=>ColorTranslator.FromHtml(dark?"#465267":"#CBD5E1");
-    internal static Color Accent(bool dark)=>ColorTranslator.FromHtml(dark?"#9FC5FF":"#245CA8");
+    internal static ThemeColors? ActiveTheme { get; set; }
+    static ThemeColors Colors(bool dark) => ActiveTheme ?? ThemeSelection.Presets[dark ? 1 : 0].Colors;
+    internal static Color Background(bool dark)=>Color.FromArgb(Colors(dark).Background);
+    internal static Color Surface(bool dark)=>Color.FromArgb(Colors(dark).Surface);
+    internal static Color Text(bool dark)=>Color.FromArgb(Colors(dark).Text);
+    internal static Color Border(bool dark)=>Color.FromArgb(Colors(dark).Border);
+    internal static Color Accent(bool dark)=>Color.FromArgb(Colors(dark).Accent);
+    internal static Color Primary(bool dark)=>Color.FromArgb(Colors(dark).Primary);
+    internal static Button Button(string text, Action? action=null)
+    {
+        var button = new Button { Text=text, AutoSize=true, AutoSizeMode=AutoSizeMode.GrowAndShrink,
+            Padding=new Padding(9,4,9,4), MinimumSize=new Size(0,32), Margin=new Padding(3,4,3,4) };
+        if(action!=null)button.Click+=(_,_)=>action();
+        return button;
+    }
 
     internal static bool HasOpenCombo(Control control)=>
         (control is ComboBox box && box.DroppedDown)||control.Controls.Cast<Control>().Any(HasOpenCombo);
@@ -56,36 +66,78 @@ static class NativeUi
             Math.Clamp(form.Top,area.Top,Math.Max(area.Top,area.Bottom-form.Height)));
     }
 
-    internal static void Apply(Control control,bool dark)
+    internal static void Apply(Control control,bool dark) => Apply(control, Colors(dark));
+    internal static void Apply(Control control,ThemeColors theme)
     {
-        control.ForeColor=Text(dark);
-        control.BackColor=control is TextBoxBase or ListView or ListBox or ComboBox or NumericUpDown or GroupBox?Surface(dark):Background(dark);
+        if (control.IsDisposed || control.Disposing) return;
+        Color background=Color.FromArgb(theme.Background), surface=Color.FromArgb(theme.Surface),
+            text=Color.FromArgb(theme.Text), border=Color.FromArgb(theme.Border), accent=Color.FromArgb(theme.Accent),
+            primary=Color.FromArgb(theme.Primary);
+        control.ForeColor=text;
+        control.BackColor=control is TextBoxBase or ListView or ListBox or ComboBox or NumericUpDown or GroupBox?surface:background;
         if(control is Button button){
             button.FlatStyle=FlatStyle.Flat;button.UseVisualStyleBackColor=false;
-            button.FlatAppearance.BorderColor=Border(dark);button.BackColor=Surface(dark);
-            button.FlatAppearance.MouseOverBackColor=ColorTranslator.FromHtml(dark?"#35445B":"#E1ECFC");
+            button.FlatAppearance.BorderColor=border;button.BackColor=surface;
+            button.FlatAppearance.MouseOverBackColor=Blend(surface,accent);
             if(button.Text is "保存" or "検索" or "開く" or "適用" or "保存（次回起動時に反映）" or "実行" or "Excel に保存"){
-                button.BackColor=ColorTranslator.FromHtml(dark?"#315D98":"#245CA8");button.ForeColor=Color.White;
-                button.FlatAppearance.MouseOverBackColor=ColorTranslator.FromHtml("#3974BD");
+                button.BackColor=primary;button.ForeColor=ThemeColors.Foreground(primary);
+                button.FlatAppearance.MouseOverBackColor=Blend(primary,button.ForeColor);
             }
         }
         if(control is ListView list){list.BorderStyle=BorderStyle.FixedSingle;list.FullRowSelect=true;}
-        if(control is TextBox text)text.BorderStyle=BorderStyle.FixedSingle;
+        if(control is TextBox textBox)textBox.BorderStyle=BorderStyle.FixedSingle;
         if(control is RichTextBox rich)rich.BorderStyle=BorderStyle.FixedSingle;
-        if(control is Label label && label.Tag as string=="section")label.ForeColor=Accent(dark);
-        foreach(Control child in control.Controls)Apply(child,dark);
+        if(control is Label label && label.Tag as string=="section")label.ForeColor=accent;
+        if(control is DataGridView table)
+        {
+            table.EnableHeadersVisualStyles=false;table.BackgroundColor=surface;table.GridColor=border;
+            table.DefaultCellStyle.BackColor=surface;table.DefaultCellStyle.ForeColor=Color.FromArgb(theme.Text);
+            table.DefaultCellStyle.SelectionBackColor=primary;table.DefaultCellStyle.SelectionForeColor=ThemeColors.Foreground(primary);
+            table.ColumnHeadersDefaultCellStyle.BackColor=background;table.ColumnHeadersDefaultCellStyle.ForeColor=Color.FromArgb(theme.Text);
+            table.RowHeadersDefaultCellStyle.BackColor=background;table.RowHeadersDefaultCellStyle.ForeColor=Color.FromArgb(theme.Text);
+        }
+        if(control.ContextMenuStrip is {IsDisposed:false} menu)StyleMenu(menu,theme);
+        foreach(Control child in control.Controls)Apply(child,theme);
+    }
+    static Color Blend(Color a,Color b)=>Color.FromArgb((a.R*4+b.R)/5,(a.G*4+b.G)/5,(a.B*4+b.B)/5);
+    internal static void StyleMenu(ContextMenuStrip menu,ThemeColors theme)
+    {
+        var renderer=new ToolStripProfessionalRenderer(new ThemeMenuColors(theme));
+        void ApplyMenu(ToolStrip strip)
+        {
+            if(strip.IsDisposed||strip.Disposing)return;
+            strip.BackColor=Color.FromArgb(theme.Surface);strip.ForeColor=Color.FromArgb(theme.Text);
+            strip.Renderer=renderer;
+            foreach(ToolStripItem item in strip.Items)
+            {
+                item.ForeColor=strip.ForeColor;
+                if(item is ToolStripDropDownItem {HasDropDownItems:true} child)ApplyMenu(child.DropDown);
+            }
+        }
+        ApplyMenu(menu);
+    }
+    sealed class ThemeMenuColors(ThemeColors theme) : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground=>Color.FromArgb(theme.Surface);
+        public override Color ImageMarginGradientBegin=>Color.FromArgb(theme.Surface);
+        public override Color ImageMarginGradientMiddle=>Color.FromArgb(theme.Surface);
+        public override Color ImageMarginGradientEnd=>Color.FromArgb(theme.Surface);
+        public override Color MenuBorder=>Color.FromArgb(theme.Border);
+        public override Color MenuItemBorder=>Color.FromArgb(theme.Accent);
+        public override Color MenuItemSelected=>Blend(Color.FromArgb(theme.Surface),Color.FromArgb(theme.Accent));
+        public override Color SeparatorDark=>Color.FromArgb(theme.Border);
     }
     internal static void StyleMonitorButton(Button button, bool dark)
     {
         void Refresh()
         {
             button.BackColor = button.Enabled
-                ? ColorTranslator.FromHtml(dark ? "#315D98" : "#245CA8")
+                ? Primary(dark)
                 : Background(dark);
-            button.ForeColor = button.Enabled ? Color.White : SystemColors.GrayText;
+            button.ForeColor = button.Enabled ? ThemeColors.Foreground(button.BackColor) : SystemColors.GrayText;
             button.FlatAppearance.BorderColor = button.Enabled ? Accent(dark) : Border(dark);
         }
-        button.FlatAppearance.MouseOverBackColor = ColorTranslator.FromHtml("#3974BD");
+        button.FlatAppearance.MouseOverBackColor = Blend(Primary(dark), ThemeColors.Foreground(Primary(dark)));
         button.EnabledChanged += (_, _) => Refresh();
         Refresh();
     }
@@ -94,9 +146,34 @@ static class NativeUi
         if(e.Index<0||e.Index>=tabs.TabCount)return;
         var r=e.Bounds;bool selected=e.Index==tabs.SelectedIndex;
         using var brush=new SolidBrush(selected?Surface(dark):Background(dark));e.Graphics.FillRectangle(brush,r);
-        TextRenderer.DrawText(e.Graphics,tabs.TabPages[e.Index].Text,tabs.Font,r,selected?Accent(dark):Text(dark),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding);
+        var textBounds=Rectangle.Inflate(r,-Math.Min(r.Width/4,Math.Max(4,8*tabs.DeviceDpi/96)),-2);
+        TextRenderer.DrawText(e.Graphics,tabs.TabPages[e.Index].Text,tabs.Font,textBounds,selected?Accent(dark):Text(dark),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPadding);
         if(selected){using var pen=new Pen(Accent(dark),3);e.Graphics.DrawLine(pen,r.Left+4,r.Bottom-3,r.Right-4,r.Bottom-3);}
         if((e.State&DrawItemState.Focus)!=0)ControlPaint.DrawFocusRectangle(e.Graphics,Rectangle.Inflate(r,-4,-4));
+    }
+    internal static void FitTabMetrics(TabControl tabs, int horizontalPadding)
+    {
+        if(tabs.IsDisposed||tabs.Disposing)return;
+        int height=TextRenderer.MeasureText("フォルダー",tabs.Font).Height;
+        int horizontal=Math.Max(horizontalPadding*tabs.DeviceDpi/96,height*3/4);
+        int vertical=Math.Max(6*tabs.DeviceDpi/96,height/3);
+        var padding=new Point(horizontal,vertical);
+        var size=new Size(0,height+2*vertical);
+        // Padding recreates the native tab window. Never change it during handle creation.
+        if(tabs.Padding!=padding)tabs.Padding=padding;
+        if(!tabs.IsHandleCreated||tabs.ItemSize!=size)tabs.ItemSize=size;
+    }
+    internal static void ConfigureTabMetrics(TabControl tabs, int horizontalPadding)
+    {
+        void Update()
+        {
+            if(tabs.IsDisposed||tabs.Disposing)return;
+            if(tabs.IsHandleCreated)tabs.BeginInvoke(()=>FitTabMetrics(tabs,horizontalPadding));
+            else FitTabMetrics(tabs,horizontalPadding);
+        }
+        tabs.FontChanged+=(_,_)=>Update();
+        tabs.DpiChangedAfterParent+=(_,_)=>Update();
+        FitTabMetrics(tabs,horizontalPadding);
     }
     internal static Label Heading(string text)=>new(){Text=text,Tag="section",AutoSize=true,Font=new Font("Yu Gothic UI",11,FontStyle.Bold),Margin=new Padding(3,12,3,5)};
     // A horizontal action group wraps only when the available width is too small.
@@ -118,8 +195,9 @@ static class NativeUi
             var item = menu.Items.Add(action.Text, null, (_, _) => action.PerformClick());
             menu.Opening += (_, _) => item.Enabled = action.Enabled;
         }
-        var button = Launcher.Button(title + " ▾");
-        button.Click += (_, _) => menu.Show(button,new Point(0,button.Height));
+        var button = Button(title + " ▾");
+        button.ContextMenuStrip=menu;
+        button.Click += (_, _) => { if(!menu.IsDisposed)menu.Show(button,new Point(0,button.Height)); };
         button.Disposed += (_, _) => { menu.Dispose(); foreach (var action in actions) action.Dispose(); };
         return button;
     }

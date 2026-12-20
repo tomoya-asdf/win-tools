@@ -67,7 +67,7 @@ sealed class Palette
             {
                 var migrated = ParseLegacy(File.ReadAllText(legacy));
                 Merge(migrated);
-                NativeSettings.Atomic(UserPath, Serialize(migrated));
+                AtomicFile.Write(UserPath, Serialize(migrated));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
             { System.Diagnostics.Trace.WriteLine(e.Message); }
@@ -78,10 +78,14 @@ sealed class Palette
         var data = File.Exists(UserPath) ? Parse(File.ReadAllText(UserPath)) : new Palette().values;
         data["SchemaVersion"] = 1;
         data["WorkspaceOpacityPercent"] = Math.Clamp(percent, 50, 100);
-        NativeSettings.Atomic(UserPath, Serialize(data));
+        AtomicFile.Write(UserPath, Serialize(data));
     }
     public int Int(string key,int fallback,int min,int max) => values.TryGetValue(key,out var value) && value is int n && n>=min && n<=max ? n : fallback;
     public bool Bool(string key,bool fallback) => values.TryGetValue(key,out var value) && value is bool b ? b : fallback;
     public string Choice(string key,string fallback,params string[] choices) => values.TryGetValue(key,out var value) && value is string s && choices.Contains(s) ? s : fallback;
-    public bool Dark => Choice("Theme","System","System","Light","Dark") switch { "Dark"=>true,"Light"=>false,_=> Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1) is int i && i==0 };
+    internal string String(string key,string fallback) => values.TryGetValue(key,out var value) && value is string s ? s : fallback;
+    internal static bool SystemDark => Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1) is int i && i==0;
+    internal ThemeSelection Theme => ThemeSelection.Read(String("Theme","System"),String("CustomThemes","[]"));
+    internal ThemeColors Colors => Theme.Resolve(SystemDark);
+    public bool Dark => Colors.Dark;
 }
