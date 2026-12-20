@@ -33,8 +33,8 @@ sealed class WorkspaceMemoWindow : Form
         Padding=new Padding(5);Font=new Font("Yu Gothic UI",10);Size=new Size(680,380);MinimumSize=new Size(330,200);StartPosition=FormStartPosition.CenterScreen;
         var bar=new ToolStrip{Dock=DockStyle.Top,GripStyle=ToolStripGripStyle.Hidden,Padding=new Padding(0),LayoutStyle=ToolStripLayoutStyle.HorizontalStackWithOverflow,CanOverflow=true};
         var pick=new ToolStripComboBox{DropDownStyle=ComboBoxStyle.DropDownList,AutoSize=false,Width=130,ToolTipText="このメモが属するワークスペース"};
-        Guid? Picked()=>pick.SelectedItem is Workspaces.Workspace w?w.Id:null;
-        void Reload(){var selected=Picked();pick.Items.Clear();foreach(var w in Workspaces.Read().Where(x=>x.Id==workspaceId))pick.Items.Add(w);pick.ComboBox.DisplayMember=nameof(Workspaces.Workspace.Name);if(pick.Items.Count>0)pick.SelectedIndex=Math.Max(0,pick.Items.Cast<Workspaces.Workspace>().ToList().FindIndex(x=>x.Id==selected));}
+        Guid? Picked()=>pick.SelectedItem is WorkspaceStore.Workspace w?w.Id:null;
+        void Reload(){var selected=Picked();pick.Items.Clear();foreach(var w in WorkspaceStore.Read().Where(x=>x.Id==workspaceId))pick.Items.Add(w);pick.ComboBox.DisplayMember=nameof(WorkspaceStore.Workspace.Name);if(pick.Items.Count>0)pick.SelectedIndex=Math.Max(0,pick.Items.Cast<WorkspaceStore.Workspace>().ToList().FindIndex(x=>x.Id==selected));}
         pick.DropDown+=(_,_)=>Guard(Reload);Reload();bar.Items.Add(pick);
         var registered=new ToolStripDropDownButton("メモ"){ToolTipText="保存済みメモを開く"};
         registered.DropDownItems.Add("読み込み中…");
@@ -62,7 +62,7 @@ sealed class WorkspaceMemoWindow : Form
         Controls.Add(tabs);Controls.Add(bar);
         bar.MouseDown+=(_,e)=>{if(e.Button==MouseButtons.Left&&bar.GetItemAt(e.Location)==null){ReleaseCapture();SendMessage(Handle,0xA1,(nint)2,0);}};
         timer.Tick+=(_,_)=>{timer.Stop();if(!Flush())timer.Start();SaveSession(workspaceId);};
-        void Queue(){timer.Stop();timer.Start();}Move+=(_,_)=>Queue();Resize+=(_,_)=>Queue();tabs.SelectedIndexChanged+=(_,_)=>{if(tabs.SelectedTab?.Tag is MemoKey key){for(int i=0;i<pick.Items.Count;i++)if(pick.Items[i] is Workspaces.Workspace w&&w.Id==key.Workspace){pick.SelectedIndex=i;break;}}Queue();};
+        void Queue(){timer.Stop();timer.Start();}Move+=(_,_)=>Queue();Resize+=(_,_)=>Queue();tabs.SelectedIndexChanged+=(_,_)=>{if(tabs.SelectedTab?.Tag is MemoKey key){for(int i=0;i<pick.Items.Count;i++)if(pick.Items[i] is WorkspaceStore.Workspace w&&w.Id==key.Workspace){pick.SelectedIndex=i;break;}}Queue();};
         FormClosing+=(_,e)=>{
             if(e.CloseReason is CloseReason.WindowsShutDown or CloseReason.ApplicationExitCall)
             {if(!stopping&&!PrepareExit())e.Cancel=true;return;}
@@ -101,7 +101,7 @@ sealed class WorkspaceMemoWindow : Form
         int edge=Math.Max(5,DeviceDpi*6/96);bool l=p.X<edge,r=p.X>=Width-edge,t=p.Y<edge,b=p.Y>=Height-edge;
         int hit=t?(l?13:r?14:12):b?(l?16:r?17:15):l?10:r?11:1;m.Result=(nint)hit;
     }
-    void Add(Workspaces.Workspace workspace,MemoKey key,Note? note)
+    void Add(WorkspaceStore.Workspace workspace,MemoKey key,Note? note)
     {
         var title=note==null?workspace.Name:workspace.Name+" / "+note.Title;
         var page=new TabPage(title){Tag=key,ToolTipText=title};
@@ -112,7 +112,7 @@ sealed class WorkspaceMemoWindow : Form
     bool Flush()
     {
         foreach(var key in dirty.ToArray())try{
-            if(key.Note==Guid.Empty)Workspaces.SaveMemo(key.Workspace,editors[key].Text);
+            if(key.Note==Guid.Empty)WorkspaceStore.SaveMemo(key.Workspace,editors[key].Text);
             else{var notes=ReadNotes(key.Workspace);int i=notes.FindIndex(x=>x.Id==key.Note);if(i<0)throw new InvalidOperationException("メモが見つかりません。");notes[i]=notes[i] with {Text=editors[key].Text};SaveNotes(key.Workspace,notes);}
             dirty.Remove(key);
         }catch(Exception e){status.Text="保存失敗";status.ToolTipText=e.Message;return false;}
@@ -133,12 +133,12 @@ sealed class WorkspaceMemoWindow : Form
         if(dialog.ShowDialog(this)!=DialogResult.OK||string.IsNullOrWhiteSpace(input.Text))return;
         notes=ReadNotes(key.Workspace);i=notes.FindIndex(x=>x.Id==key.Note);if(i<0)return;
         notes[i]=notes[i] with {Title=input.Text.Trim()};SaveNotes(key.Workspace,notes);
-        var w=Workspaces.Read().FirstOrDefault(x=>x.Id==key.Workspace);tabs.SelectedTab.Text=(w?.Name??"")+" / "+notes[i].Title;tabs.SelectedTab.ToolTipText=tabs.SelectedTab.Text;
+        var w=WorkspaceStore.Read().FirstOrDefault(x=>x.Id==key.Workspace);tabs.SelectedTab.Text=(w?.Name??"")+" / "+notes[i].Title;tabs.SelectedTab.ToolTipText=tabs.SelectedTab.Text;
     }
     internal static void Open(Guid id)=>OpenKey(new(id,Guid.Empty));
     static void OpenKey(MemoKey key,WorkspaceMemoWindow? target=null,bool separate=false)
     {
-        var workspace=Workspaces.Read().FirstOrDefault(x=>x.Id==key.Workspace)??throw new InvalidOperationException("ワークスペースが見つかりません。");
+        var workspace=WorkspaceStore.Read().FirstOrDefault(x=>x.Id==key.Workspace)??throw new InvalidOperationException("ワークスペースが見つかりません。");
         Note? note=key.Note==Guid.Empty?null:ReadNotes(key.Workspace).FirstOrDefault(x=>x.Id==key.Note)??throw new InvalidOperationException("メモが見つかりません。");
         var window=Windows.FirstOrDefault(x=>x.editors.ContainsKey(key));
         if(window==null){window=(target?.workspaceId==key.Workspace?target:null)??(separate?null:Windows.FirstOrDefault(x=>x.workspaceId==key.Workspace))??new WorkspaceMemoWindow(key.Workspace);window.Add(workspace,key,note);}
@@ -182,7 +182,7 @@ sealed class WorkspaceMemoWindow : Form
     }
     internal static async Task Restore(Guid id,Guid desktop)
     {
-        var workspace=Workspaces.Read().FirstOrDefault(x=>x.Id==id);if(workspace==null)return;
+        var workspace=WorkspaceStore.Read().FirstOrDefault(x=>x.Id==id);if(workspace==null)return;
         // Existing memo windows may have been opened from management before the workspace started.
         // Move only our own windows, and never open duplicate memo tabs.
         if(!restoring.Add(id))return;

@@ -64,7 +64,7 @@ static class NativeOcr
             status.Text = "テキストを取得しています…";
             try
             {
-                var (text, warning) = await Recognize(path, mode, stop.Token);
+                var (text, warning) = await OcrService.Recognize(path, mode, stop.Token);
                 if (form.IsDisposed) return;
                 result.Text = text;
                 status.Text = warning.Length != 0 ? "一部のページを読み取れませんでした。" :
@@ -97,29 +97,4 @@ static class NativeOcr
         return form;
     }
 
-    static async Task<(string Text, string Warning)> Recognize(string path, string mode, CancellationToken token)
-    {
-        if (!File.Exists(Program.SearchEngine)) throw new FileNotFoundException("検索エンジンがありません。");
-        var start = new ProcessStartInfo(Program.SearchEngine) {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
-        };
-        start.ArgumentList.Add("ocr");
-        start.ArgumentList.Add(path);
-        start.ArgumentList.Add(mode);
-        using var process = Process.Start(start) ?? throw new IOException("検索エンジンを起動できませんでした。");
-        var output = process.StandardOutput.ReadToEndAsync();
-        var errors = process.StandardError.ReadToEndAsync();
-        try { await process.WaitForExitAsync(token); }
-        catch (OperationCanceledException)
-        {
-            try { process.Kill(); }
-            catch (InvalidOperationException) { }
-            await process.WaitForExitAsync();
-            throw;
-        }
-        var warning = (await errors).Trim();
-        if (process.ExitCode != 0) throw new IOException(warning);
-        return (await output, warning);
-    }
 }

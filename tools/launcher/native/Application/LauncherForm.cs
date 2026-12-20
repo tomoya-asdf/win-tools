@@ -8,7 +8,7 @@ sealed class Launcher : Form, IMessageFilter
     readonly System.Windows.Forms.Timer workspaceStatusTimer = new() { Interval = 5000 };
     readonly ToolIcons.Renderer toolIcons = new();
     bool workspaceStatusBusy;
-    Dictionary<Guid, Workspaces.DesktopBinding>? workspaceBindings;
+    Dictionary<Guid, WorkspaceStore.DesktopBinding>? workspaceBindings;
     HashSet<Guid>? workspaceDesktops;
     readonly int configuredWidth, configuredHeight;
     Rectangle? restoredBounds;
@@ -332,7 +332,7 @@ sealed class Launcher : Form, IMessageFilter
         {
             var snapshot = await Task.Run(() =>
             {
-                var bindings = Workspaces.ReadDesktops();
+                var bindings = WorkspaceStore.ReadDesktops();
                 HashSet<Guid>? ids = null;
                 if (bindings.Values.Any(b => b.Desktop != Guid.Empty) && VirtualDesktopControl.IsSupported)
                     try { ids = VirtualDesktopControl.List().ToHashSet(); } catch (Exception) { /* unknown, not stopped */ }
@@ -396,7 +396,7 @@ sealed class Launcher : Form, IMessageFilter
             if(wasTopMost)TopMost=false;
             if(ToolTabs.CanHost(t.Kind)){toolTabs.Open(t.Kind,true);outcome="Launched";}
             else if(t.Kind=="AppFolder"){Program.Open(t.Path);outcome="Launched";}
-            else outcome=t.Kind=="Workspace" ? await Workspaces.Run(this,t.Path) : ToolCommandRunner.Run(this,t);
+            else outcome=CommandRegistry.GetGui(t.Kind).Route=="workspace" ? await Workspaces.Run(this,t.Path) : ToolCommandRunner.Run(this,t);
             status.Text=t.Name+": "+outcome;
             if(wasTopMost && outcome=="Launched")HideToTray();
         }
@@ -406,7 +406,7 @@ sealed class Launcher : Form, IMessageFilter
             if(wasTopMost)TopMost=true;
             try
             {
-                ToolCommandRunner.Record(t, started, outcome, error);
+                ExecutionHistory.Record(t, started, outcome, error);
                 latest[ExecutionHistoryPanel.HistoryKey(t)] = started;
                 if (list.Items.Cast<ListViewItem>().FirstOrDefault(row => Equals(row.Tag, t)) is { } row)
                     row.SubItems[2].Text = LastRunText(t);

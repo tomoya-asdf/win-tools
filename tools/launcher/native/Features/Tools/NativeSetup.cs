@@ -6,9 +6,9 @@ static class NativeSetup
 {
     static string Shortcut=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Win Tools.lnk");
     static string Exe=>Path.Combine(AppContext.BaseDirectory,"WinTools.Launcher.exe");
-    static string[] CopyKeys=>[ @"Software\Classes\*\shell\CopyToSelfFolder", @"Software\Classes\Directory\shell\CopyToSelfFolder" ];
+    static string[] CopyKeys => TemporarySettings.CopyKeys;
     static string[] ExcelKeys=>new[]{".xlsx",".xlsm",".xls",".xlsb",".csv"}.Select(x=>@"Software\Classes\SystemFileAssociations\"+x+@"\shell\OpenReadOnly").ToArray();
-    internal static string CopyFolder(){foreach(var key in CopyKeys){using var k=Registry.CurrentUser.OpenSubKey(key+@"\command");var text=k?.GetValue(null) as string??"";var m=Regex.Match(text,"(?:--folder|-FolderPath)\\s+\"([^\"]+)\"");if(m.Success)return m.Groups[1].Value;}return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"一時保存フォルダ");}
+    internal static string CopyFolder() => TemporarySettings.CopyFolder();
     static string Quote(string s)=>"\""+s+"\"";
     static void Register(string[] keys,string label,string command){foreach(var name in keys){using var k=Registry.CurrentUser.CreateSubKey(name);k.SetValue("",label);using var c=k.CreateSubKey("command");c.SetValue("",command);}}
     static void Remove(string[] keys){foreach(var key in keys)Registry.CurrentUser.DeleteSubKeyTree(key,false);}

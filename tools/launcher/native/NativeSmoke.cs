@@ -80,9 +80,9 @@ static class NativeSmoke
         if (DesktopCompatibility.CanTryUnknown(new Version(10, 0, 26300), 9974) || !DesktopCompatibility.CanTryUnknown(new Version(10, 0, 26300), 9549)) return Fail();
         var unknown = DesktopCompatibility.Select(unknownVersion, 1234);
         if (DesktopCompatibility.WithTrial(unknown, false).Readable || DesktopCompatibility.WithTrial(unknown, true) is not { Readable: true, Writable: false, LegacySlots: false }) return Fail();
-        var catalogItem = Workspaces.Catalog([new Workspaces.Workspace(Guid.NewGuid(), "Saved workspace", ["https://example.invalid/"])]).Single();
+        var catalogItem = WorkspaceStore.Catalog([new WorkspaceStore.Workspace(Guid.NewGuid(), "Saved workspace", ["https://example.invalid/"])]).Single();
         if (catalogItem.Kind != "Workspace" || catalogItem.Name != "Saved workspace") return Fail();
-        var wid = Guid.NewGuid(); var desktop = Guid.NewGuid(); var map = new Dictionary<Guid, Workspaces.DesktopBinding>();
+        var wid = Guid.NewGuid(); var desktop = Guid.NewGuid(); var map = new Dictionary<Guid, WorkspaceStore.DesktopBinding>();
         if (WorkspaceRunState.Get(wid, map, null) != WorkspaceRunState.State.Stopped) return Fail();
         map[wid] = new(desktop, Guid.Empty);
         if (WorkspaceRunState.Get(wid, map, null) != WorkspaceRunState.State.Unknown ||
@@ -93,7 +93,7 @@ static class NativeSmoke
         map[wid] = new(Guid.Empty, Guid.Empty);
         if (WorkspaceRunState.Get(wid, map, new HashSet<Guid> { desktop }) != WorkspaceRunState.State.Unknown) return Fail();
         if (!DesktopVerification.Smoke() || !VirtualDesktopControl.Smoke()) return Fail();
-        var oldPlacement = System.Text.Json.JsonSerializer.Deserialize<WorkspaceDesktop.Placement>("{\"Monitor\":\"DISPLAY1\",\"X\":0,\"Y\":0,\"Width\":800,\"Height\":600,\"Maximized\":true}");
+        var oldPlacement = System.Text.Json.JsonSerializer.Deserialize<WorkspaceStore.Placement>("{\"Monitor\":\"DISPLAY1\",\"X\":0,\"Y\":0,\"Width\":800,\"Height\":600,\"Maximized\":true}");
         if (oldPlacement is not { Maximized: true, Minimized: false }) return Fail();
         var oldAppearance = System.Text.Json.JsonSerializer.Deserialize<WorkspaceAppearance>("{\"Corner\":\"TR\",\"Width\":600,\"Height\":460}");
         if (oldAppearance is not { SaveLayoutOnExit: false, Corner: "TR", Monitor: "Cursor" }) return Fail();
@@ -106,11 +106,11 @@ static class NativeSmoke
         if(restored != new Rectangle(-800,440,800,600))return Fail();
         var savedAppearance = new WorkspaceAppearance(SaveLayoutOnExit: true);
         if (System.Text.Json.JsonSerializer.Deserialize<WorkspaceAppearance>(System.Text.Json.JsonSerializer.Serialize(savedAppearance)) is not { SaveLayoutOnExit: true }) return Fail();
-        var originalLayout = new Dictionary<string, WorkspaceDesktop.Placement> { ["a"] = oldPlacement, ["b"] = oldPlacement };
+        var originalLayout = new Dictionary<string, WorkspaceStore.Placement> { ["a"] = oldPlacement, ["b"] = oldPlacement };
         const string memo = "確認事項\r\n次回の作業";
-        var layoutWorkspace = new Workspaces.Workspace(wid, "Layout test", ["a", "b"], originalLayout, memo);
+        var layoutWorkspace = new WorkspaceStore.Workspace(wid, "Layout test", ["a", "b"], originalLayout, memo);
         var movedPlacement = oldPlacement with { X = 42, Minimized = true };
-        var mergedLayout = Workspaces.MergeLayout(layoutWorkspace, new Dictionary<string, WorkspaceDesktop.Placement> { ["a"] = movedPlacement, ["unregistered"] = movedPlacement }).Layout!;
+        var mergedLayout = WorkspaceStore.MergeLayout(layoutWorkspace, new Dictionary<string, WorkspaceStore.Placement> { ["a"] = movedPlacement, ["unregistered"] = movedPlacement }).Layout!;
         if (mergedLayout.Count != 2 || mergedLayout["a"] != movedPlacement || mergedLayout["b"] != oldPlacement || originalLayout["a"] != oldPlacement) return Fail();
         const string command = "cmd: echo \"hello world\" & echo done";
         var editedTargets = WorkspaceTargets.Parse(["https://example.invalid/", command, "", command]);
@@ -121,17 +121,17 @@ static class NativeSmoke
         if (startInfo.UseShellExecute || Path.GetFileName(startInfo.FileName) != "cmd.exe" ||
             startInfo.Arguments != "/d /s /c \"echo \"hello world\" & echo done\"") return Fail();
         var withIcons = layoutWorkspace with { TargetIcons = new() { ["a"] = "file", ["b"] = "folder" } };
-        var editedWorkspace = Workspaces.WithTargets(withIcons, ["b", command]);
+        var editedWorkspace = WorkspaceStore.WithTargets(withIcons, ["b", command]);
         if (editedWorkspace.TargetIcons is not { Count: 1 } || editedWorkspace.TargetIcons["b"] != "folder" ||
             withIcons.TargetIcons!.Count != 2 || !WorkspaceTargets.SameIcons(editedWorkspace.TargetIcons,
-                System.Text.Json.JsonSerializer.Deserialize<Workspaces.Workspace>(System.Text.Json.JsonSerializer.Serialize(editedWorkspace))?.TargetIcons)) return Fail();
+                System.Text.Json.JsonSerializer.Deserialize<WorkspaceStore.Workspace>(System.Text.Json.JsonSerializer.Serialize(editedWorkspace))?.TargetIcons)) return Fail();
         if (editedWorkspace.Id != wid || editedWorkspace.Layout is not { Count: 1 } ||
             editedWorkspace.Layout["b"] != oldPlacement || originalLayout.Count != 2 ||
-            Workspaces.Catalog([editedWorkspace]).Single().Keywords!.Contains(command, StringComparison.Ordinal)) return Fail();
-        var commandRoundTrip = System.Text.Json.JsonSerializer.Deserialize<Workspaces.Workspace>(System.Text.Json.JsonSerializer.Serialize(editedWorkspace));
+            WorkspaceStore.Catalog([editedWorkspace]).Single().Keywords!.Contains(command, StringComparison.Ordinal)) return Fail();
+        var commandRoundTrip = System.Text.Json.JsonSerializer.Deserialize<WorkspaceStore.Workspace>(System.Text.Json.JsonSerializer.Serialize(editedWorkspace));
         if (commandRoundTrip == null || commandRoundTrip.Memo != memo || !commandRoundTrip.Targets.SequenceEqual(editedWorkspace.Targets) ||
-            Workspaces.MergeLayout(layoutWorkspace, new Dictionary<string, WorkspaceDesktop.Placement>()).Memo != memo ||
-            Workspaces.Catalog([commandRoundTrip]).Single().Keywords!.Contains(memo, StringComparison.Ordinal)) return Fail();
+            WorkspaceStore.MergeLayout(layoutWorkspace, new Dictionary<string, WorkspaceStore.Placement>()).Memo != memo ||
+            WorkspaceStore.Catalog([commandRoundTrip]).Single().Keywords!.Contains(memo, StringComparison.Ordinal)) return Fail();
         if (!WorkspaceTargets.IsValid(@"instance:2|C:\Windows\notepad.exe") || WorkspaceTargets.LaunchValue(@"instance:2|C:\Windows\notepad.exe") != @"C:\Windows\notepad.exe") return Fail();
         string[] kinds=["FolderCompare","WorkLogs","FolderLogs","TemporaryManager","FileMonitor","FileInventory","SheetInventory","Ocr","CaptureWorkspace","SplitExplorer",..ToolTabs.DefaultKinds];
         if(!kinds.All(k=>tools.Any(t=>t.Kind==k)))return Fail();
@@ -165,6 +165,7 @@ static class NativeSmoke
         if(sorter.Compare(two, ten) <= 0)return Fail();
         if(!(TableSort.Timestamp("2026-12-09T10:00:00+09:00") < TableSort.Timestamp("2026-12-09T02:00:00+00:00")))return Fail();
         var root=Path.Combine(Path.GetTempPath(),"WinToolsNativeSmoke-"+Guid.NewGuid().ToString("N"));
+        Exception? failure=null;
         try{
             if (!CompatibilityCache(root)) return Fail();
             if (!Launcher.TabLayoutSmoke(Path.Combine(root,"tool-tabs.json"))) return Fail();
@@ -185,7 +186,7 @@ static class NativeSmoke
             if (Compare(false, true).Single()[0] != "DifferentTimestamp" || Compare(false, true, 2).Count != 0) return Fail();
             if (FolderComparison.CsvCell("=1+1") != "\"'=1+1\"" || FolderComparison.CsvCell("a,\"b") != "\"a,\"\"b\"") return Fail();
             const string legacy = "{\"Id\":\"01234567-89ab-cdef-0123-456789abcdef\",\"Name\":\"Legacy\",\"Targets\":[\"https://example.invalid/\"]}";
-            var workspace = System.Text.Json.JsonSerializer.Deserialize<Workspaces.Workspace>(legacy);
+            var workspace = System.Text.Json.JsonSerializer.Deserialize<WorkspaceStore.Workspace>(legacy);
             if (workspace is not { Name: "Legacy", Layout: null, Memo: null, TargetIcons: null } || workspace.Targets.Length != 1) return Fail();
             using (var cancelled = new CancellationTokenSource())
             {
@@ -197,7 +198,14 @@ static class NativeSmoke
             if (!NativeInventory.Smoke(root)) return Fail();
             if (!UpdateRollback(root)) return Fail();
             return true;
-        }finally{if(Directory.Exists(root))Directory.Delete(root,true);}
+        }
+        catch(Exception e){failure=e;throw;}
+        finally
+        {
+            try { DeleteSmokeDirectory(root); }
+            catch(Exception cleanup) when(failure!=null)
+            { Console.Error.WriteLine("Additional smoke cleanup failure: "+cleanup); }
+        }
     }
 
     static bool CompatibilityCache(string root)
@@ -264,13 +272,16 @@ static class NativeSmoke
         try { ReleaseUpdate.ReplaceFiles(root, bin, stage, backup); return Fail(); }
         catch (FileNotFoundException) { }
         if (File.ReadAllText(Path.Combine(root, launcher)) != "old") return Fail();
-        foreach (var name in new[] { launcher, search, explorer, "WinTools.Workspace.exe", catalog }) File.WriteAllText(Path.Combine(stage, name), "new");
+        foreach (var name in ReleaseUpdate.RequiredFiles) File.WriteAllText(Path.Combine(stage, name), "new");
         const string sdk="Everything64.dll";
         File.WriteAllText(Path.Combine(stage,sdk),"sdk");
-        var locked=new FileStream(Path.Combine(bin,search),FileMode.Open,FileAccess.Read,FileShare.None);
-        var unlock=Task.Run(async()=>{await Task.Delay(400);locked.Dispose();});
-        ReleaseUpdate.ReplaceFiles(root, bin, stage, backup);
-        unlock.GetAwaiter().GetResult();
+        // Release the file even when a missing/invalid staged file causes ReplaceFiles to throw.
+        using(var locked=new FileStream(Path.Combine(bin,search),FileMode.Open,FileAccess.Read,FileShare.None))
+        {
+            var unlock=Task.Run(async()=>{await Task.Delay(400);locked.Dispose();});
+            try { ReleaseUpdate.ReplaceFiles(root, bin, stage, backup); }
+            finally { unlock.GetAwaiter().GetResult(); }
+        }
         if(File.Exists(Program.SearchEngine))
         {
             // Simulate a search process still running from this installation; never target the real indexer.
@@ -284,10 +295,21 @@ static class NativeSmoke
                 ReleaseUpdate.CloseInstallationProcesses(Path.Combine(processRoot,launcher),executable);
                 if(!child.WaitForExit(5000))return Fail();
             }
-            finally{if(!child.HasExited){child.Kill();child.WaitForExit();}}
+            finally{ProcessLifetime.Stop(child);}
         }
         return (File.ReadAllText(Path.Combine(root, launcher)) == "new" &&
-            new[] { search, explorer, "WinTools.Workspace.exe", catalog }.All(name => File.ReadAllText(Path.Combine(bin, name)) == "new") && File.ReadAllText(Path.Combine(bin,sdk))=="sdk") || Fail();
+            ReleaseUpdate.RequiredFiles.Where(name=>name!=launcher).All(name => File.ReadAllText(Path.Combine(bin, name)) == "new") && File.ReadAllText(Path.Combine(bin,sdk))=="sdk") || Fail();
+    }
+
+    static void DeleteSmokeDirectory(string path)
+    {
+        // Windows can retain an image handle briefly after the last worker exits.
+        for(int attempt=0;Directory.Exists(path);attempt++)
+        {
+            try { Directory.Delete(path,true);return; }
+            catch(Exception e) when(attempt<20 && (e is IOException or UnauthorizedAccessException))
+            { Thread.Sleep(150); }
+        }
     }
 
     // Interactive Shell integration smoke; uses a temporary folder and a transparent host.

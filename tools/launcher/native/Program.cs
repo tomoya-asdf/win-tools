@@ -5,14 +5,13 @@ namespace WinTools;
 static class Program
 {
     internal static readonly Stopwatch Startup = Stopwatch.StartNew();
-    internal static readonly string Base = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
-    internal static readonly string SupportDir = File.Exists(Path.Combine(Base, "WinTools.Builtins.json")) ? Base : Path.Combine(Base, "bin");
-    internal static readonly string Root = SupportDir == Base && Path.GetFileName(Base).Equals("bin", StringComparison.OrdinalIgnoreCase)
-        ? Path.GetDirectoryName(Base)! : Base;
-    internal static readonly string SearchEngine = Path.Combine(SupportDir, "WinTools.Search.exe");
-    internal static readonly string UserDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinTools");
-    internal static readonly string UserTools = Path.Combine(UserDir, "Tools");
-    internal static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+    internal static string Base => CorePaths.Base;
+    internal static string SupportDir => CorePaths.SupportDir;
+    internal static string Root => CorePaths.Root;
+    internal static string SearchEngine => CorePaths.SearchEngine;
+    internal static string UserDir => CorePaths.UserDir;
+    internal static string UserTools => CorePaths.UserTools;
+    internal static JsonSerializerOptions Json => CorePaths.Json;
     internal static readonly Lazy<Icon> AppIcon = new(() => System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? SystemIcons.Application);
     [STAThread] static int Main(string[] args)
     {
@@ -47,10 +46,10 @@ static class Program
             }
             if (args is ["--temporary-clear"] or ["--temporary-clear", _])
             {
-                NativeTemporary.Clear(args.Length == 2 ? args[1] : NativeSetup.CopyFolder());
+                NativeTemporaryView.Clear(args.Length == 2 ? args[1] : NativeSetup.CopyFolder());
                 return 0;
             }
-            if (args is ["--folder-compare"] or ["--folder-logs"] or ["--file-monitor"] or ["--work-logs"] or ["--file-inventory"] or ["--sheet-inventory"] or ["--ocr"])
+            if (args.Length == 1 && CommandRegistry.FindStandalone(args[0]) != null)
                 return ToolCommandRunner.RunStandalone(args[0]);
             if (args.Length != 0 && args is not ["--background"])
                 throw new ArgumentException("未対応の起動引数です。");
@@ -86,5 +85,5 @@ static class Program
             if (log is not null) Console.SetError(previousError);
         }
     }
-    internal static void Open(string path) { using var p = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
+    internal static void Open(string path) => CorePaths.Open(path);
 }

@@ -8,15 +8,15 @@ namespace WinTools;
 
 internal sealed class McpPolicy
 {
-    internal static string SettingsPath => Path.Combine(Program.UserDir,"McpSettings.json");
-    internal static string AuditPath => Path.Combine(Program.UserDir,"McpAudit.jsonl");
+    internal static string SettingsPath => Path.Combine(CorePaths.UserDir,"McpSettings.json");
+    internal static string AuditPath => Path.Combine(CorePaths.UserDir,"McpAudit.jsonl");
     public bool Enabled { get; set; }
     public bool ReadOnly { get; set; } = true;
     public string[] Features { get; set; } = [];
     public string[] Roots { get; set; } = [];
     public string[] ApprovedTools { get; set; } = [];
     internal static McpPolicy Load() => File.Exists(SettingsPath)
-        ? JsonSerializer.Deserialize<McpPolicy>(File.ReadAllText(SettingsPath),Program.Json) ?? throw new InvalidDataException("Invalid MCP settings.")
+        ? JsonSerializer.Deserialize<McpPolicy>(File.ReadAllText(SettingsPath),CorePaths.Json) ?? throw new InvalidDataException("Invalid MCP settings.")
         : new();
     internal bool Exposes(CommandSpec s) => Enabled && s.Mcp && (!ReadOnly || !s.Writes) && Features.Contains(s.Id,StringComparer.Ordinal);
     internal void Authorize(CommandSpec s)
@@ -42,8 +42,8 @@ internal sealed class McpPolicy
     {
         var full=Normalize(path);
         if(full==Path.GetPathRoot(full)||!Directory.Exists(full)||
-            IsWithin(Program.UserDir,full)||IsWithin(full,Program.UserDir)||
-            IsWithin(Program.Root,full)||IsWithin(full,Program.Root))
+            IsWithin(CorePaths.UserDir,full)||IsWithin(full,CorePaths.UserDir)||
+            IsWithin(CorePaths.Root,full)||IsWithin(full,CorePaths.Root))
             throw new UnauthorizedAccessException("Select a data folder, not a drive, installation or settings directory.");
         CheckAncestors(full);
         return full;
@@ -122,7 +122,7 @@ internal sealed class McpPolicy
     }
     internal static void Audit(string id,string status)
     {
-        Directory.CreateDirectory(Program.UserDir);
+        Directory.CreateDirectory(CorePaths.UserDir);
         var line=JsonSerializer.Serialize(new { time=DateTimeOffset.UtcNow, command=id, status });
         using var gate=new Mutex(false,@"Local\WinTools.McpAudit");
         try { if(!gate.WaitOne(TimeSpan.FromSeconds(5)))throw new IOException("MCP audit busy."); }

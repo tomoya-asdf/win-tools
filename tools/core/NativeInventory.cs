@@ -1,0 +1,342 @@
+using System.Globalization;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace WinTools;
+
+static class NativeInventory
+{
+    const int MaxDataRows = 1_048_575;
+    internal static readonly string[] PackageExtensions = [".xlsx", ".xlsm", ".xltx", ".xltm", ".xlam"];
+    internal static readonly string[] LegacyExtensions = [".xls", ".xlsb", ".xlt", ".xla"];
+    internal static readonly StringComparer CI = StringComparer.OrdinalIgnoreCase;
+    static readonly XNamespace Main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    static readonly XNamespace Strict = "http://purl.oclc.org/ooxml/spreadsheetml/main";
+    static readonly XNamespace Office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    static readonly XNamespace StrictOffice = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+    static readonly XNamespace Relations = "http://schemas.openxmlformats.org/package/2006/relationships";
+    static readonly XNamespace Content = "http://schemas.openxmlformats.org/package/2006/content-types";
+    internal record Sheet(int Index, string Name, string Kind, string Visibility);
+    internal record Filters(Regex? Name, Regex? Folder, Regex? Exclude, Regex? Extra);
+    record Candidate(FileInfo File, string Folder, string Relative);
+    internal const int PreviewLimit = 1000;
+    internal record Result(int Rows, int Errors);
+    internal sealed class PreviewData
+    {
+        internal List<object[]> Rows { get; } = [];
+        internal List<object[]> Errors { get; } = [];
+    }
+    internal static string[] Headers(bool sheets) => sheets ? ["No", "ブック名", "相対パス", "フルパス", "シート順", "シート名", "種類", "表示状態", "相対フォルダ"] :
+        ["No", "ファイル名", "拡張子", "相対フォルダ", "相対パス", "フルパス", "サイズ (byte)", "更新日時"];
+
+    internal static void DeleteStage(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { System.Diagnostics.Trace.WriteLine(e.Message); }
+    }
+    internal static void Publish(string stage, string output, bool overwrite, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var temp = Path.Combine(Path.GetDirectoryName(output)!, ".wintools-" + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            using (var input = File.OpenRead(stage))
+            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                input.CopyToAsync(file, 81920, token).GetAwaiter().GetResult();
+            token.ThrowIfCancellationRequested();
+            File.Move(temp, output, overwrite);
+        }
+        finally { DeleteStage(temp); }
+    }
+    internal static Regex? Pattern(string text) => text.Length == 0 ? null : new Regex(text, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+    static bool Match(Regex? regex, string text) => regex == null || regex.IsMatch(text);
+    internal static bool IsInside(string root, string path) => path.StartsWith(Path.TrimEndingDirectorySeparator(root) + (Path.EndsInDirectorySeparator(Path.TrimEndingDirectorySeparator(root)) ? "" : Path.DirectorySeparatorChar.ToString()), StringComparison.OrdinalIgnoreCase);
+    internal static Task<T> OnSta<T>(Func<T> work)
+    {
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() => { try { completion.SetResult(work()); } catch (Exception e) { completion.SetException(e); } }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA); thread.Start(); return completion.Task;
+    }
+
+    internal static Result Build(string target, string stage, bool sheets, bool legacy, Filters filters, IProgress<string>? progress, CancellationToken token, PreviewData? preview = null)
+    {
+        var candidates = new List<Candidate>();
+        var issues = new List<object[]>();
+        int skipped = 0, excluded = 0, examined = 0, issueCount = 0, completed = 0, count = 0;
+        void Error(string path, string message)
+        {
+            issueCount++;
+            if (issues.Count >= MaxDataRows) return;
+            object[] row = [path, message]; issues.Add(row);
+            if (preview != null && preview.Errors.Count < PreviewLimit) preview.Errors.Add(row);
+        }
+        void Add(FileInfo file, string folder, string relative)
+        {
+            examined++;
+            if (sheets && file.Name.StartsWith("~$")) return;
+            if ((file.Attributes & FileAttributes.ReparsePoint) != 0) { skipped++; return; }
+            if (!Match(filters.Name, file.Name) || !Match(filters.Folder, folder)) return;
+            if (sheets ? !(PackageExtensions.Contains(file.Extension, CI) || (legacy && LegacyExtensions.Contains(file.Extension, CI))) : !Match(filters.Extra, file.Extension.TrimStart('.'))) return;
+            candidates.Add(new(file, folder, relative));
+        }
+        progress?.Report("対象を収集中…");
+        if (File.Exists(target))
+        {
+            if (filters.Exclude?.IsMatch(".") == true) excluded++; else Add(new FileInfo(target), ".", Path.GetFileName(target));
+        }
+        else
+        {
+            var pending = new Stack<DirectoryInfo>(); pending.Push(new(target));
+            while (pending.TryPop(out var dir))
+            {
+                token.ThrowIfCancellationRequested();
+                string relative = Path.GetRelativePath(target, dir.FullName);
+                try
+                {
+                    if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) { skipped++; continue; }
+                    if (filters.Exclude?.IsMatch(relative) == true) { excluded++; continue; }
+                    foreach (var item in dir.EnumerateFileSystemInfos())
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (item is DirectoryInfo child) pending.Push(child);
+                        else if (item is FileInfo file) Add(file, relative, Path.GetRelativePath(target, file.FullName));
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Error(dir.FullName, e.Message); }
+            }
+        }
+        candidates.Sort((a, b) => CI.Compare(a.Relative, b.Relative));
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        IEnumerable<object[]> Rows()
+        {
+            foreach (var candidate in candidates)
+            {
+                token.ThrowIfCancellationRequested();
+                var (file, folder, relative) = candidate;
+                List<object[]> rows = [];
+                try
+                {
+                    file.Refresh();
+                    if (!file.Exists) throw new FileNotFoundException("ファイルが見つかりません。", file.FullName);
+                    if ((file.Attributes & FileAttributes.ReparsePoint) != 0) { skipped++; }
+                    else if (!sheets) rows.Add([file.Name, file.Extension.TrimStart('.'), folder, relative, file.FullName, file.Length, file.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)]);
+                    else
+                    {
+                        var metadata = PackageExtensions.Contains(file.Extension, CI) ? ReadPackage(file.FullName) : ReadLegacy(file.FullName, token);
+                        foreach (var sheet in metadata.Where(x => Match(filters.Extra, x.Name)))
+                            rows.Add([file.Name, relative, file.FullName, sheet.Index, sheet.Name, sheet.Kind, sheet.Visibility, folder]);
+                    }
+                }
+                catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or XmlException or ArgumentException or COMException or InvalidOperationException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+                { Error(file.FullName, e.Message); }
+                foreach (var row in rows)
+                {
+                    if (count == MaxDataRows) { Error(file.FullName, "Excel の行数上限に達しました。取得済みの結果を保存します。"); yield break; }
+                    var numbered = new object[] { ++count }.Concat(row).ToArray();
+                    if (preview != null && preview.Rows.Count < PreviewLimit) preview.Rows.Add(numbered);
+                    yield return numbered;
+                }
+                completed++;
+                if (timer.ElapsedMilliseconds >= 150 || completed == candidates.Count)
+                { progress?.Report($"一覧作成中：{100L * completed / candidates.Count}% ({completed:N0}/{candidates.Count:N0})"); timer.Restart(); }
+            }
+        }
+        using (var stream = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
+        {
+            WriteWorkbook(zip, sheets ? "シート一覧" : "ファイル一覧");
+            WriteSheet(zip, 1, Headers(sheets), Rows(), token);
+            WriteSheet(zip, 2, ["対象パス", "内容"], issues, token);
+            WriteSheet(zip, 3, ["項目", "値"], new object[][] {
+                ["状態", completed == candidates.Count ? "完了" : "行数上限"], ["対象", target], ["一致行数", count], ["対象ファイル数", candidates.Count],
+                ["処理済みファイル数", completed], ["確認したファイル数", examined], ["探索エラー件数", issueCount],
+                ["スキップしたリンク数", skipped], ["除外したフォルダ数", excluded], ["名前の条件", filters.Name?.ToString() ?? ""],
+                ["相対フォルダの条件", filters.Folder?.ToString() ?? ""], ["除外フォルダの条件", filters.Exclude?.ToString() ?? ""],
+                [sheets ? "シート名の条件" : "拡張子の条件", filters.Extra?.ToString() ?? ""],
+                ["進捗率", (candidates.Count == 0 ? 100 : 100L * completed / candidates.Count) + "%"] }, token);
+        }
+        token.ThrowIfCancellationRequested();
+        return new(count, issueCount);
+    }
+    static XDocument ReadXml(ZipArchive zip, string part)
+    {
+        var entry = zip.GetEntry(part) ?? throw new InvalidDataException("構成ファイルがありません: " + part);
+        const int limit = 16 * 1024 * 1024;
+        if (entry.Length > limit) throw new InvalidDataException("ブックのメタデータが大きすぎます。");
+        using var stream = entry.Open();
+        using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = limit });
+        return XDocument.Load(reader);
+    }
+
+    internal static List<Sheet> ReadPackage(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
+        var office = ReadXml(zip, "_rels/.rels").Root!.Elements(Relations + "Relationship").SingleOrDefault(e =>
+            (string?)e.Attribute("Type") is "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" or "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument")
+            ?? throw new InvalidDataException("ブックへの内部参照がありません。");
+        if ((string?)office.Attribute("TargetMode") == "External" ||
+            !Uri.TryCreate(new Uri("http://package/"), (string?)office.Attribute("Target"), out var uri) || uri.Scheme != "http" || uri.Host != "package" || uri.Query != "" || uri.Fragment != "")
+            throw new InvalidDataException("ブックの内部参照が不正です。");
+        var part = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/'));
+        var book = ReadXml(zip, part).Root ?? throw new InvalidDataException("ブックの XML が空です。");
+        var ns = book.Name.Namespace;
+        if ((ns != Main && ns != Strict) || book.Name.LocalName != "workbook") throw new InvalidDataException("対応する Open XML ブックではありません。");
+        int slash = part.LastIndexOf('/') + 1;
+        var rels = ReadXml(zip, part[..slash] + "_rels/" + part[slash..] + ".rels").Root!
+            .Elements(Relations + "Relationship").ToDictionary(e => (string?)e.Attribute("Id") ?? "", StringComparer.Ordinal);
+        var result = new List<Sheet>();
+        foreach (var sheet in book.Element(ns + "sheets")?.Elements(ns + "sheet") ?? Enumerable.Empty<XElement>())
+        {
+            var id = (string?)sheet.Attribute(Office + "id") ?? (string?)sheet.Attribute(StrictOffice + "id") ?? "";
+            if (!rels.TryGetValue(id, out var rel) || (string?)rel.Attribute("TargetMode") == "External") throw new InvalidDataException("シートの内部参照が不正です。");
+            string kind = ((string?)rel.Attribute("Type"))?.Split('/').Last() switch {
+                "worksheet" or "xlMacrosheet" or "xlIntlMacrosheet" => "ワークシート", "chartsheet" => "グラフ", "dialogsheet" => "ダイアログ",
+                _ => throw new InvalidDataException("対応していないシート種別です。") };
+            string state = (string?)sheet.Attribute("state") switch { null or "visible" => "表示", "hidden" => "非表示", "veryHidden" => "VeryHidden", _ => throw new InvalidDataException("シートの表示状態が不正です。") };
+            var name = Regex.Replace((string?)sheet.Attribute("name") ?? "", @"_x([0-9a-fA-F]{4})_", m => ((char)Convert.ToInt32(m.Groups[1].Value, 16)).ToString());
+            result.Add(new(result.Count + 1, name, kind, state));
+        }
+        return result;
+    }
+
+    static List<Sheet> ReadLegacy(string path, CancellationToken token)
+    {
+        var type = Type.GetTypeFromProgID("Excel.Application") ?? throw new InvalidOperationException("旧形式の読み取りにはデスクトップ版 Excel が必要です。");
+        object? excel = null, books = null, book = null, sheets = null;
+        static void Release(object? obj) { if (obj != null && Marshal.IsComObject(obj)) Marshal.FinalReleaseComObject(obj); }
+        try
+        {
+            excel = Activator.CreateInstance(type)!;
+            dynamic app = excel;
+            app.Visible = false; app.DisplayAlerts = false; app.EnableEvents = false; app.AutomationSecurity = 3;
+            books = app.Workbooks;
+            book = ((dynamic)books).Open(Filename: path, UpdateLinks: 0, ReadOnly: true, Password: "", WriteResPassword: "", IgnoreReadOnlyRecommended: true, Editable: true, Notify: false, AddToMru: false);
+            sheets = ((dynamic)book).Sheets;
+            var result = new List<Sheet>();
+            int total = ((dynamic)sheets).Count;
+            for (int i = 1; i <= total; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                object sheet = ((dynamic)sheets)[i];
+                try
+                {
+                    dynamic value = sheet;
+                    string kind;
+                    try { kind = ((int)value.Type) switch { -4167 => "ワークシート", -4109 => "グラフ", -4116 => "ダイアログ", 3 or 4 => "マクロシート", _ => "その他" }; }
+                    catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { kind = "グラフ"; }
+                    string state = ((int)value.Visible) switch { -1 => "表示", 0 => "非表示", 2 => "VeryHidden", _ => "不明" };
+                    result.Add(new(i, (string)value.Name, kind, state));
+                }
+                finally { Release(sheet); }
+            }
+            return result;
+        }
+        finally
+        {
+            try { if (book != null) ((dynamic)book).Close(false); }
+            finally { try { if (excel != null) ((dynamic)excel).Quit(); } finally { Release(sheets); Release(book); Release(books); Release(excel); } }
+        }
+    }
+
+    static void WriteWorkbook(ZipArchive zip, string title)
+    {
+        void Part(string path, XElement root) { using var stream = zip.CreateEntry(path).Open(); new XDocument(root).Save(stream); }
+        var ids = Enumerable.Range(1, 3).ToArray();
+        Part("[Content_Types].xml", new XElement(Content + "Types",
+            new XElement(Content + "Default", new XAttribute("Extension", "rels"), new XAttribute("ContentType", "application/vnd.openxmlformats-package.relationships+xml")),
+            new XElement(Content + "Default", new XAttribute("Extension", "xml"), new XAttribute("ContentType", "application/xml")),
+            new XElement(Content + "Override", new XAttribute("PartName", "/xl/workbook.xml"), new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml")),
+            ids.Select(i => new XElement(Content + "Override", new XAttribute("PartName", $"/xl/worksheets/sheet{i}.xml"), new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml")))));
+        XElement Rel(int i, string kind, string target) => new(Relations + "Relationship", new XAttribute("Id", "rId" + i), new XAttribute("Type", Office.NamespaceName + "/" + kind), new XAttribute("Target", target));
+        Part("_rels/.rels", new XElement(Relations + "Relationships", Rel(1, "officeDocument", "xl/workbook.xml")));
+        Part("xl/_rels/workbook.xml.rels", new XElement(Relations + "Relationships", ids.Select(i => Rel(i, "worksheet", $"worksheets/sheet{i}.xml"))));
+        string[] names = [title, "探索エラー", "実行情報"];
+        Part("xl/workbook.xml", new XElement(Main + "workbook", new XAttribute(XNamespace.Xmlns + "r", Office.NamespaceName),
+            new XElement(Main + "bookViews", new XElement(Main + "workbookView")),
+            new XElement(Main + "sheets", ids.Select(i => new XElement(Main + "sheet", new XAttribute("name", names[i - 1]), new XAttribute("sheetId", i), new XAttribute(Office + "id", "rId" + i))))));
+    }
+
+    static string CellText(string value)
+    {
+        if (value.Length > 32767) value = value[..(char.IsHighSurrogate(value[32766]) ? 32766 : 32767)];
+        return Regex.Replace(value, @"_x[0-9a-fA-F]{4}_|[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]", m =>
+            m.Length == 1 ? $"_x{(int)m.Value[0]:X4}_" : "_x005F_" + m.Value[1..]);
+    }
+
+    static void WriteSheet(ZipArchive zip, int index, string[] headers, IEnumerable<object[]> rows, CancellationToken token)
+    {
+        using var stream = zip.CreateEntry($"xl/worksheets/sheet{index}.xml").Open();
+        using var xml = XmlWriter.Create(stream);
+        string ns = Main.NamespaceName;
+        void Start(string tag) => xml.WriteStartElement(tag, ns);
+        int number = 0;
+        void Row(IEnumerable<object> values)
+        {
+            token.ThrowIfCancellationRequested();
+            Start("row"); xml.WriteAttributeString("r", (++number).ToString(CultureInfo.InvariantCulture));
+            int column = 0;
+            foreach (var value in values)
+            {
+                Start("c"); xml.WriteAttributeString("r", $"{(char)('A' + column++)}{number.ToString(CultureInfo.InvariantCulture)}");
+                if (value is int or long) xml.WriteElementString("v", ns, Convert.ToString(value, CultureInfo.InvariantCulture));
+                else
+                {
+                    xml.WriteAttributeString("t", "inlineStr"); Start("is"); Start("t");
+                    xml.WriteAttributeString("xml", "space", XNamespace.Xml.NamespaceName, "preserve");
+                    xml.WriteString(CellText(value.ToString() ?? "")); xml.WriteEndElement(); xml.WriteEndElement();
+                }
+                xml.WriteEndElement();
+            }
+            xml.WriteEndElement();
+        }
+        Start("worksheet");
+        Start("sheetViews"); Start("sheetView"); xml.WriteAttributeString("workbookViewId", "0");
+        Start("pane"); xml.WriteAttributeString("ySplit", "1"); xml.WriteAttributeString("topLeftCell", "A2"); xml.WriteAttributeString("activePane", "bottomLeft"); xml.WriteAttributeString("state", "frozen");
+        xml.WriteEndElement(); xml.WriteEndElement(); xml.WriteEndElement();
+        Start("cols");
+        for (int i = 1; i <= headers.Length; i++)
+        {
+            Start("col"); string column = i.ToString(CultureInfo.InvariantCulture); xml.WriteAttributeString("min", column); xml.WriteAttributeString("max", column);
+            xml.WriteAttributeString("width", headers[i - 1].Contains("パス") ? "52" : "22"); xml.WriteAttributeString("customWidth", "1"); xml.WriteEndElement();
+        }
+        xml.WriteEndElement();
+        Start("sheetData"); Row(headers); foreach (var row in rows) Row(row); xml.WriteEndElement();
+        Start("autoFilter"); xml.WriteAttributeString("ref", $"A1:{(char)('A' + headers.Length - 1)}{number}"); xml.WriteEndElement();
+        xml.WriteEndElement();
+    }
+
+    internal static bool Smoke(string root)
+    {
+        var input = Directory.CreateDirectory(Path.Combine(root, "inventory")).FullName;
+        File.WriteAllText(Path.Combine(input, "=1+1.txt"), "sample");
+        var output = Path.Combine(root, "inventory.xlsx");
+        var stage = Path.Combine(root, "stage.tmp");
+        var preview = new PreviewData();
+        var result = Build(input, stage, false, false, new(null, null, null, Pattern("^txt$")), null, CancellationToken.None, preview);
+        if (File.Exists(output) || preview.Rows.Count != 1 || !Equals(preview.Rows[0][1], "=1+1.txt") || preview.Errors.Count != 0) return false;
+        using (var cancelled = new CancellationTokenSource())
+        {
+            cancelled.Cancel();
+            try { Publish(stage, output, false, cancelled.Token); return false; }
+            catch (OperationCanceledException) { if (File.Exists(output)) return false; }
+        }
+        Publish(stage, output, false, CancellationToken.None);
+        File.Delete(stage);
+        var sheets = ReadPackage(output);
+        using (var zip = ZipFile.OpenRead(output))
+        {
+            var xml = ReadXml(zip, "xl/worksheets/sheet1.xml");
+            if (result != new Result(1, 0) || !sheets.Select(x => x.Name).SequenceEqual(new[] { "ファイル一覧", "探索エラー", "実行情報" }) ||
+                !xml.Descendants(Main + "t").Any(e => e.Value == "=1+1.txt") || xml.Descendants(Main + "f").Any()) return false;
+        }
+        var sheetsOutput = Path.Combine(root, "sheets.xlsx");
+        var sheetResult = Build(output, sheetsOutput, true, false, new(null, null, null, Pattern("^実行")), null, CancellationToken.None);
+        using var report = ZipFile.OpenRead(sheetsOutput);
+        var data = ReadXml(report, "xl/worksheets/sheet1.xml");
+        return sheetResult == new Result(1, 0) && data.Descendants(Main + "t").Any(e => e.Value == "実行情報");
+    }
+}

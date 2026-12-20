@@ -6,11 +6,10 @@ namespace WinTools;
 // preserves selection, running monitors, clipboard subscriptions and unsaved edits.
 sealed class ToolTabs : IDisposable
 {
-    internal static readonly string[] DefaultKinds = ["FilesSearch","GrepSearch","ClipboardHistory","ExecutionHistory","Settings"];
-    static readonly string[] OtherKinds = ["FileInventory","SheetInventory","FolderCompare","WorkLogs","FolderLogs","TemporaryManager","FileMonitor","Ocr","SplitExplorer"];
+    internal static readonly string[] DefaultKinds = CommandRegistry.DefaultTabs();
     const string DragFormat = "WinTools.ToolTab.Kind";
     static string Store => Path.Combine(Program.UserDir,"ToolTabs.json");
-    internal static bool CanHost(string kind) => DefaultKinds.Contains(kind,StringComparer.Ordinal) || OtherKinds.Contains(kind,StringComparer.Ordinal);
+    internal static bool CanHost(string kind) => CommandRegistry.FindGui(kind)?.Tab == true;
     internal static string[] Normalize(IEnumerable<string> kinds) => kinds.Where(CanHost).Distinct(StringComparer.Ordinal).ToArray();
     sealed class View(Tool tool)
     {

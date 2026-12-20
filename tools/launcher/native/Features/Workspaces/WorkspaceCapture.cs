@@ -30,7 +30,7 @@ static class WorkspaceCapture
             string? executable = WorkspaceDesktop.Executable(window);
             string? target = folders.GetValueOrDefault(window.Handle) ?? executable;
             if (folders.GetValueOrDefault(window.Handle) == null && string.Equals(Path.GetFileName(executable), "explorer.exe", StringComparison.OrdinalIgnoreCase)) target = null;
-            WorkspaceDesktop.Placement? placement = null;
+            WorkspaceStore.Placement? placement = null;
             try { placement = WorkspaceDesktop.Capture(window,desktop) with { TitleHint = window.Title, ExecutableHint = executable }; }
             catch (InvalidOperationException) { }
             int index = table.Rows.Add(!string.IsNullOrEmpty(target), window.Title, target ?? "", placement?.Monitor ?? "未取得", "既定");
@@ -75,7 +75,7 @@ static class WorkspaceCapture
                 string title = name.Text.Trim();
                 if (title.Length == 0) throw new ArgumentException("ワークスペース名を入力してください。");
                 var targets = new List<string>();
-                var layout = new Dictionary<string,WorkspaceDesktop.Placement>(StringComparer.Ordinal);
+                var layout = new Dictionary<string,WorkspaceStore.Placement>(StringComparer.Ordinal);
                 var icons = new Dictionary<string,string>(StringComparer.Ordinal);
                 foreach (DataGridViewRow row in table.Rows)
                 {
@@ -85,13 +85,13 @@ static class WorkspaceCapture
                     string target = value;
                     for (int i = 2; targets.Contains(target,StringComparer.Ordinal); i++) target = $"instance:{i}|{value}";
                     targets.Add(target);
-                    if (row.Tag is WorkspaceDesktop.Placement placement) layout[target] = placement;
+                    if (row.Tag is WorkspaceStore.Placement placement) layout[target] = placement;
                     if (rowIcons.TryGetValue(row,out var itemIcon)) icons[target] = itemIcon;
                 }
                 var paths = WorkspaceTargets.Parse(targets);
-                var items = Workspaces.Read();
-                items.Add(new Workspaces.Workspace(Guid.NewGuid(),title,paths,layout,TargetIcons:icons,ThemeColor:color,ThemeImage:background,IconId:icon));
-                Workspaces.SaveAll(items);
+                var items = WorkspaceStore.Read();
+                items.Add(new WorkspaceStore.Workspace(Guid.NewGuid(),title,paths,layout,TargetIcons:icons,ThemeColor:color,ThemeImage:background,IconId:icon));
+                WorkspaceStore.SaveAll(items);
                 owner.ReloadCatalog();
                 dialog.DialogResult = DialogResult.OK;
             }

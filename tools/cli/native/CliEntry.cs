@@ -7,7 +7,7 @@ static class CLIEntry
     static readonly JsonSerializerOptions Json = new() { WriteIndented=true, Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     static void Help(string? id=null)
     {
-        Console.WriteLine("Win Tools CLI 2.12.0");
+        Console.WriteLine("Win Tools CLI "+typeof(CLIEntry).Assembly.GetName().Version!.ToString(3));
         foreach(var s in CommandRegistry.All.Where(x=>id==null||x.Id==id))
             Console.WriteLine($"  wintools-cli {s.Usage} — {s.Description}");
         Console.WriteLine("Options: --help --version --json --output <file> --limit <1-1000> --offset <0-100000>; -- ends options.");

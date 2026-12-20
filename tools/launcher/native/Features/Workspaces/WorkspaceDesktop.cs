@@ -56,7 +56,7 @@ static class WorkspaceDesktop
     {
         public string Caption => $"{Title} (PID {Pid})";
     }
-    internal sealed record Placement(string Monitor, int X, int Y, int Width, int Height, bool Maximized, string? TitleHint = null, string? ExecutableHint = null, bool Minimized = false);
+
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] struct NativePoint { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] struct WindowPlacement
@@ -165,7 +165,7 @@ static class WorkspaceDesktop
         foreach(var hwnd in ambiguous) result.Remove(hwnd);
         return result;
     }
-    internal static Placement Capture(Window w, Guid desktop)
+    internal static WorkspaceStore.Placement Capture(Window w, Guid desktop)
     {
         if (!InDesktop(w, desktop)) throw new InvalidOperationException("選択したウィンドウが見つかりません。");
         var native = new WindowPlacement { Length = Marshal.SizeOf<WindowPlacement>() };
@@ -177,7 +177,7 @@ static class WorkspaceDesktop
             native.Normal.Right - native.Normal.Left, native.Normal.Bottom - native.Normal.Top,
             native.Show == 3 || (native.Show == 2 && (native.Flags & 2) != 0), Minimized: native.Show is 2 or 6 or 7);
     }
-    internal static void Restore(Window w, Guid desktop, Placement saved)
+    internal static void Restore(Window w, Guid desktop, WorkspaceStore.Placement saved)
     {
         if (!InDesktop(w, desktop)) throw new InvalidOperationException("配置を復元するウィンドウが見つかりません。");
         var screen = Screen.AllScreens.FirstOrDefault(x => x.DeviceName == saved.Monitor) ?? Screen.FromHandle(w.Handle);
@@ -192,7 +192,7 @@ static class WorkspaceDesktop
     }
     // WINDOWPLACEMENT uses workspace coordinates; offsets are relative to monitor bounds,
     // not screen-coordinate WorkingArea.Left/Top. Keep legacy saved placements compatible.
-    internal static Rectangle RestoreBounds(Placement saved,Rectangle monitor,Rectangle work)
+    internal static Rectangle RestoreBounds(WorkspaceStore.Placement saved,Rectangle monitor,Rectangle work)
     {
         int width=Math.Clamp(saved.Width,1,work.Width),height=Math.Clamp(saved.Height,1,work.Height);
         return new Rectangle(monitor.Left+Math.Clamp(saved.X,0,work.Width-width),monitor.Top+Math.Clamp(saved.Y,0,work.Height-height),width,height);

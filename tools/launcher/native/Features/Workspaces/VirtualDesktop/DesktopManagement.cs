@@ -80,7 +80,7 @@ static class DesktopManagement
             Add(actions, "←", async () => { var d = Selected(); if (d.Index > 0) await VirtualDesktopControl.ReorderAsync(d.Id, d.Index - 1); await Refresh(); }, true);
             Add(actions, "→", async () => { var d = Selected(); if (d.Index + 1 < desktops.Items.Count) await VirtualDesktopControl.ReorderAsync(d.Id, d.Index + 1); await Refresh(); }, true);
         }
-        Add(actions, "削除", async () => { var d = Selected(); if (Workspaces.ReadDesktops().Values.Any(b => b.Desktop == d.Id)) throw new InvalidOperationException("関連するワークスペースから終了してください。"); if (desktops.Items.Count > 1 && Confirm("選択したデスクトップを削除します。ウィンドウは別のデスクトップへ移ります。")) { await VirtualDesktopControl.RemoveAsync(d.Id, Guid.Empty); await Refresh(); } }, true);
+        Add(actions, "削除", async () => { var d = Selected(); if (WorkspaceStore.ReadDesktops().Values.Any(b => b.Desktop == d.Id)) throw new InvalidOperationException("関連するワークスペースから終了してください。"); if (desktops.Items.Count > 1 && Confirm("選択したデスクトップを削除します。ウィンドウは別のデスクトップへ移ります。")) { await VirtualDesktopControl.RemoveAsync(d.Id, Guid.Empty); await Refresh(); } }, true);
         var showAll = new CheckBox { Text = "全ウィンドウ", AutoSize = true }; showAll.CheckedChanged += (_, _) => { allWindows = showAll.Checked; if (!busy) RefreshWindows(); }; windowActions.Controls.Add(showAll);
         Add(windowActions, "選択デスクトップへ移動", async () => { if (windows.SelectedItem is not WorkspaceDesktop.Window w) throw new InvalidOperationException("ウィンドウを選択してください。"); var d = Selected(); if (Confirm("選択したウィンドウを移動しますか？")) { await VirtualDesktopControl.MoveAsync(w, d.Id); await Refresh(); } }, true);
         Add(windowActions, "診断保存", () =>

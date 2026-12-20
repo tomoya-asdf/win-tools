@@ -73,7 +73,7 @@ sealed class SearchPanel : UserControl
     readonly SemaphoreSlim queryLock = new(1,1);
     Process? engine;
 
-    Process StartQueryEngine() => CommandRegistry.StartSearch();
+    Process StartQueryEngine() => SearchService.StartWorker();
 
     async Task Search()
     {
@@ -96,14 +96,17 @@ sealed class SearchPanel : UserControl
                 token.Token.ThrowIfCancellationRequested();
                 if (engine is { HasExited: true }) { engine.Dispose(); engine = null; }
                 var worker = engine ??= StartQueryEngine();
-                await worker.StandardInput.WriteLineAsync(JsonSerializer.Serialize(request));
                 // Consume every reply, even if the user typed a newer query while this one was running.
-                try { output = await worker.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(60)) ?? throw new IOException("検索エンジンが終了しました。"); }
-                catch (TimeoutException)
+                try { output = await SearchService.Query(worker,request,CancellationToken.None); }
+                catch (Exception e) when(e is TimeoutException or IOException or InvalidOperationException)
                 {
-                    if (!worker.HasExited) worker.Kill();
-                    worker.Dispose(); engine = null;
-                    throw new IOException("検索がタイムアウトしました。検索語や条件を確認してください。");
+                    if(ReferenceEquals(engine,worker))
+                    {
+                        engine=null;
+                        try { ProcessLifetime.Stop(worker); } finally { worker.Dispose(); }
+                    }
+                    if(e is TimeoutException)throw new IOException("検索がタイムアウトしました。検索語や条件を確認してください。",e);
+                    throw;
                 }
             }
             finally { queryLock.Release(); }
@@ -192,9 +195,10 @@ sealed class SearchPanel : UserControl
             running?.Cancel();
             if (engine != null)
             {
-                try { if (!engine.HasExited) engine.Kill(); }
-                catch (InvalidOperationException) { }
-                finally { engine.Dispose(); engine = null; }
+                var worker=engine;engine=null;
+                try { ProcessLifetime.Stop(worker); }
+                catch (Exception e) when(e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { System.Diagnostics.Trace.WriteLine(e); }
+                finally { worker.Dispose(); }
             }
         }
         base.Dispose(disposing);
