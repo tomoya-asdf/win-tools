@@ -363,7 +363,13 @@ static class NativeSmoke
         if(!menu.IsDisposed||Descendants(panel).OfType<ExplorerPane>().Count()!=3)return Fail();
         using var largeFont=new Font("Yu Gothic UI",18);
         form.Font=largeFont;form.Size=new Size(700,440);Application.DoEvents();
+        var favorites=controls.OfType<ComboBox>().Single();
+        if(favorites.SelectedIndex!=0||(favorites.SelectedItem as string)!="")return Fail();
+        controls.OfType<Button>().Single(b=>b.Text=="呼び出し").PerformClick(); // empty selection must do nothing
+        if(Descendants(panel).OfType<ExplorerPane>().Count()!=3)return Fail();
+        favorites.SelectedIndex=1;
         controls.OfType<Button>().Single(b=>b.Text=="呼び出し").PerformClick();
+        if(favorites.SelectedIndex!=0)return Fail();
         Application.DoEvents();
         var resized=Descendants(panel).OfType<ExplorerPane>().ToArray();
         int minimumWidth=TextRenderer.MeasureText("このフォルダーを検索",largeFont).Width;
@@ -371,6 +377,12 @@ static class NativeSmoke
             Descendants(p).OfType<TextBox>().Any(t=>t.Width<40)))return Fail();
         numbers[0].Value=3;numbers[1].Value=2;
         controls.OfType<Button>().Single(b=>b.Text=="適用").PerformClick();
+        var sidebar=controls.OfType<CheckBox>().Single(c=>c.Text=="サイドバー");
+        if(sidebar.Checked||panel.CurrentLayout().NavigationTree)return Fail();
+        sidebar.Checked=true;Application.DoEvents();
+        if(!panel.CurrentLayout().NavigationTree||panel.CurrentLayout().Panes.Length!=3)return Fail();
+        sidebar.Checked=false;Application.DoEvents();
+        if(panel.CurrentLayout().NavigationTree)return Fail();
         Application.DoEvents();
         form.Close();
         return ExplorerStore.Read(storePath).Last.Panes.Select(p=>p.Name).SequenceEqual(["作業 1","作業 2","作業 3"])||Fail();

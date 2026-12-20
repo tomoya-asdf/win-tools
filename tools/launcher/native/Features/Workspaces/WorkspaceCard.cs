@@ -38,6 +38,7 @@ sealed class WorkspaceCard : Form
     Workspaces.Workspace workspace;
     readonly Dictionary<string, WorkspaceDesktop.Window> windows = new(TargetKey);
     readonly HashSet<string> closeApproved = new(TargetKey);
+    readonly HashSet<string> explorerAutoApproved = new(TargetKey);
     readonly CancellationTokenSource lifetime = new();
     readonly TableLayoutPanel buttons = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
     readonly FlowLayoutPanel workspaceActions = new() { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
@@ -51,6 +52,7 @@ sealed class WorkspaceCard : Form
         foreach (var card in Active.Values.ToArray()) card.Dispose();
         Active.Clear();
     }
+    internal static Guid? MemoDesktop(Guid id)=>Active.TryGetValue(id,out var card)&&!card.IsDisposed?card.desktop:null;
     internal static void RefreshAppearance()
     {
         foreach (var card in Active.Values.ToArray()) card.ApplyAppearance();
@@ -87,7 +89,7 @@ sealed class WorkspaceCard : Form
         var origin = await VirtualDesktopControl.CurrentAsync();
         var ids = await VirtualDesktopControl.ListAsync();
         foreach (var old in Active.Values.ToArray())
-            if (!ids.Contains(old.desktop)) { Active.Remove(old.workspace.Id); old.Dispose(); }
+            if (!ids.Contains(old.desktop)) { WorkspaceMemoWindow.Suspend(old.workspace.Id); Active.Remove(old.workspace.Id); old.Dispose(); }
         if (Active.TryGetValue(workspace.Id, out var existing))
         {
             await VirtualDesktopControl.SwitchAsync(existing.desktop);
@@ -126,6 +128,8 @@ sealed class WorkspaceCard : Form
             Workspaces.BindDesktop(workspace.Id,new(desktop,origin));
             Active.Add(workspace.Id, card);
             card.monitor.Start();
+            try { await WorkspaceMemoWindow.Restore(workspace.Id,desktop); }
+            catch(Exception e) { card.status.Text="メモの復元: "+e.Message; card.ShowMessage(e.Message,"メモの復元"); }
             if(!reuse) _ = card.Perform(async () => { await card.WaitForDesktop(); await card.LaunchTargets(); });
             else { card.status.Text="既存デスクトップを復元しました。必要な項目のみ開いてください。"; card.MonitorTargets(true); }
             return true;
@@ -398,7 +402,7 @@ sealed class WorkspaceCard : Form
                     var retained = next.ToHashSet(TargetKey);
                     foreach (var key in windows.Keys.Where(key => !retained.Contains(key)).ToArray()) windows.Remove(key);
                     foreach (var key in pending.Keys.Where(key => !retained.Contains(key)).ToArray()) pending.Remove(key);
-                    closeApproved.IntersectWith(retained);
+                    closeApproved.IntersectWith(retained); explorerAutoApproved.IntersectWith(retained);
                     previouslyConfirmed.IntersectWith(retained);
                     requestedCommands.IntersectWith(retained);
                     RefreshTargetRows();
@@ -435,6 +439,15 @@ sealed class WorkspaceCard : Form
         MonitorTargets(true);
         if (WorkspaceDesktop.Same(w)) status.Text = "アプリの保存確認などを完了してください。";
     }
+    bool FolderMatch(string target,WorkspaceDesktop.Window window,IReadOnlyDictionary<nint,string> folders)
+    {
+        if(WorkspaceTargets.IsCommand(target)||!folders.TryGetValue(window.Handle,out var folder)||!WorkspaceDesktop.IsFileExplorer(window))return false;
+        var launch=WorkspaceTargets.LaunchValue(target);
+        if(!Path.IsPathFullyQualified(launch))return false;
+        var normalized=Path.TrimEndingDirectorySeparator(launch);
+        return StringComparer.OrdinalIgnoreCase.Equals(Path.TrimEndingDirectorySeparator(folder),normalized)&&
+            workspace.Targets.Count(t=>!WorkspaceTargets.IsCommand(t)&&StringComparer.OrdinalIgnoreCase.Equals(Path.TrimEndingDirectorySeparator(WorkspaceTargets.LaunchValue(t)),normalized))==1;
+    }
     void MonitorTargets(bool force = false)
     {
         if (IsDisposed || (busy && !force)) return;
@@ -448,7 +461,7 @@ sealed class WorkspaceCard : Form
                 return;
             }
             foreach(var pair in windows.ToArray())
-                if (!WorkspaceDesktop.InDesktop(pair.Value,desktop)) { windows.Remove(pair.Key); closeApproved.Remove(pair.Key); }
+                if (!WorkspaceDesktop.InDesktop(pair.Value,desktop)) { windows.Remove(pair.Key); closeApproved.Remove(pair.Key); explorerAutoApproved.Remove(pair.Key); }
             foreach(var pair in pending.ToArray()) if(!WorkspaceDesktop.IsProcess(pair.Value.Pid,pair.Value.Started)) pending.Remove(pair.Key);
             if (workspace.Targets.Any(t=>!windows.ContainsKey(t)))
             {
@@ -460,13 +473,33 @@ sealed class WorkspaceCard : Form
                     { windows[pair.Key]=matches[0]; closeApproved.Add(pair.Key); pending.Remove(pair.Key); }
                 }
             }
+            // Auto-approve only a unique Windows File Explorer HWND with an exact registered folder.
+            // Revalidate auto approvals on every scan: a navigated or ambiguous window is advisory only.
+            var needsDiscovery=explorerAutoApproved.Count>0||workspace.Targets.Any(t=>!closeApproved.Contains(t));
+            var folders=needsDiscovery?WorkspaceDesktop.ExplorerFolders():new Dictionary<nint,string>();
+            var candidatesForFolders=needsDiscovery?WorkspaceDesktop.Windows(desktop):new List<WorkspaceDesktop.Window>();
+            foreach(var key in explorerAutoApproved.ToArray())
+            {
+                var matches=candidatesForFolders.Where(w=>FolderMatch(key,w,folders)).Take(2).ToArray();
+                if(matches.Length!=1||!windows.TryGetValue(key,out var old)||matches[0].Handle!=old.Handle)
+                { explorerAutoApproved.Remove(key);closeApproved.Remove(key);windows.Remove(key); }
+            }
+            if(needsDiscovery)
+            {
+                var candidates=candidatesForFolders;
+                foreach(var target in workspace.Targets.Where(t=>!closeApproved.Contains(t)&&!pending.ContainsKey(t)))
+                {
+                    var matches=candidates.Where(w=>FolderMatch(target,w,folders)).Take(2).ToArray();
+                    if(matches.Length!=1||windows.Any(p=>p.Key!=target&&p.Value.Handle==matches[0].Handle))continue;
+                    windows[target]=matches[0];closeApproved.Add(target);explorerAutoApproved.Add(target);
+                }
+            }
             // Exact executable or previously saved executable+title may be discovered later or opened manually.
             // These associations are advisory only: bulk shutdown never closes them without approval.
             if (workspace.Targets.Any(t=>!windows.ContainsKey(t)&&!pending.ContainsKey(t)))
             {
-                var candidates = WorkspaceDesktop.Windows(desktop);
+                var candidates = candidatesForFolders;
                 var exe = candidates.ToDictionary(w=>w.Handle,WorkspaceDesktop.Executable);
-                var folders = WorkspaceDesktop.ExplorerFolders();
                 foreach(var target in workspace.Targets.Where(t=>!windows.ContainsKey(t)&&!pending.ContainsKey(t)))
                 {
                     var saved = workspace.Layout?.GetValueOrDefault(target);
@@ -578,19 +611,24 @@ sealed class WorkspaceCard : Form
         {
             await Task.Delay(350, token);
             if (!WorkspaceDesktop.IsCurrent(Handle)) continue;
-            var available = WorkspaceDesktop.Windows(desktop).Where(w => !before.Contains(w.Handle) && windows.Values.All(old => old.Handle != w.Handle)).ToArray();
+            var candidates = WorkspaceDesktop.Windows(desktop);
+            var available = candidates.Where(w => !before.Contains(w.Handle) && windows.Values.All(old => old.Handle != w.Handle)).ToArray();
+            var folders = WorkspaceDesktop.ExplorerFolders();
             for (int i = attempts.Count - 1; i >= 0; i--)
             {
                 var (target, pid, started) = attempts[i];
                 placements.TryGetValue(target, out var saved);
                 bool uniquePid = pid.HasValue && started != 0 && attempts.Count(a => a.Pid == pid) == 1;
-                var matches = available.Where(w => windows.Values.All(old => old.Handle != w.Handle) &&
+                var exactFolders=candidates.Where(w=>FolderMatch(target,w,folders)).Take(2).ToArray();
+                bool folderMatch=exactFolders.Length==1&&available.Any(w=>w.Handle==exactFolders[0].Handle)&&windows.Values.All(w=>w.Handle!=exactFolders[0].Handle);
+                var matches = folderMatch?exactFolders:available.Where(w => windows.Values.All(old => old.Handle != w.Handle) &&
                     (uniquePid && w.Pid == (uint)pid!.Value && w.Started == started ||
                      !string.IsNullOrEmpty(saved?.TitleHint) && !string.IsNullOrEmpty(saved.ExecutableHint) &&
                      w.Title == saved.TitleHint && StringComparer.OrdinalIgnoreCase.Equals(WorkspaceDesktop.Executable(w), saved.ExecutableHint))).Take(2).ToArray();
                 if (matches.Length != 1) continue;
                 var window = matches[0]; windows[target] = window; pending.Remove(target); attempts.RemoveAt(i);
-                if (uniquePid && window.Pid == (uint)pid!.Value && window.Started == started) closeApproved.Add(target);
+                if(folderMatch){closeApproved.Add(target);explorerAutoApproved.Add(target);}
+                else if (uniquePid && window.Pid == (uint)pid!.Value && window.Started == started) closeApproved.Add(target);
                 if (saved != null)
                 {
                     try { WorkspaceDesktop.Restore(window, desktop, saved); }
@@ -711,8 +749,8 @@ sealed class WorkspaceCard : Form
                 }
                 foreach (var (target, w) in selected)
                 {
-                    foreach(var former in windows.Where(x=>x.Key!=target && x.Value.Handle==w.Handle).Select(x=>x.Key).ToArray()) { windows.Remove(former); closeApproved.Remove(former); }
-                    windows[target] = w; closeApproved.Add(target); pending.Remove(target);
+                    foreach(var former in windows.Where(x=>x.Key!=target && x.Value.Handle==w.Handle).Select(x=>x.Key).ToArray()) { windows.Remove(former); closeApproved.Remove(former); explorerAutoApproved.Remove(former); }
+                    windows[target] = w; closeApproved.Add(target); explorerAutoApproved.Remove(target); pending.Remove(target);
                 }
                 MonitorTargets(true);
                 status.Text = save ? $"{selected.Count} 件の配置を保存しました。" : "保存済みの配置を適用しました。";
@@ -756,7 +794,7 @@ sealed class WorkspaceCard : Form
 
     async Task StopOrRestart(bool restart)
     {
-        if (!(await VirtualDesktopControl.ListAsync()).Contains(desktop)) { Workspaces.BindDesktop(workspace.Id,null); allowClose = true; Close(); return; }
+        if (!(await VirtualDesktopControl.ListAsync()).Contains(desktop)) { WorkspaceMemoWindow.Suspend(workspace.Id); Workspaces.BindDesktop(workspace.Id,null); allowClose = true; Close(); return; }
         CheckDesktop();
         if (!VirtualDesktopControl.WritesAllowed) throw new InvalidOperationException("変更操作は未許可です。");
         var bindings = Workspaces.ReadDesktops();
@@ -770,7 +808,7 @@ sealed class WorkspaceCard : Form
         bool saveOnExit = WorkspaceAppearance.Read().SaveLayoutOnExit;
         string commandNote = restart && workspace.Targets.Any(WorkspaceTargets.IsCommand) ? "\n登録コマンドも再実行します。" : "";
         string saveNote = saveOnExit ? "\n終了要求の前に承認済みウィンドウの配置を保存します。" : "";
-        if (MessageBox.Show(this, $"「{workspace.Name}」を{action}しますか？\n関連付け済みの {tracked.Length} 個のウィンドウに通常の終了を要求します。\n手動選択した窓と、新規起動を確認できた窓だけが対象です。終了時は仮想デスクトップも削除します。未関連付けのウィンドウは Windows により別のデスクトップに移されます。{saveNote}{commandNote}",
+        if (MessageBox.Show(this, $"「{workspace.Name}」を{action}しますか？\n関連付け済みの {tracked.Length} 個のウィンドウに通常の終了を要求します。\n手動選択した窓、新規起動を確認できた窓、一意に一致したエクスプローラの窓が対象です。メモは保存して閉じます。終了時は仮想デスクトップも削除します。未関連付けのウィンドウは Windows により別のデスクトップに移されます。{saveNote}{commandNote}",
             Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         CheckDesktop();
         if (saveOnExit)
@@ -782,13 +820,30 @@ sealed class WorkspaceCard : Form
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             CheckDesktop();
         }
+        MonitorTargets(true);
+        var stillApproved=windows.Where(pair=>closeApproved.Contains(pair.Key)).Select(pair=>pair.Value).ToArray();
+        tracked=tracked.Where(w=>stillApproved.Any(a=>a.Handle==w.Handle&&a.Pid==w.Pid&&a.Started==w.Started)).ToArray();
+        if(explorerAutoApproved.Count>0)
+        {
+            var folders=WorkspaceDesktop.ExplorerFolders();var candidates=WorkspaceDesktop.Windows(desktop);
+            var invalid=explorerAutoApproved.Where(key=>!windows.TryGetValue(key,out var w)||!FolderMatch(key,w,folders)||candidates.Count(c=>FolderMatch(key,c,folders))!=1).ToArray();
+            var unsafeHandles=invalid.Where(windows.ContainsKey).Select(key=>windows[key].Handle).ToHashSet();
+            tracked=tracked.Where(w=>!unsafeHandles.Contains(w.Handle)).ToArray();
+        }
+        WorkspaceMemoWindow.Checkpoint(workspace.Id);
         foreach (var w in tracked) WorkspaceDesktop.RequestClose(w, desktop);
         var timer = Stopwatch.StartNew();
         var token = lifetime.Token;
         while (tracked.Any(WorkspaceDesktop.Same) && timer.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(250, token);
         if (tracked.Any(WorkspaceDesktop.Same))
             throw new InvalidOperationException("閉じていないウィンドウがあります。アプリ側の保存確認を済ませてから、もう一度実行してください。");
-        windows.Clear(); closeApproved.Clear(); pending.Clear(); requestedCommands.Clear();
-        if (restart) await LaunchTargets(); else { await VirtualDesktopControl.RemoveAsync(desktop,origin); Workspaces.BindDesktop(workspace.Id,null); allowClose = true; Close(); }
+        windows.Clear(); closeApproved.Clear(); explorerAutoApproved.Clear(); pending.Clear(); requestedCommands.Clear();
+        WorkspaceMemoWindow.Suspend(workspace.Id);
+        if (restart) { await WorkspaceMemoWindow.Restore(workspace.Id,desktop); await LaunchTargets(); }
+        else {
+            try { await VirtualDesktopControl.RemoveAsync(desktop,origin); }
+            catch { if ((await VirtualDesktopControl.ListAsync()).Contains(desktop)) await WorkspaceMemoWindow.Restore(workspace.Id,desktop); throw; }
+            Workspaces.BindDesktop(workspace.Id,null); allowClose = true; Close();
+        }
     }
 }

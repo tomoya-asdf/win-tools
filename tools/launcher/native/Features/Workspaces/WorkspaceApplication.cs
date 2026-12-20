@@ -95,7 +95,7 @@ static class WorkspaceApplication
                 catch(Exception e){Trace.WriteLine(e.Message);if(!stop.IsCancellationRequested)await Task.Delay(100);}
             }
         });
-        owner.BeginInvoke((Action)(()=>{try{WorkspaceMemoWindow.Restore();}catch(Exception e){Trace.WriteLine(e.Message);}Dispatch(initial);}));
+        owner.BeginInvoke((Action)(()=>Dispatch(initial)));
         try{Application.Run(context);return 0;}
         finally{tray.Visible=false;stop.Cancel();WorkspaceCard.DisposeAll();server.GetAwaiter().GetResult();}
     }

@@ -57,7 +57,14 @@ static class ExplorerApplication
                 var states=windows.Select(x=>Capture(x.Key,x.Value)).ToArray();
                 string json=JsonSerializer.Serialize(states);
                 if(json!=lastJson){AtomicFile.Write(WindowsPath,json);lastJson=json;}
-                var primary=states[0];var session=new ExplorerSession(mode,primary.Bounds,primary.Maximized);
+                var primary=states[0];
+                // A secondary window can be the final window. Keep the compatibility store in sync
+                // when explicitly ending a session, independently from named saved layouts.
+                if(mode=="none"){
+                    string favoritesPath=Path.Combine(Program.UserDir,"SplitExplorerFavorites.json");
+                    new ExplorerStore(primary.Layout,ExplorerStore.Read(File.Exists(favoritesPath)?favoritesPath:null).Favorites).Save();
+                }
+                var session=new ExplorerSession(mode,primary.Bounds,primary.Maximized);
                 if(lastSession!=session){session.Save();lastSession=session;}
                 return true;
             }

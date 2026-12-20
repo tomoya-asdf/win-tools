@@ -117,11 +117,19 @@ static class WorkspaceDesktop
         else EnumWindows(Visit, 0);
         return windows;
     }
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(nint window,StringBuilder name,int length);
+    internal static bool IsFileExplorer(Window window)
+    {
+        var name=new StringBuilder(128);
+        return Same(window)&&GetClassName(window.Handle,name,name.Capacity)>0&&(name.ToString() is "CabinetWClass" or "ExploreWClass")&&
+            StringComparer.OrdinalIgnoreCase.Equals(Executable(window),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"));
+    }
     // Explorer may reuse its process and HWND; only an unambiguous current folder is a candidate.
     internal static Dictionary<nint,string> ExplorerFolders()
     {
         var result = new Dictionary<nint,string>();
         var ambiguous = new HashSet<nint>();
+        var seen = new HashSet<nint>();
         object? shell = null, collection = null;
         try
         {
@@ -137,9 +145,11 @@ static class WorkspaceDesktop
                     if(window==null) continue;
                     dynamic w = window;
                     nint hwnd = (nint)Convert.ToInt64(w.HWND);
+                    if(hwnd==0)continue;
+                    // Count every enumerated tab, including virtual locations without a file URL.
+                    if(!seen.Add(hwnd)) { ambiguous.Add(hwnd); continue; }
                     string url = w.LocationURL;
-                    if(hwnd==0 || !Uri.TryCreate(url,UriKind.Absolute,out var uri) || !uri.IsFile) continue;
-                    if(result.ContainsKey(hwnd)) { ambiguous.Add(hwnd); continue; }
+                    if(!Uri.TryCreate(url,UriKind.Absolute,out var uri) || !uri.IsFile) continue;
                     result[hwnd] = uri.LocalPath;
                 }
                 catch(Exception e) when(e is COMException or InvalidCastException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }

@@ -11,6 +11,37 @@ public interface IWinToolsExplorerBrowserEvents
     [PreserveSig] int OnNavigationFailed(nint pidl);
 }
 
+// ExplorerBrowser asks its site for the standard shell pane visibility service.
+[ComVisible(true),Guid("6D5140C1-7436-11CE-8034-00AA006009FA"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IWinToolsShellServiceProvider
+{
+    [PreserveSig] int QueryService(ref Guid service,ref Guid iid,out nint result);
+}
+[ComVisible(true),Guid("E07010EC-BC17-44C0-97B0-46C7C95B9EDC"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IWinToolsExplorerPaneVisibility
+{
+    [PreserveSig] int GetPaneState(ref Guid pane,out uint state);
+}
+[ComVisible(true),ClassInterface(ClassInterfaceType.None)]
+sealed class ExplorerPaneSite : IWinToolsShellServiceProvider,IWinToolsExplorerPaneVisibility
+{
+    static readonly Guid Visibility=typeof(IWinToolsExplorerPaneVisibility).GUID;
+    static readonly Guid Navigation=new("CB316B22-25F7-42B8-8A09-540D23A43C2F");
+    public int QueryService(ref Guid service,ref Guid iid,out nint result)
+    {
+        result=0;
+        if(service!=Visibility)return unchecked((int)0x80004002); // E_NOINTERFACE
+        nint unknown=Marshal.GetIUnknownForObject(this);
+        try{return Marshal.QueryInterface(unknown,ref iid,out result);}
+        finally{Marshal.Release(unknown);}
+    }
+    public int GetPaneState(ref Guid pane,out uint state)
+    {
+        // EPS_FORCE | EPS_DEFAULT_ON/OFF: show the real Shell navigation tree only.
+        state=0x20000u|(pane==Navigation?1u:2u);return 0;
+    }
+}
+
 // The actual Windows Shell folder view, hosted through Microsoft's ExplorerBrowser API.
 // Each view keeps the Shell context menus, drag/drop, icons, columns and file operations.
 sealed class ShellExplorerView : Panel, IMessageFilter
@@ -20,6 +51,12 @@ sealed class ShellExplorerView : Panel, IMessageFilter
     [StructLayout(LayoutKind.Sequential)] struct NativeMessage
     {
         public nint Window; public uint Message; public nint WParam,LParam; public uint Time; public int X,Y; public uint Private;
+    }
+    [ComImport,Guid("FC4801A3-2BA9-11CF-A229-00AA003D7352"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IObjectWithSite
+    {
+        [PreserveSig] int SetSite([MarshalAs(UnmanagedType.IUnknown)] object? site);
+        [PreserveSig] int GetSite(ref Guid iid,out nint site);
     }
     [ComImport,Guid("DFD3B6B5-C10C-4BE9-85F6-A66969F402F6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IExplorerBrowser
@@ -100,6 +137,7 @@ sealed class ShellExplorerView : Panel, IMessageFilter
     readonly bool showTree;
     IExplorerBrowser? browser;
     BrowserEvents? events;
+    ExplorerPaneSite? paneSite;
     uint cookie;
     bool initialized, filtering, destroying, navigationPending, restoreMode=true;
     string? pendingSearch;
@@ -126,6 +164,12 @@ sealed class ShellExplorerView : Panel, IMessageFilter
         try
         {
             browser=(IExplorerBrowser)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("71F96385-DDD6-48D3-A0C1-AE06E8B055FB"),true)!)!;
+            if(showTree&&browser is IObjectWithSite site)
+            {
+                paneSite=new ExplorerPaneSite();
+                int hr=site.SetSite(paneSite);
+                if(hr<0){System.Diagnostics.Trace.WriteLine($"Explorer pane site: 0x{hr:X8}");paneSite=null;}
+            }
             var bounds=BoundsRect();var settings=new FolderSettings{ViewMode=mode,Flags=0};
             Marshal.ThrowExceptionForHR(browser.Initialize(Handle,ref bounds,ref settings));initialized=true;
             Marshal.ThrowExceptionForHR(browser.SetPropertyBag(bag));
@@ -226,6 +270,8 @@ sealed class ShellExplorerView : Panel, IMessageFilter
         {
             if(cookie!=0)browser.Unadvise(cookie);
             if(initialized)browser.Destroy();
+            if(paneSite!=null&&browser is IObjectWithSite site)site.SetSite(null);
+            paneSite=null;
             Marshal.ReleaseComObject(browser);browser=null;
         }
         cookie=0;initialized=false;events=null;destroying=false;restoreMode=true;navigationPending=false;

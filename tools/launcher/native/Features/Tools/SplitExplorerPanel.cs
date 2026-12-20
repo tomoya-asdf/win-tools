@@ -58,7 +58,7 @@ sealed class SplitExplorerPanel : UserControl
     readonly Panel host=new(){Dock=DockStyle.Fill,AutoScroll=true};
     readonly Panel canvas=new(){Location=Point.Empty};
     readonly NumericUpDown count=new(){Minimum=1,Maximum=9,Width=80},columns=new(){Minimum=1,Maximum=4,Width=80};
-    readonly CheckBox tree=new(){Text="ナビゲーション",AutoSize=true};
+    readonly CheckBox tree=new(){Text="サイドバー",AutoSize=true};
     readonly ComboBox favorites=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=165};
     readonly Label status=new(){AutoSize=true};
     readonly List<ExplorerPane> panes=[];
@@ -109,6 +109,13 @@ sealed class SplitExplorerPanel : UserControl
         host.Layout+=(_,_)=>FitCanvas();
         grid.Controls.Add(bar,0,0);grid.Controls.Add(host,0,1);grid.Controls.Add(status,0,2);Controls.Add(grid);
         RefreshFavorites(null);pendingLayout=store.Last;
+        tree.CheckedChanged+=(_,_)=>{
+            if(rebuilding||disposed||panes.Count==0)return;
+            // Toggle immediately, independently of the pending pane/column inputs.
+            var requestedCount=count.Value;var requestedColumns=columns.Value;
+            Guard(()=>ApplyLayout(Snapshot() with {NavigationTree=tree.Checked}));
+            count.Value=requestedCount;columns.Value=requestedColumns;
+        };
         HandleCreated+=(_,_)=>{if(pendingLayout!=null){var layout=pendingLayout;pendingLayout=null;ApplyLayout(layout);}saveTimer.Start();};
         HandleDestroyed+=(_,_)=>{if(!disposed)saveTimer.Stop();};
         saveTimer.Tick+=(_,_)=>{if(sharedFavorites){var info=new FileInfo(FavoritesPath);if(info.Exists&&(info.LastWriteTimeUtc!=favoriteStamp||info.Length!=favoriteLength)){favoriteStamp=info.LastWriteTimeUtc;favoriteLength=info.Length;var next=ExplorerStore.Read(FavoritesPath).Favorites;if(JsonSerializer.Serialize(next)!=JsonSerializer.Serialize(saved)){string? selected=favorites.SelectedItem as string;saved=next.ToList();RefreshFavorites(selected);}}}if(!externalSession)Persist();};
@@ -116,7 +123,7 @@ sealed class SplitExplorerPanel : UserControl
     void Guard(Action action){try{action();}catch(Exception e){status.Text=e.Message;}}
     ExplorerPaneState[] ResizePanes(int number)=>panes.Select(p=>p.Snapshot()).Take(number)
         .Concat(Enumerable.Range(0,Math.Max(0,number-panes.Count)).Select(_=>ExplorerLayout.NewPane())).ToArray();
-    internal ExplorerLayout CurrentLayout()=>Snapshot();
+    internal ExplorerLayout CurrentLayout()=>pendingLayout??(panes.Count==0?ExplorerStore.Read(storePath).Last:Snapshot());
     ExplorerLayout Snapshot()=>new(layoutColumns,panes.Select(p=>p.Snapshot()).ToArray(),active,new(ratios),layoutTree);
     Size MinimumPaneSize()
     {
@@ -230,9 +237,9 @@ sealed class SplitExplorerPanel : UserControl
     }
     void RefreshFavorites(string? name)
     {
-        favorites.Items.Clear();favorites.Items.AddRange(saved.Select(x=>x.Name).Cast<object>().ToArray());
+        favorites.Items.Clear();favorites.Items.Add("");favorites.Items.AddRange(saved.Select(x=>x.Name).Cast<object>().ToArray());
         FitFavoriteWidth();
-        int index=saved.FindIndex(x=>x.Name==name);favorites.SelectedIndex=index>=0?index:saved.Count>0?0:-1;
+        int index=saved.FindIndex(x=>x.Name==name);favorites.SelectedIndex=index>=0?index+1:0;
     }
     void FitFavoriteWidth()
     {
@@ -255,10 +262,18 @@ sealed class SplitExplorerPanel : UserControl
         var entry=new ExplorerSavedLayout(title,Snapshot());if(old>=0)saved[old]=entry;else saved.Add(entry);
         if(sharedFavorites)new ExplorerStore(Snapshot(),saved.ToArray()).Save(FavoritesPath);RefreshFavorites(title);Persist();status.Text="状態を登録しました。";
     }
-    void LoadFavorite(){if(favorites.SelectedIndex>=0)ApplyLayout(saved[favorites.SelectedIndex].Layout);}
+    void LoadFavorite()
+    {
+        if(favorites.SelectedIndex<=0)return;
+        string name=(string)favorites.SelectedItem!;
+        if(sharedFavorites)saved=ExplorerStore.Read(FavoritesPath).Favorites.ToList();
+        var entry=saved.FirstOrDefault(x=>x.Name==name);
+        if(entry==null){RefreshFavorites(null);status.Text="登録した配置が見つかりません。";return;}
+        ApplyLayout(entry.Layout);RefreshFavorites(null);status.Text="呼び出し: "+name;
+    }
     void DeleteFavorite()
     {
-        if(favorites.SelectedIndex<0)return;
+        if(favorites.SelectedIndex<=0)return;
         if(MessageBox.Show(FindForm(),"選択した登録状態を削除しますか？","状態の削除",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
         string? selected=favorites.SelectedItem as string;
         if(sharedFavorites)saved=ExplorerStore.Read(FavoritesPath).Favorites.ToList();
