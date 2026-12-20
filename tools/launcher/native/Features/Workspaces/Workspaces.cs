@@ -19,7 +19,11 @@ static class Workspaces
     internal static List<Workspace> Read() => File.Exists(Store)
         ? JsonSerializer.Deserialize<List<Workspace>>(File.ReadAllText(Store), Program.Json) ?? []
         : [];
-    internal static void SaveAll(List<Workspace> items) => NativeSettings.Atomic(Store, JsonSerializer.Serialize(items));
+    internal static void SaveAll(List<Workspace> items)
+    {
+        var current=Read().ToDictionary(x=>x.Id);
+        NativeSettings.Atomic(Store,JsonSerializer.Serialize(items.Select(x=>current.TryGetValue(x.Id,out var old)?x with {Memo=old.Memo}:x)));
+    }
     // Update only captured targets; a missing or failed window must not erase an earlier placement.
     internal static Workspace MergeLayout(Workspace current, IReadOnlyDictionary<string, WorkspaceDesktop.Placement> captured)
     {
@@ -66,46 +70,17 @@ static class Workspaces
         if (failures.Count > 0) MessageBox.Show(owner, $"起動要求: {launched}/{workspace.Targets.Length} 件\n" + string.Join("\n", failures), "制限モードの起動結果", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         return launched > 0 ? "Launched" : "Failed";
     }
-    const int MemoLimit = 8192;
     internal static bool EditMemo(Form owner, Guid id)
     {
-        var initial = Read().Find(item => item.Id == id) ?? throw new InvalidOperationException("ワークスペースが見つかりません。");
-        using var dialog = new Form { Text = $"ワークスペースのメモ: {initial.Name}", Font = owner.Font,
-            StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(640, 380), MinimumSize = new Size(360, 240) };
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(12) };
-        grid.RowStyles.Add(new(SizeType.AutoSize));
-        grid.RowStyles.Add(new(SizeType.Percent, 100));
-        grid.RowStyles.Add(new(SizeType.AutoSize));
-        var input = new TextBox { Dock = DockStyle.Fill, Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical,
-            MaxLength = MemoLimit, Text = initial.Memo ?? "", AccessibleName = "ワークスペースのメモ" };
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-        actions.Controls.Add(Launcher.Button("保存", () =>
-        {
-            try
-            {
-                var memo = input.TextLength == 0 ? null : input.Text;
-                if (memo?.Length > MemoLimit) throw new ArgumentException($"メモは最大 {MemoLimit:N0} 文字です。");
-                var all = Read();
-                int index = all.FindIndex(item => item.Id == id);
-                if (index < 0 || all[index].Memo != initial.Memo)
-                    throw new InvalidOperationException("メモまたは登録が変更されました。この画面を開き直してください。");
-                if (all[index].Memo != memo)
-                {
-                    all[index] = all[index] with { Memo = memo };
-                    SaveAll(all);
-                }
-                dialog.DialogResult = DialogResult.OK;
-            }
-            catch (Exception e) { MessageBox.Show(dialog, e.Message, dialog.Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-        }));
-        var cancel = Launcher.Button("キャンセル", () => dialog.DialogResult = DialogResult.Cancel);
-        actions.Controls.Add(cancel); dialog.CancelButton = cancel;
-        var notice = NativeUi.Description("メモは平文で保存されます。パスワードなどは入力しないでください。");
-        grid.ClientSizeChanged += (_, _) => notice.MaximumSize = new Size(Math.Max(100, grid.ClientSize.Width - grid.Padding.Horizontal - notice.Margin.Horizontal), 0);
-        grid.Controls.Add(notice, 0, 0);
-        grid.Controls.Add(input, 0, 1); grid.Controls.Add(actions, 0, 2); dialog.Controls.Add(grid);
-        NativeUi.Apply(dialog, new Palette().Dark); NativeUi.FitToScreen(dialog, owner);
-        return dialog.ShowDialog(owner) == DialogResult.OK;
+        WorkspaceMemoWindow.Open(id);
+        return true;
+    }
+    internal static void SaveMemo(Guid id,string text)
+    {
+        var items=Read();int i=items.FindIndex(x=>x.Id==id);
+        if(i<0)throw new InvalidOperationException("ワークスペースが削除されました。");
+        items[i]=items[i] with {Memo=text};
+        NativeSettings.Atomic(Store,JsonSerializer.Serialize(items));
     }
 
     internal static async Task Manage(Launcher owner)
@@ -185,7 +160,7 @@ static class Workspaces
         });
         memoButton = ActionButton("メモ", () =>
         {
-            if (editing is Guid id && EditMemo(dialog, id)) status.Text = "メモを保存しました。";
+            if (editing is Guid id && EditMemo(dialog, id)) status.Text = "メモを開きました（自動保存）。";
         });
         selectionActions.Controls.Add(memoButton);
         list.SelectedIndexChanged += (_, _) => { if (!refreshing) Edit(list.SelectedItem as Workspace); };

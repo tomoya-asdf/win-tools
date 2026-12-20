@@ -12,17 +12,20 @@ try {
   # Old plaintext cache is derived data and must not survive upgrade.
   Set-Content -LiteralPath (Join-Path $base 'index.db') -Value 'legacy plaintext cache'
   & $Engine scan --base $base; if($LASTEXITCODE){throw 'scan failed'}
-  $encrypted=Join-Path $base 'index.encrypted.db'
+  $encrypted=Join-Path $base 'files.v2.encrypted.db'
+  $grepEncrypted=Join-Path $base 'grep.v2.encrypted.db'
   $key=Join-Path $base 'index.key.dpapi'
-  if((Test-Path (Join-Path $base 'index.db')) -or -not (Test-Path $encrypted) -or -not (Test-Path $key)){throw 'encrypted migration failed'}
+  if((Test-Path (Join-Path $base 'index.db')) -or -not (Test-Path $encrypted) -or -not (Test-Path $grepEncrypted) -or -not (Test-Path $key)){throw 'encrypted migration failed'}
   $bytes=[IO.File]::ReadAllBytes($encrypted)
   if([Text.Encoding]::ASCII.GetString($bytes,0,15) -eq 'SQLite format 3'){throw 'plaintext sqlite header'}
   if([Text.Encoding]::UTF8.GetString($bytes).Contains('ECU-a.txt')){throw 'plaintext indexed path'}
 
   $progressPath=Join-Path $base 'ScanProgress.json'
   $progress=Get-Content -LiteralPath $progressPath -Raw | ConvertFrom-Json
-  $entry=$progress.Roots[0]
-  if(-not $progress.Finished -or $entry.State -ne 'Ready' -or $entry.Processed -ne 2 -or $entry.Committed -ne 2 -or $entry.Eligible -ne 2 -or $entry.GrepReady -ne 2 -or $entry.GrepFailed -ne 0 -or -not $entry.Files -or -not $entry.Grep){throw 'initial progress failed'}
+  $entry=$progress.Roots[0]; $grepEntry=$progress.Roots[1]
+  if(-not $progress.Finished -or $progress.Roots.Count -ne 2 -or $entry.State -ne 'Ready' -or $entry.Processed -ne 2 -or $entry.Committed -ne 2 -or -not $entry.Files -or $entry.Grep -or $grepEntry.State -ne 'Ready' -or $grepEntry.Eligible -ne 2 -or $grepEntry.GrepReady -ne 2 -or $grepEntry.GrepFailed -ne 0 -or $grepEntry.Files -or -not $grepEntry.Grep){throw 'initial split progress failed'}
+  $grepBytes=[IO.File]::ReadAllBytes($grepEncrypted)
+  if([Text.Encoding]::ASCII.GetString($grepBytes,0,15) -eq 'SQLite format 3' -or [Text.Encoding]::UTF8.GetString($grepBytes).Contains('ECU torque')){throw 'plaintext grep cache'}
   function Query($q) {
     $q | ConvertTo-Json | Set-Content (Join-Path $root 'request.json') -Encoding utf8
     & $Engine query --base $base --request (Join-Path $root 'request.json') --output (Join-Path $root 'result.json')
@@ -44,6 +47,8 @@ try {
   $r=Query @{mode='grep';query='torque';minBytes=999999}; if($r.rows.Count -ne 0){throw 'size filter failed'}
   Remove-Item (Join-Path $src 'ECU-a.txt'); & $Engine scan --base $base; if($LASTEXITCODE){throw 'rescan failed'}
   $r=Query @{mode='grep';query='torque'}; if($r.rows.Count -ne 0){throw 'delete failed'}
+  & $Engine optimize --base $base; if($LASTEXITCODE){throw 'optimize failed'}
+  $r=Query @{mode='grep';query='brake'}; if($r.rows.Count -ne 1){throw 'optimize changed results'}
   & $Engine purge --base $base; if($LASTEXITCODE){throw 'purge failed'}
   if(Test-Path -LiteralPath $progressPath){throw 'progress purge failed'}
   $r=Query @{mode='files';query='ECU'}; if($r.rows.Count -ne 0){throw 'purge failed'}

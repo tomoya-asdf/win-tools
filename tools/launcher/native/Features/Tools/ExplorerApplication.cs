@@ -68,7 +68,23 @@ static class ExplorerApplication
             try { File.Delete(ThemePath); selection = null; ApplyTheme(); }
             catch (Exception e) { MessageBox.Show(form, e.Message, form.Text); }
         }
-        panel = new SplitExplorerPanel(EditTheme, FollowTheme);
+        using var context=new ApplicationContext();
+        var windows=new HashSet<Form>();
+        void Track(Form window){windows.Add(window);window.FormClosed+=(_,_)=>{windows.Remove(window);if(windows.Count==0)context.ExitThread();};}
+        void OpenAdditional(ExplorerLayout layout)
+        {
+            var path=Path.Combine(Program.UserDir,"ExplorerWindows",Guid.NewGuid().ToString("N")+".json");
+            new ExplorerStore(layout,ExplorerStore.Read().Favorites).Save(path);
+            var extra=new Form {Text="分割エクスプローラ",Font=font,Icon=Program.AppIcon.Value,ClientSize=new Size(1280,820),MinimumSize=new Size(640,440),StartPosition=FormStartPosition.CenterScreen};
+            SplitExplorerPanel? extraPanel=null;
+            void RefreshExtra(){NativeUi.Apply(extra,NativeUi.ActiveTheme??palette.Colors);extraPanel?.RefreshTheme();}
+            extraPanel=new SplitExplorerPanel(()=>{if(ThemeEditor.Edit(extra,selection??palette.Theme,Palette.SystemDark) is { } next){AtomicFile.Write(ThemePath,JsonSerializer.Serialize(next));selection=next;NativeUi.ActiveTheme=next.Resolve(Palette.SystemDark);RefreshExtra();}},()=>{File.Delete(ThemePath);selection=null;NativeUi.ActiveTheme=palette.Theme.Resolve(Palette.SystemDark);RefreshExtra();},path,()=>OpenAdditional(extraPanel!.CurrentLayout()));
+            extra.Controls.Add(extraPanel);RefreshExtra();NativeUi.FitToScreen(extra);NativeUi.RememberWindow(extra,"SplitExplorer.Secondary");Track(extra);
+            extra.FormClosed+=(_,_)=>{extra.Dispose();try{File.Delete(path);}catch(IOException){}catch(UnauthorizedAccessException){}};
+            extra.Show();
+        }
+        Track(form);
+        panel = new SplitExplorerPanel(EditTheme, FollowTheme, newWindow: () => OpenAdditional(panel!.CurrentLayout()));
         form.Controls.Add(panel);
         ApplyTheme();
         var previous = ExplorerSession.Read();
@@ -91,8 +107,9 @@ static class ExplorerApplication
         timer.Tick += (_, _) =>
         {
             if (!wake.WaitOne(0)) return;
-            if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
-            form.Activate();
+            var target=windows.FirstOrDefault(w=>!w.IsDisposed);if(target==null)return;
+            if (target.WindowState == FormWindowState.Minimized) target.WindowState = FormWindowState.Normal;
+            target.Activate();
         };
         using var geometry = new System.Windows.Forms.Timer { Interval = 500 };
         geometry.Tick += (_, _) => { geometry.Stop(); Save("window"); };
@@ -105,8 +122,10 @@ static class ExplorerApplication
         };
         form.Resize += (_, _) => QueueSave();
         form.Move += (_, _) => QueueSave();
-        form.FormClosed += (_, _) => { timer.Stop(); geometry.Stop(); Save("none"); };
-        Application.Run(form);
+        form.FormClosed += (_, _) => { geometry.Stop(); Save("none"); };
+        form.Show();
+        Application.Run(context);
+        timer.Stop();
         return 0;
     }
 }

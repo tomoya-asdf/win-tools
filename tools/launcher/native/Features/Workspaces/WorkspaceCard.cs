@@ -158,7 +158,7 @@ sealed class WorkspaceCard : Form
         workspaceActions.Controls.AddRange([
             NativeUi.MenuButton("ワークスペース",
             Launcher.Button("登録項目を編集", () => _ = Perform(() => { EditTargets(); return Task.CompletedTask; }, requiresDesktop: false)),
-            Launcher.Button("メモ", () => _ = Perform(() => { status.Text = Workspaces.EditMemo(this, workspace.Id) ? "メモを保存しました。" : "メモは変更していません。"; return Task.CompletedTask; }, requiresDesktop: false)),
+            Launcher.Button("メモ", () => _ = Perform(() => { status.Text = Workspaces.EditMemo(this, workspace.Id) ? "メモを開きました（自動保存）。" : "メモは開いていません。"; return Task.CompletedTask; }, requiresDesktop: false)),
             Launcher.Button("表示設定", () => _ = Perform(() => { WorkspaceAppearance.Edit(this, () => { foreach(var card in Active.Values.ToArray()) card.ApplyAppearance(); owner.NotifyWorkspaceOpacityChanged(); }); return Task.CompletedTask; }, requiresDesktop: false))),
             NativeUi.MenuButton("配置",
             Launcher.Button("配置保存", () => _ = Perform(() => { SaveApprovedLayout(); return Task.CompletedTask; })),

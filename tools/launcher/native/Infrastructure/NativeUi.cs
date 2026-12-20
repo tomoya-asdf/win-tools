@@ -52,6 +52,24 @@ static class NativeUi
             form.Location = new Point(anchor.Left + (anchor.Width-form.Width)/2, anchor.Top+(anchor.Height-form.Height)/2);
             KeepInArea(form,area);
         }
+        RememberWindow(form);
+    }
+
+    sealed record ToolGeometry(Rectangle Bounds,bool Maximized);
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Form,object> Remembered=new();
+    internal static void RememberWindow(Form form,string? key=null)
+    {
+        if(!form.TopLevel || (key==null && (form.Text is "Win Tools" or "分割エクスプローラ" or "ワークスペースのメモ")) || Remembered.TryGetValue(form,out _))return;
+        Remembered.Add(form,new object());
+        string id=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key??form.Text)));
+        string path=Path.Combine(Program.UserDir,"ToolWindowStates",id+".json");
+        bool ready=false;
+        var timer=new System.Windows.Forms.Timer{Interval=500};
+        void Save(){if(!ready||form.WindowState==FormWindowState.Minimized)return;try{Directory.CreateDirectory(Path.GetDirectoryName(path)!);AtomicFile.Write(path,System.Text.Json.JsonSerializer.Serialize(new ToolGeometry(form.WindowState==FormWindowState.Normal?form.Bounds:form.RestoreBounds,form.WindowState==FormWindowState.Maximized)));}catch(Exception e) when(e is IOException or UnauthorizedAccessException){System.Diagnostics.Trace.WriteLine(e.Message);}}
+        form.Shown+=(_,_)=>{try{if(File.Exists(path)&&System.Text.Json.JsonSerializer.Deserialize<ToolGeometry>(File.ReadAllText(path)) is {Bounds:{Width:>=100,Height:>=100}} state){form.StartPosition=FormStartPosition.Manual;form.Bounds=state.Bounds;KeepInArea(form,Screen.FromRectangle(state.Bounds).WorkingArea);if(state.Maximized&&form.MaximizeBox)form.WindowState=FormWindowState.Maximized;}}catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException){System.Diagnostics.Trace.WriteLine(e.Message);}ready=true;};
+        void Queue(){if(!ready)return;timer.Stop();timer.Start();}
+        timer.Tick+=(_,_)=>{timer.Stop();Save();};form.Move+=(_,_)=>Queue();form.Resize+=(_,_)=>Queue();
+        form.FormClosing+=(_,_)=>Save();form.Disposed+=(_,_)=>timer.Dispose();
     }
 
     internal static void FitToArea(Form form, Rectangle area)

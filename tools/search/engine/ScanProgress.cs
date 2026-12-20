@@ -27,13 +27,13 @@ sealed class ScanProgress
     static long ProcessStartTicks() { using var process = Process.GetCurrentProcess(); return process.StartTime.ToUniversalTime().Ticks; }
     readonly string started = DateTimeOffset.UtcNow.ToString("O");
     readonly RootProgress[] roots;
-    public ScanProgress(string directory, string[] all, string[] files, string[] grep)
+    public ScanProgress(string directory, string[] files, string[] grep)
     {
         path = Path.Combine(directory, FileName);
-        roots = all.Select(r => new RootProgress(r, files.Contains(r, StringComparer.OrdinalIgnoreCase), grep.Contains(r, StringComparer.OrdinalIgnoreCase))).ToArray();
+        roots = files.Select(r => new RootProgress(r,true,false)).Concat(grep.Select(r=>new RootProgress(r,false,true))).ToArray();
         Publish(true);
     }
-    public RootProgress For(string root) => roots.First(r => StringComparer.OrdinalIgnoreCase.Equals(r.Root, root));
+    public RootProgress For(string root,bool grep) => roots.First(r => r.Grep==grep && StringComparer.OrdinalIgnoreCase.Equals(r.Root, root));
     public void Publish(bool force = false, bool finished = false)
     {
         if (!force && throttle.ElapsedMilliseconds < 750) return;

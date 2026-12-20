@@ -136,6 +136,7 @@ sealed class ShellExplorerView : Panel, IMessageFilter
         }
         catch(Exception e){ReleaseBrowser();Report(e.Message);}
     }
+    internal bool IsNavigating=>navigationPending;
     internal void Navigate(string path)
     {
         path=path.Trim().Trim('"');

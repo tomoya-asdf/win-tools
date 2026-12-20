@@ -63,11 +63,18 @@ sealed class IndexProgressPanel : TableLayoutPanel
                 files = Paths("fileRoots"); grep = Paths("grepRoots"); consent = cfg.TryGetProperty("allowContentCache", out var c) && c.GetBoolean();
             }
             if (!consent) grep = [];
-            var roots = mode == "files" ? files : mode == "grep" ? grep : files.Concat(grep).Distinct(CI).ToArray();
+            var roots = (mode=="grep" ? Array.Empty<string>() : files).Select(path=>(Path:path,Files:true,Grep:false))
+                .Concat((mode=="files" ? Array.Empty<string>() : grep).Select(path=>(Path:path,Files:false,Grep:true))).ToArray();
+            string SizeText(string name)
+            {
+                long Size(string suffix) { var info=new FileInfo(Path.Combine(Data,name+suffix)); return info.Exists?info.Length:0; }
+                return $"DB {Size("")/1048576d:N1} MiB / WAL {Size("-wal")/1048576d:N1} MiB / SHM {Size("-shm")/1048576d:N1} MiB";
+            }
+            string capacity="ファイル: "+SizeText("files.v2.encrypted.db")+"\r\nGrep: "+SizeText("grep.v2.encrypted.db");
             if (roots.Length == 0)
             {
                 string message = mode == "grep" && !consent ? "Grep：本文キャッシュが無効です" : "インデックス：検索元が未登録です";
-                return new(message, message + "。設定タブの「検索元・設定」を確認してください。");
+                return new(message+"\r\n"+capacity, capacity+"\r\n"+message + "。設定タブの「検索元・設定」を確認してください。");
             }
             Snapshot? snap = null;
             if (File.Exists(progress))
@@ -83,16 +90,15 @@ sealed class IndexProgressPanel : TableLayoutPanel
             bool pending = File.Exists(Path.Combine(Data, "refresh.request"));
             int ready = 0, failed = 0, waiting = 0, scanning = 0; long processed = 0, committed = 0, eligible = 0, extracted = 0, errors = 0;
             var detail = new List<string>();
-            foreach (var path in roots)
+            foreach (var (path,f,g) in roots)
             {
-                bool f = mode != "grep" && files.Contains(path, CI), g = mode != "files" && grep.Contains(path, CI);
                 var r = snap?.Roots.FirstOrDefault(x => CI.Equals(x.RootPath, path) && (!f || x.Files) && (!g || x.Grep));
                 string kind = f && g ? "ファイル / Grep" : f ? "ファイル" : "Grep";
                 if (r == null) { waiting++; detail.Add($"[{kind}] {path}\r\n未計測・更新待ち"); continue; }
                 string state;
                 switch (r.State)
                 {
-                    case "Ready": ready++; state = r.Method switch { "NTFS/USN" => "NTFS/USN 差分更新完了", "NTFS/USN baseline" => "走査・USN 更新位置保存完了", _ => "走査完了" }; break;
+                    case "Ready": ready++; state = r.Method switch { "NTFS/USN" => "NTFS/USN 差分更新完了", "NTFS/MFT+USN baseline" => "MFTディレクトリID・USN更新位置保存完了", "NTFS/USN baseline" => "走査・USN 更新位置保存完了", _ => "走査完了" }; break;
                     case "Incomplete": failed++; state = "未完了（エラー）"; break;
                     case "Scanning" when active: scanning++; state = "走査中"; break;
                     case "Waiting" when active: waiting++; state = "順番待ち"; break;
@@ -111,7 +117,7 @@ sealed class IndexProgressPanel : TableLayoutPanel
             if (snap != null) headline += $"（{snap.Updated.ToLocalTime():HH:mm:ss}）";
             string updated = snap == null ? "進捗記録なし（今すぐ更新を実行してください）" : $"最終記録：{snap.Updated.ToLocalTime():yyyy-MM-dd HH:mm:ss}";
             string notes = "件数は今回の走査分です。処理件数はファイル・フォルダを含み、DB反映はコミット済みの件数です。\r\n全件数は走査終了まで不明です。本文対象は発見済みの対応ファイルのみ、抽出済は再利用・空文書・文字数上限到達を含みます。未コミット分は中断時に取り消されることがあります。\r\n設定変更後は「今すぐ更新」で最新の条件を反映してください。自動更新を使用していない場合、更新要求が残ったら再度実行してください。";
-            return new(headline + "\r\n" + numbers, headline + "\r\n" + numbers + "\r\n" + updated + "\r\n\r\n" + string.Join("\r\n\r\n", detail) + "\r\n\r\n" + notes);
+            return new(headline + "\r\n" + numbers + "\r\n" + capacity, headline + "\r\n" + numbers + "\r\n" + capacity + "\r\n" + updated + "\r\n\r\n" + string.Join("\r\n\r\n", detail) + "\r\n\r\n" + notes);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException or ArgumentException or FormatException or NotSupportedException)
         { return new("インデックス：状態を取得できません（再試行中）", "状態取得エラー：" + e.Message); }

@@ -5,7 +5,9 @@ using System.Security.Cryptography;
 // Never create a replacement key for an existing index: fail closed instead.
 static class IndexStorage
 {
-    internal const string Database = "index.encrypted.db";
+    internal const string Database = "files.v2.encrypted.db";
+    internal const string GrepDatabase = "grep.v2.encrypted.db";
+    internal const string PreviousDatabase = "index.encrypted.db";
     const string KeyFile = "index.key.dpapi";
     static readonly byte[] Entropy = "WinTools.Search.Index.v1"u8.ToArray();
     static string Password(string directory)
@@ -13,7 +15,7 @@ static class IndexStorage
         var path = Path.Combine(directory, KeyFile);
         if (!File.Exists(path))
         {
-            if (File.Exists(Path.Combine(directory,Database)))
+            if (new[]{Database,GrepDatabase,PreviousDatabase}.Any(name => File.Exists(Path.Combine(directory,name))))
                 throw new InvalidDataException("Encrypted index key is missing. Stop Win Tools and remove the cache to rebuild it.");
             byte[] random = RandomNumberGenerator.GetBytes(32);
             var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -33,10 +35,10 @@ static class IndexStorage
         }
         finally { CryptographicOperations.ZeroMemory(key); }
     }
-    internal static SqliteConnection Connect(string directory, bool readOnly)
+    internal static SqliteConnection Connect(string directory, bool readOnly, bool grep = false)
     {
         var db = new SqliteConnection(new SqliteConnectionStringBuilder {
-            DataSource=Path.Combine(directory,Database), Password=Password(directory),
+            DataSource=Path.Combine(directory,grep ? GrepDatabase : Database), Password=Password(directory),
             Mode=readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate,
             DefaultTimeout=readOnly ? 5 : 15, Pooling=false
         }.ToString());
@@ -58,14 +60,15 @@ static class IndexStorage
     internal static void RemoveLegacy(string directory)
     {
         foreach (var suffix in new[]{"-wal","-shm","-journal",""})
-            File.Delete(Path.Combine(directory,"index.db"+suffix));
+            foreach(var name in new[]{"index.db",PreviousDatabase}) File.Delete(Path.Combine(directory,name+suffix));
     }
     internal static long Bytes(string directory)
     {
         long total=0;
+        foreach(var name in new[]{Database,GrepDatabase})
         foreach(var suffix in new[]{"","-wal","-shm","-journal"})
         {
-            var info=new FileInfo(Path.Combine(directory,Database+suffix));
+            var info=new FileInfo(Path.Combine(directory,name+suffix));
             if(info.Exists) total+=info.Length;
         }
         return total;

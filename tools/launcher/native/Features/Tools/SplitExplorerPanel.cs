@@ -64,6 +64,8 @@ sealed class SplitExplorerPanel : UserControl
     readonly List<ExplorerPane> panes=[];
     readonly Dictionary<string,double> ratios=[];
     readonly string? storePath;
+    readonly bool sharedFavorites;
+    static string FavoritesPath=>Path.Combine(Program.UserDir,"SplitExplorerFavorites.json");
     readonly System.Windows.Forms.Timer saveTimer=new(){Interval=1000};
     List<ExplorerSavedLayout> saved;
     int active,layoutColumns;
@@ -72,10 +74,11 @@ sealed class SplitExplorerPanel : UserControl
     ExplorerLayout? pendingLayout;
 
     bool Dark => NativeUi.ActiveTheme?.Dark ?? false;
-    internal SplitExplorerPanel(Action editTheme, Action followLauncherTheme, string? storePath=null)
+    internal SplitExplorerPanel(Action editTheme, Action followLauncherTheme, string? storePath=null, Action? newWindow=null)
     {
-        Dock=DockStyle.Fill;this.storePath=storePath;
+        Dock=DockStyle.Fill;this.storePath=storePath;sharedFavorites=newWindow!=null;
         var store=ExplorerStore.Read(storePath);saved=store.Favorites.ToList();
+        if(sharedFavorites){if(!File.Exists(FavoritesPath))new ExplorerStore(store.Last,saved.ToArray()).Save(FavoritesPath);saved=ExplorerStore.Read(FavoritesPath).Favorites.ToList();}
         var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(8)};
         grid.RowStyles.Add(new(SizeType.AutoSize));grid.RowStyles.Add(new(SizeType.Percent,100));grid.RowStyles.Add(new(SizeType.AutoSize));
         var bar=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=new Padding(0,0,0,8)};
@@ -85,6 +88,8 @@ sealed class SplitExplorerPanel : UserControl
             NativeUi.Button("適用",()=>Guard(()=>ApplyLayout(Snapshot() with {Columns=(int)columns.Value,Panes=ResizePanes((int)count.Value),NavigationTree=tree.Checked}))),
             new Label{Text="配置",AutoSize=true,Anchor=AnchorStyles.Left},favorites,NativeUi.Button("呼び出し",()=>Guard(LoadFavorite)),
             NativeUi.MenuButton("配置・操作",
+                NativeUi.Button("列幅・行高を均等化",()=>Guard(()=>ApplyLayout(Snapshot() with {SplitRatios=null}))),
+                NativeUi.Button("新規ウィンドウ",()=>newWindow?.Invoke()),
                 NativeUi.Button("現在の配置を保存…",()=>Guard(SaveFavorite)),NativeUi.Button("登録した配置を削除",()=>Guard(DeleteFavorite)),
                 NativeUi.Button("次ペインに同じ場所",()=>Guard(CopyLocationToNext)),
                 NativeUi.Button("キー操作",()=>MessageBox.Show(FindForm(),"Alt+← / → / ↑：戻る / 進む / 親\nCtrl+L：アドレス\nCtrl+F：フォルダー内を検索\nCtrl+T / W：タブ追加 / 閉じる\nCtrl+Tab / Ctrl+Shift+Tab：タブ切替\nAlt+1〜9：ペイン切替\nF5：更新\n標準のコピー・貼り付けやドラッグ＆ドロップも利用できます。","分割エクスプローラ"))),
@@ -102,11 +107,12 @@ sealed class SplitExplorerPanel : UserControl
         RefreshFavorites(null);pendingLayout=store.Last;
         HandleCreated+=(_,_)=>{if(pendingLayout!=null){var layout=pendingLayout;pendingLayout=null;ApplyLayout(layout);}saveTimer.Start();};
         HandleDestroyed+=(_,_)=>{if(!disposed)saveTimer.Stop();};
-        saveTimer.Tick+=(_,_)=>Persist();
+        saveTimer.Tick+=(_,_)=>{if(sharedFavorites){var next=ExplorerStore.Read(FavoritesPath).Favorites;if(JsonSerializer.Serialize(next)!=JsonSerializer.Serialize(saved)){string? selected=favorites.SelectedItem as string;saved=next.ToList();RefreshFavorites(selected);}}Persist();};
     }
     void Guard(Action action){try{action();}catch(Exception e){status.Text=e.Message;}}
     ExplorerPaneState[] ResizePanes(int number)=>panes.Select(p=>p.Snapshot()).Take(number)
         .Concat(Enumerable.Range(0,Math.Max(0,number-panes.Count)).Select(_=>ExplorerLayout.NewPane())).ToArray();
+    internal ExplorerLayout CurrentLayout()=>Snapshot();
     ExplorerLayout Snapshot()=>new(layoutColumns,panes.Select(p=>p.Snapshot()).ToArray(),active,new(ratios),layoutTree);
     Size MinimumPaneSize()
     {
@@ -159,7 +165,8 @@ sealed class SplitExplorerPanel : UserControl
         var split=new SplitContainer{Dock=DockStyle.Fill,Orientation=orientation,SplitterWidth=10*DeviceDpi/96,Panel1MinSize=0,Panel2MinSize=0};
         split.Panel1.Controls.Add(controls[0]);split.Panel2.Controls.Add(Split(controls[1..],orientation,key+"-next"));
         controls[0].Dock=DockStyle.Fill;
-        double ratio=ratios.GetValueOrDefault(key,1d/controls.Length);
+        bool customRatio=ratios.TryGetValue(key,out double ratio);
+        if(!customRatio)ratio=1d/controls.Length;
         bool initial=false, sizing=false;
         int Length()=>(orientation==Orientation.Vertical?split.ClientSize.Width:split.ClientSize.Height)-split.SplitterWidth;
         int ClampDistance(int distance,int length)
@@ -174,7 +181,7 @@ sealed class SplitExplorerPanel : UserControl
             int length=Length();
             if(length<20)return;
             sizing=true;
-            try{split.SplitterDistance=ClampDistance((int)Math.Round(length*ratio),length);initial=true;}
+            try{split.SplitterDistance=ClampDistance((int)Math.Round(customRatio?length*ratio:(length-split.SplitterWidth*(controls.Length-2))/(double)controls.Length),length);initial=true;}
             finally{sizing=false;}
         }
         split.SizeChanged+=(_,_)=>SizeSplit();
@@ -182,7 +189,7 @@ sealed class SplitExplorerPanel : UserControl
             if(sizing||!initial||rebuilding)return;
             int length=Length();
             if(length<=0)return;
-            ratio=Math.Clamp((double)ClampDistance(split.SplitterDistance,length)/length,.05,.95);
+            ratio=Math.Clamp((double)ClampDistance(split.SplitterDistance,length)/length,.05,.95);customRatio=true;
             SizeSplit();ratios[key]=ratio;Persist();
         };
         SizeSplit();return split;
@@ -220,6 +227,8 @@ sealed class SplitExplorerPanel : UserControl
     void RefreshFavorites(string? name)
     {
         favorites.Items.Clear();favorites.Items.AddRange(saved.Select(x=>x.Name).Cast<object>().ToArray());
+        int width=saved.Select(x=>TextRenderer.MeasureText(x.Name,favorites.Font).Width+SystemInformation.VerticalScrollBarWidth+24).DefaultIfEmpty(180).Max();
+        favorites.Width=Math.Clamp(width,180,400); favorites.DropDownWidth=Math.Max(favorites.Width,Math.Min(width,Screen.FromControl(this).WorkingArea.Width));
         int index=saved.FindIndex(x=>x.Name==name);favorites.SelectedIndex=index>=0?index:saved.Count>0?0:-1;
     }
     void SaveFavorite()
@@ -229,17 +238,19 @@ sealed class SplitExplorerPanel : UserControl
         var name=new TextBox{Width=400,Text=favorites.SelectedItem as string??"",PlaceholderText="登録名"};
         layout.Controls.Add(name);var save=NativeUi.Button("登録",()=>{if(!string.IsNullOrWhiteSpace(name.Text))dialog.DialogResult=DialogResult.OK;});layout.Controls.Add(save);dialog.Controls.Add(layout);dialog.AcceptButton=save;
         NativeUi.ResponsiveFields(layout);NativeUi.Apply(dialog,Dark);NativeUi.FitToScreen(dialog,FindForm());if(dialog.ShowDialog(FindForm())!=DialogResult.OK)return;
-        string title=name.Text.Trim();int old=saved.FindIndex(x=>x.Name.Equals(title,StringComparison.OrdinalIgnoreCase));
+        string title=name.Text.Trim();if(sharedFavorites)saved=ExplorerStore.Read(FavoritesPath).Favorites.ToList();int old=saved.FindIndex(x=>x.Name.Equals(title,StringComparison.OrdinalIgnoreCase));
         if(old>=0&&MessageBox.Show(FindForm(),"同じ名前の状態を上書きしますか？","状態の登録",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
         var entry=new ExplorerSavedLayout(title,Snapshot());if(old>=0)saved[old]=entry;else saved.Add(entry);
-        RefreshFavorites(title);Persist();status.Text="状態を登録しました。";
+        if(sharedFavorites)new ExplorerStore(Snapshot(),saved.ToArray()).Save(FavoritesPath);RefreshFavorites(title);Persist();status.Text="状態を登録しました。";
     }
     void LoadFavorite(){if(favorites.SelectedIndex>=0)ApplyLayout(saved[favorites.SelectedIndex].Layout);}
     void DeleteFavorite()
     {
         if(favorites.SelectedIndex<0)return;
         if(MessageBox.Show(FindForm(),"選択した登録状態を削除しますか？","状態の削除",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
-        saved.RemoveAt(favorites.SelectedIndex);RefreshFavorites(null);Persist();
+        string? selected=favorites.SelectedItem as string;
+        if(sharedFavorites)saved=ExplorerStore.Read(FavoritesPath).Favorites.ToList();
+        saved.RemoveAll(x=>x.Name==selected);if(sharedFavorites)new ExplorerStore(Snapshot(),saved.ToArray()).Save(FavoritesPath);RefreshFavorites(null);Persist();
     }
     void Persist()
     {
@@ -279,6 +290,8 @@ sealed class ExplorerPane : UserControl
     readonly bool showTree;
     string? paneName;
     bool selecting,activePane;
+    readonly System.Windows.Forms.Timer searchTimer=new(){Interval=400};
+    string? pendingQuery;
     static readonly uint[] Modes=[4,3,1,2,5,6];
     FolderTab? Current=>tabs.SelectedIndex>=0&&tabs.SelectedIndex<folders.Count?folders[tabs.SelectedIndex]:null;
     internal string CurrentPath=>Current?.Browser?.LocationPath??Current?.State.Path??ExplorerLayout.Home;
@@ -331,20 +344,22 @@ sealed class ExplorerPane : UserControl
         addressRow.Controls.Add(address,0,0);
         addressRow.Controls.Add(Compact("↵","パスへ移動 (Enter)",()=>Navigate(address.Text)),1,0);
         address.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter&&e.Modifiers==Keys.None){Navigate(address.Text);e.SuppressKeyPress=true;}};
-        var searchRow=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=3,Margin=new Padding(0,0,0,4)};
-        searchRow.ColumnStyles.Add(new(SizeType.Percent,100));searchRow.ColumnStyles.Add(new(SizeType.AutoSize));searchRow.ColumnStyles.Add(new(SizeType.AutoSize));
+        var searchRow=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=2,Margin=new Padding(0,0,0,4)};
+        searchRow.ColumnStyles.Add(new(SizeType.Percent,100));searchRow.ColumnStyles.Add(new(SizeType.AutoSize));
         search.Anchor=AnchorStyles.Left|AnchorStyles.Right;searchRow.Controls.Add(search,0,0);
-        searchRow.Controls.Add(Compact("検索","フォルダーとファイルを検索 (Enter)",StartSearch),1,0);
-        searchRow.Controls.Add(Compact("×","検索を解除",ClearSearch),2,0);
+        searchRow.Controls.Add(Compact("×","検索を解除",ClearSearch),1,0);
+        search.TextChanged+=(_,_)=>{if(selecting)return;pendingQuery=search.Text;searchTimer.Stop();searchTimer.Start();};
+        searchTimer.Tick+=(_,_)=>{searchTimer.Stop();if(pendingQuery!=null){if(Current?.Browser?.IsNavigating==true)searchTimer.Start();else Guard(StartSearch);}};
+        address.Click+=(_,_)=>address.SelectAll();search.Click+=(_,_)=>search.SelectAll();
         search.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter&&e.Modifiers==Keys.None){Guard(StartSearch);e.SuppressKeyPress=true;}else if(e.KeyCode==Keys.Escape){Guard(ClearSearch);e.SuppressKeyPress=true;}};
         tabs.DrawItem+=(_,e)=>NativeUi.DrawTab(tabs,e,Dark);
         NativeUi.ConfigureTabMetrics(tabs,12);
         layout.Controls.Add(bar,0,0);layout.Controls.Add(addressRow,0,1);layout.Controls.Add(searchRow,0,2);layout.Controls.Add(tabs,0,3);Controls.Add(layout);
         selecting=true;foreach(var tab in state.Tabs)AddTab(tab,false);tabs.SelectedIndex=state.Selected;selecting=false;
-        tabs.SelectedIndexChanged+=(_,_)=>{if(selecting)return;EnsureSelected();activate();changed();};
+        tabs.SelectedIndexChanged+=(_,_)=>{if(selecting)return;searchTimer.Stop();pendingQuery=null;EnsureSelected();activate();changed();};
         VisibleChanged+=(_,_)=>{if(Visible)EnsureSelected();};
         Enter+=(_,_)=>activate();address.Enter+=(_,_)=>activate();search.Enter+=(_,_)=>activate();tabs.MouseDown+=(_,_)=>activate();
-        Disposed+=(_,_)=>{hints.Dispose();menu.Dispose();};
+        Disposed+=(_,_)=>{searchTimer.Dispose();hints.Dispose();menu.Dispose();};
         EnsureSelected();
     }
     internal ExplorerPaneState Snapshot()=>new(folders.Select(t=>t.Browser==null?t.State:new ExplorerFolderTab(t.Browser.LocationPath,t.Browser.ViewMode)).ToArray(),Math.Max(0,tabs.SelectedIndex),paneName);
@@ -418,14 +433,16 @@ sealed class ExplorerPane : UserControl
         {
             address.Text=SearchScope;address.BackColor=NativeUi.Surface(Dark);address.ForeColor=NativeUi.Text(Dark);
             address.AccessibleDescription="";
-            search.Text=ShellExplorerView.SearchArgument(CurrentPath,"query")??"";
+            if(pendingQuery==null)search.Text=ShellExplorerView.SearchArgument(CurrentPath,"query")??"";
             search.PlaceholderText="このフォルダーを検索";
         }
         finally{selecting=false;}
     }
     void StartSearch()
     {
-        string query=search.Text.Trim();
+        searchTimer.Stop();
+        if(Current?.Browser?.IsNavigating==true){pendingQuery=search.Text;searchTimer.Start();return;}
+        string query=(pendingQuery??search.Text).Trim();pendingQuery=null;
         if(query.Length==0){ClearSearch();return;}
         string scope=SearchScope;
         if(!Path.IsPathFullyQualified(scope))throw new InvalidOperationException("検索するフォルダーを開いてください。");
@@ -433,10 +450,11 @@ sealed class ExplorerPane : UserControl
     }
     void ClearSearch()
     {
-        search.Clear();
+        searchTimer.Stop();pendingQuery=null;selecting=true;try{search.Clear();}finally{selecting=false;}
+        if(Current?.Browser?.IsNavigating==true){pendingQuery="";searchTimer.Start();return;}
         if(ShellExplorerView.IsSearch(CurrentPath))Navigate(SearchScope);
     }
-    internal void Navigate(string path){EnsureSelected();Current?.Browser?.Navigate(path);}
+    internal void Navigate(string path){if(Current?.Browser==null)EnsureSelected();Current?.Browser?.Navigate(path);}
     internal void FocusBrowser(){EnsureSelected();Current?.Browser?.FocusFolder();}
     void AddCurrent(){if(folders.Count>=12)return;AddTab(new(CurrentPath,Current?.Browser?.ViewMode??4),true);EnsureSelected();changed();}
     void CloseTab()

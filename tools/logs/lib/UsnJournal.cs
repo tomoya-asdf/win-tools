@@ -85,6 +85,55 @@ namespace WinTools
             return handle;
         }
 
+        // FSCTL_ENUM_USN_DATA reads the MFT's directory records. Use these as ID hints,
+        // not as an authorization check or a complete hard-link/path listing.
+        internal static Dictionary<string,ulong> MftDirectoryIds(string drive,string root,ulong rootId)
+        {
+            using var volume=OpenVolume(drive);
+            var children=new Dictionary<ulong,List<(ulong Id,string Name)>>();
+            var input=new byte[24]; // MFT_ENUM_DATA_V0: StartFileReferenceNumber, LowUsn, HighUsn
+            Array.Copy(BitConverter.GetBytes(long.MaxValue),0,input,16,8);
+            var buffer=new byte[1024*1024];ulong cursor=0;int directories=0;
+            while(true)
+            {
+                Array.Copy(BitConverter.GetBytes(cursor),0,input,0,8);
+                if(!DeviceIoControl(volume,0x000900B3,input,input.Length,buffer,buffer.Length,out int count,IntPtr.Zero))
+                {
+                    int error=Marshal.GetLastWin32Error();if(error==38)break;
+                    throw new Win32Exception(error,"Cannot enumerate MFT.");
+                }
+                if(count<8)throw new InvalidDataException("Invalid MFT buffer.");
+                for(int offset=8;offset<count;)
+                {
+                    if(count-offset<60)throw new InvalidDataException("Truncated MFT record.");
+                    uint size=BitConverter.ToUInt32(buffer,offset);
+                    ushort version=BitConverter.ToUInt16(buffer,offset+4),length=BitConverter.ToUInt16(buffer,offset+56),nameOffset=BitConverter.ToUInt16(buffer,offset+58);
+                    if(version!=2||size<60||size>count-offset||nameOffset<60||length%2!=0||nameOffset+length>size)throw new InvalidDataException("Unsupported MFT record.");
+                    uint attrs=BitConverter.ToUInt32(buffer,offset+52);
+                    if((attrs&0x10)!=0 && (attrs&0x400)==0)
+                    {
+                        ulong id=BitConverter.ToUInt64(buffer,offset+8),parent=BitConverter.ToUInt64(buffer,offset+16);
+                        string name=Encoding.Unicode.GetString(buffer,offset+nameOffset,length);
+                        if(id!=parent && name.Length>0 && name!="." && name!=".." && name.IndexOfAny(new[]{'\\','/',':'})<0)
+                        {
+                            if(++directories>2000000)throw new IOException("MFT directory hint memory limit reached.");
+                            if(!children.TryGetValue(parent,out var list))children[parent]=list=new();list.Add((id,name));
+                        }
+                    }
+                    offset+=(int)size;
+                }
+                ulong next=BitConverter.ToUInt64(buffer,0);if(next<=cursor)throw new InvalidDataException("MFT cursor did not advance.");cursor=next;
+            }
+            var result=new Dictionary<string,ulong>(StringComparer.OrdinalIgnoreCase){{root,rootId}};
+            var visited=new HashSet<ulong>{rootId};var pending=new Queue<(ulong Id,string Path)>();pending.Enqueue((rootId,root));
+            while(pending.Count>0)
+            {
+                var current=pending.Dequeue();if(!children.TryGetValue(current.Id,out var list))continue;
+                foreach(var child in list)if(visited.Add(child.Id)){string path=Path.Combine(current.Path,child.Name);result[path]=child.Id;pending.Enqueue((child.Id,path));}
+            }
+            return result;
+        }
+
         private static string? ParentPath(SafeFileHandle volume, ulong parentId)
         {
             FileIdDescriptor id = new FileIdDescriptor { Size = 24, Type = 0, Id = parentId };
