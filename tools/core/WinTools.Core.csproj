@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>2.12.1</Version>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <AssemblyName>WinTools.Core</AssemblyName>
+    <RootNamespace>WinTools</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.0" />
+    <PackageReference Include="SQLite3MC.PCLRaw.bundle" Version="2.7.1" />
+    <PackageReference Include="System.Diagnostics.EventLog" Version="10.0.0" />
+    <EmbeddedResource Include="WinTools.Builtins.json" LogicalName="WinTools.Builtins.json" />
+    <InternalsVisibleTo Include="WinTools.Launcher" />
+    <InternalsVisibleTo Include="WinTools.Workspace" />
+    <InternalsVisibleTo Include="WinTools.Explorer" />
+    <InternalsVisibleTo Include="wintools-cli" />
+    <InternalsVisibleTo Include="wintools-mcp" />
+    <InternalsVisibleTo Include="WinTools.Core.Tests" />
+  </ItemGroup>
+</Project>

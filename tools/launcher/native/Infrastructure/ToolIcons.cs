@@ -37,15 +37,8 @@ static class ToolIcons
     const int MaxImport = 4 * 1024 * 1024;
     const int MaxStored = 64 * 1024;
 
-    internal static string Default(Tool tool) => tool.Kind switch
-    {
-        "Workspace" or "CaptureWorkspace" => "workspace", "AppFolder" => "folder", "ExcelMacro" => "table",
-        "SplitExplorer" => "folder", "FilesSearch" or "GrepSearch" => "mono-search", "ClipboardHistory" => "copy", "ExecutionHistory" => "log", "Settings" or "CustomToolManager" => "mono-settings",
-        "FileInventory" => "list", "SheetInventory" => "table", "FolderCompare" => "compare",
-        "WorkLogs" => "log", "FolderLogs" => "folder", "TemporaryCopy" => "copy",
-        "TemporaryClear" => "delete", "TemporaryManager" => "mono-archive", "FileMonitor" => "mono-bell", "Ocr" => "image",
-        _ => TargetDefault(tool.Path)
-    };
+    internal static string Default(Tool tool) => CommandRegistry.FindGui(tool.Kind)?.Icon is { Length: >0 } icon
+        ? icon : TargetDefault(tool.Path);
     internal static string TargetDefault(string target) => WorkspaceTargets.IsCommand(target) ? "terminal"
         : Uri.TryCreate(WorkspaceTargets.LaunchValue(target), UriKind.Absolute, out var url) && url.Scheme is "http" or "https" ? "web"
         : Path.GetExtension(WorkspaceTargets.LaunchValue(target)).Equals(".exe", StringComparison.OrdinalIgnoreCase) ? "app" : "file";

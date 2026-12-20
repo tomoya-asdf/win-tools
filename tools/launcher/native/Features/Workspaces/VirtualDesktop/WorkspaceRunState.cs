@@ -4,7 +4,7 @@ namespace WinTools;
 static class WorkspaceRunState
 {
     internal enum State { Stopped, Running, Unknown }
-    internal static State Get(Guid id, IReadOnlyDictionary<Guid, Workspaces.DesktopBinding> bindings, IReadOnlySet<Guid>? desktops)
+    internal static State Get(Guid id, IReadOnlyDictionary<Guid, WorkspaceStore.DesktopBinding> bindings, IReadOnlySet<Guid>? desktops)
     {
         if (!bindings.TryGetValue(id, out var binding)) return State.Stopped;
         if (binding.Desktop == Guid.Empty || desktops == null || bindings.Count(p => p.Value.Desktop == binding.Desktop) != 1) return State.Unknown;

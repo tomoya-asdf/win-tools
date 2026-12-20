@@ -36,10 +36,15 @@ sealed class CommandPalette : Form
             var tools=await Task.Run(()=>Catalog.Read(null));
             if(IsDisposed||!owner.CanOpenPalette)return;
             entries=[];
-            void Add(string name,string alias,Action action)=>entries.Add(new(name,alias,()=>{action();return Task.CompletedTask;}));
-            Add("検索インデックスを更新","refresh index",NativeSettings.RequestSearchRefresh);
-            Add("独自ツールの管理","custom tools",()=>{owner.OpenTab(0);owner.ManageCustomTools();});
-            entries.Add(new("作業ワークスペースの管理","workspace manage",async()=>{owner.OpenTab(0);await Workspaces.Manage(owner);}));
+            foreach(var spec in CommandRegistry.Gui.Where(g=>g.Route is "refresh" or "custom-manage" or "workspace-manage"))
+                entries.Add(new(spec.Name,spec.Keywords??"",async()=>{
+                    switch(spec.Route)
+                    {
+                        case "refresh": NativeSettings.RequestSearchRefresh();break;
+                        case "custom-manage": owner.OpenTab(0);owner.ManageCustomTools();break;
+                        case "workspace-manage": owner.OpenTab(0);await Workspaces.Manage(owner);break;
+                    }
+                }));
             foreach(var t in tools)
                 entries.Add(new(t.Name+"  ["+t.Category+"]",$"{t.Name} {t.Keywords} {t.Kind} {t.Path} {CommandRegistry.Aliases(t)}",async()=>{
                     // Dialog-based tools and workspaces need a visible owner; ordinary launchers do not.
@@ -97,7 +102,7 @@ sealed class CommandPalette : Form
                     // Prompt for missing arguments instead of launching a shell.
                     if(body.Length<spec.Id.Length || !body.StartsWith(spec.Id,StringComparison.OrdinalIgnoreCase))body=spec.Id;
                     string[] arguments=CommandLine.Split(body);
-                    int required=spec.Id switch {"folder compare"=>2,"workspace list" or "tool list" or "logs get"=>0,_=>1};
+                    int required=spec.MinArgs;
                     if(arguments.Length<spec.Id.Split(' ').Length+required)
                     {
                         using var ask=new Form{Text=spec.Usage,Width=680,Height=160,StartPosition=FormStartPosition.CenterScreen};

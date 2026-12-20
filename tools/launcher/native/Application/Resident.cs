@@ -95,10 +95,10 @@ static class Resident
                     bool windows10 = Environment.OSVersion.Version.Build < 22000;
                     if (!windows10 || WorkspaceAppearance.Read().EnableWindows10WallpaperFallback)
                     {
-                        var binding = Workspaces.ReadDesktops().FirstOrDefault(pair => pair.Value.Desktop == current);
+                        var binding = WorkspaceStore.ReadDesktops().FirstOrDefault(pair => pair.Value.Desktop == current);
                         if (binding.Key != Guid.Empty)
                         {
-                            var workspace = Workspaces.Read().FirstOrDefault(item => item.Id == binding.Key);
+                            var workspace = WorkspaceStore.Read().FirstOrDefault(item => item.Id == binding.Key);
                             if (workspace != null) WorkspaceWallpaper.Apply(workspace);
                         }
                     }

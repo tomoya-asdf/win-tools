@@ -11,16 +11,7 @@ static class WorkspaceApplication
     static readonly string PipeName = GetPipeName();
     static string GetPipeName(){using var process=Process.GetCurrentProcess();return "WinTools.Workspace."+process.SessionId;}
     internal static bool IsHost { get; private set; }
-    internal static string Launch(string command, string? id = null)
-    {
-        string executable = Path.Combine(Program.SupportDir,"WinTools.Workspace.exe");
-        if(!File.Exists(executable))throw new FileNotFoundException("専用 EXE がありません。完全な配布 ZIP を展開するか、更新の確認から配布ファイルを補完してください。",executable);
-        var start=new ProcessStartInfo(executable){UseShellExecute=false};
-        start.ArgumentList.Add("--workspace"); start.ArgumentList.Add(command);
-        if(id!=null) start.ArgumentList.Add(id);
-        using var process=Process.Start(start)??throw new IOException("ワークスペースを起動できません。");
-        return "Launched";
-    }
+    internal static string Launch(string command, string? id = null) => WorkspaceClient.Launch(command, id);
     internal static int Run(string command, string? id)
     {
         if(command is not ("manage" or "run" or "capture" or "restore" or "exit") || (command=="run"&&!Guid.TryParse(id,out _))) throw new ArgumentException("無効なワークスペース要求です。");

@@ -1,52 +1,11 @@
 using System.Text.Json;
 
+using static WinTools.WorkspaceStore;
+
 namespace WinTools;
 
 static class Workspaces
 {
-    static readonly string Store = Path.Combine(Program.UserDir, "Workspaces.json");
-    static readonly string DesktopStore = Path.Combine(Program.UserDir,"WorkspaceDesktops.json");
-    internal sealed record DesktopBinding(Guid Desktop, Guid Origin);
-    internal static Dictionary<Guid,DesktopBinding> ReadDesktops() => File.Exists(DesktopStore)
-        ? JsonSerializer.Deserialize<Dictionary<Guid,DesktopBinding>>(File.ReadAllText(DesktopStore),Program.Json) ?? [] : [];
-    internal static void BindDesktop(Guid workspace, DesktopBinding? binding)
-    {
-        var map = ReadDesktops();
-        if(binding==null) map.Remove(workspace); else map[workspace]=binding;
-        NativeSettings.Atomic(DesktopStore,JsonSerializer.Serialize(map));
-    }
-    internal sealed record Workspace(Guid Id, string Name, string[] Targets, Dictionary<string, WorkspaceDesktop.Placement>? Layout = null, string? Memo = null, Dictionary<string, string>? TargetIcons = null, int? ThemeColor = null, string? ThemeImage = null, string? IconId = null);
-    internal static List<Workspace> Read() => File.Exists(Store)
-        ? JsonSerializer.Deserialize<List<Workspace>>(File.ReadAllText(Store), Program.Json) ?? []
-        : [];
-    internal static void SaveAll(List<Workspace> items)
-    {
-        var current=Read().ToDictionary(x=>x.Id);
-        NativeSettings.Atomic(Store,JsonSerializer.Serialize(items.Select(x=>current.TryGetValue(x.Id,out var old)?x with {Memo=old.Memo}:x)));
-    }
-    // Update only captured targets; a missing or failed window must not erase an earlier placement.
-    internal static Workspace MergeLayout(Workspace current, IReadOnlyDictionary<string, WorkspaceDesktop.Placement> captured)
-    {
-        var layout = current.Layout == null ? new Dictionary<string, WorkspaceDesktop.Placement>(StringComparer.Ordinal)
-            : new Dictionary<string, WorkspaceDesktop.Placement>(current.Layout, StringComparer.Ordinal);
-        foreach (var pair in captured)
-            if (current.Targets.Contains(pair.Key, StringComparer.Ordinal)) layout[pair.Key] = pair.Value;
-        return current with { Layout = layout };
-    }
-    // Retain layout only for exact, unchanged registrations.
-    internal static Workspace WithTargets(Workspace current, string[] targets) => current with
-    {
-        Targets = targets,
-        Layout = current.Layout?.Where(pair => targets.Contains(pair.Key, StringComparer.Ordinal))
-            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal),
-        TargetIcons = WorkspaceTargets.RetainIcons(targets, current.TargetIcons)
-    };
-    internal static IEnumerable<Tool> Catalog() => Catalog(Read());
-    internal static IEnumerable<Tool> Catalog(IEnumerable<Workspace> workspaces)
-    {
-        foreach (var workspace in workspaces)
-            yield return new Tool(workspace.Name, "Workspace", workspace.Id.ToString(), string.Join(' ', workspace.Targets.Where(target => !WorkspaceTargets.IsCommand(target))), workspace.Id.ToString(), workspace.IconId);
-    }
     internal static async Task<string> Run(Launcher owner, string id)
     {
         if(!WorkspaceApplication.IsHost)return WorkspaceApplication.Launch("run",id);
@@ -76,14 +35,6 @@ static class Workspaces
         WorkspaceMemoWindow.Open(id);
         return true;
     }
-    internal static void SaveMemo(Guid id,string text)
-    {
-        var items=Read();int i=items.FindIndex(x=>x.Id==id);
-        if(i<0)throw new InvalidOperationException("ワークスペースが削除されました。");
-        items[i]=items[i] with {Memo=text};
-        NativeSettings.Atomic(Store,JsonSerializer.Serialize(items));
-    }
-
     internal static async Task Manage(Launcher owner)
     {
         if(!WorkspaceApplication.IsHost){WorkspaceApplication.Launch("manage");return;}
@@ -175,7 +126,7 @@ static class Workspaces
             Save(Read().Where(item => item.Id != id).ToList(), null);
             status.Text = "削除しました。";
         }));
-        WorkspaceTargets.AddButtons(dialog, editActions, targets, ActionButton);
+        WorkspaceTargetsView.AddButtons(dialog, editActions, targets, ActionButton);
         editActions.Controls.Add(NativeUi.MenuButton("外観",
         ActionButton("ワークスペースのアイコンを設定…", () =>
         {
@@ -183,7 +134,7 @@ static class Workspaces
         }),
         ActionButton("項目のアイコンを設定…", () =>
         {
-            if (WorkspaceTargets.EditIcons(dialog, targets.Lines, targetIcons, owner.DarkTheme, out var next)) targetIcons = next;
+            if (WorkspaceTargetsView.EditIcons(dialog, targets.Lines, targetIcons, owner.DarkTheme, out var next)) targetIcons = next;
         }),
         ActionButton("テーマ色を設定…", () =>
         {

@@ -11,7 +11,7 @@ static class WorkspaceWallpaper
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool SystemParametersInfo(uint action, uint parameter, string value, uint flags);
 
-    internal static string? Create(Workspaces.Workspace workspace)
+    internal static string? Create(WorkspaceStore.Workspace workspace)
     {
         if (!string.IsNullOrWhiteSpace(workspace.ThemeImage) && File.Exists(workspace.ThemeImage)) return workspace.ThemeImage;
         if (workspace.ThemeColor is not int argb)
@@ -36,7 +36,7 @@ static class WorkspaceWallpaper
         return path;
     }
 
-    internal static bool Apply(Workspaces.Workspace workspace)
+    internal static bool Apply(WorkspaceStore.Workspace workspace)
     {
         var path = Create(workspace);
         if (path == null) return false;

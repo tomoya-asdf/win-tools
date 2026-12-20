@@ -4,7 +4,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
   pull_request:
-    paths: ['tools/search/**', 'tools/explorer/**', 'tools/workspace/**', 'tools/cli/**', 'tools/mcp/**', 'tests/integration/**', '.github/workflows/search-release.yml', 'tests/search/**', 'tools/launcher/**', 'tests/launcher/**', 'Build-WinTools.bat', 'WinToolsPalette.json']
+    paths: ['tools/search/**', 'tools/explorer/**', 'tools/workspace/**', 'tools/core/**', 'tools/cli/**', 'tools/mcp/**', 'tests/core/**', 'tests/integration/**', '.github/workflows/search-release.yml', 'tests/search/**', 'tools/launcher/**', 'tests/launcher/**', 'Build-WinTools.bat', 'WinToolsPalette.json']
 permissions:
   contents: read
 jobs:
@@ -15,6 +15,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Core regression tests
+        shell: pwsh
+        run: |
+          dotnet run --project tests/core/WinTools.Core.Tests.csproj -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Publish self-contained search engine
         shell: pwsh
         run: |
@@ -27,7 +32,7 @@ jobs:
           if ($env:GITHUB_REF -match '^refs/tags/v(\d+\.\d+\.\d+)$') { $version += "-p:Version=$($Matches[1])" }
           dotnet publish tools/launcher/native/WinTools.Launcher.csproj @version -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o "$env:RUNNER_TEMP/launcher-bin"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Copy-Item tools/launcher/native/WinTools.Builtins.json "$env:RUNNER_TEMP/launcher-bin/WinTools.Builtins.json"
+          Copy-Item tools/core/WinTools.Builtins.json "$env:RUNNER_TEMP/launcher-bin/WinTools.Builtins.json"
       - name: Publish isolated split explorer
         shell: pwsh
         run: |
@@ -45,8 +50,10 @@ jobs:
       - name: Publish CLI and MCP
         shell: pwsh
         run: |
+          $version = @()
+          if ($env:GITHUB_REF -match '^refs/tags/v(\d+\.\d+\.\d+)$') { $version += "-p:Version=$($Matches[1])" }
           foreach ($project in @('tools/cli/native/WinTools.CLI.csproj','tools/mcp/native/WinTools.MCP.csproj')) {
-            dotnet publish $project -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o "$env:RUNNER_TEMP/integration-bin"
+            dotnet publish $project @version -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o "$env:RUNNER_TEMP/integration-bin"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
       - name: Search smoke test
@@ -75,7 +82,9 @@ jobs:
           if (Test-Path -LiteralPath $smokeLog) { Get-Content -LiteralPath $smokeLog -Encoding utf8 }
           else { Write-Warning 'Launcher self-test did not produce a diagnostic log.' }
           if ($smoke.ExitCode -ne 0) { throw "Launcher catalog smoke test failed: $($smoke.ExitCode)" }
-          ./tests/integration/Smoke-Test.ps1 -Bin "$env:RUNNER_TEMP/dist/bin"
+          $expected = ([xml](Get-Content tools/cli/native/WinTools.CLI.csproj -Raw)).Project.PropertyGroup.Version
+          if ($env:GITHUB_REF -match '^refs/tags/v(\d+\.\d+\.\d+)$') { $expected = $Matches[1] }
+          ./tests/integration/Smoke-Test.ps1 -Bin "$env:RUNNER_TEMP/dist/bin" -ExpectedVersion $expected
           Compress-Archive -Path "$env:RUNNER_TEMP/dist/*" -DestinationPath WinTools-win-x64.zip
       - uses: actions/upload-artifact@v4
         with:

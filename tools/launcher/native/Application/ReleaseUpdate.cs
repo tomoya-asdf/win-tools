@@ -18,6 +18,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
     static readonly Version Current = Assembly.GetExecutingAssembly().GetName().Version!;
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(5) };
     static readonly string[] Files = [LauncherName, "WinTools.Search.exe", "WinTools.Explorer.exe", "WinTools.Workspace.exe", "wintools-cli.exe", "wintools-mcp.exe", "WinTools.Builtins.json"];
+    internal static IReadOnlyList<string> RequiredFiles => Array.AsReadOnly(Files);
     static readonly string[] OptionalFiles = ["Everything64.dll","LICENSE-Everything.txt"];
     const string StagingPrefix = ".wintools-update-";
     const string HelperPrefix = "WinTools.Updater-";

@@ -1,6 +1,6 @@
 # win-tools
 
-Windows 10/11 x64 向けツール集（v2.12.0）。ツールのタブ編集、独立プロセスの分割エクスプローラ、カスタムテーマ、Everything連携・正規表現検索・NTFS/USN差分更新、現在のデスクトップのワークスペース登録に対応しています。対応環境と制限は[作業ワークスペース](docs/virtual-desktop.md)・[検索](docs/search.md)を参照してください。
+Windows 10/11 x64 向けツール集（v2.12.1）。ツールのタブ編集、独立プロセスの分割エクスプローラ、カスタムテーマ、Everything連携・正規表現検索・NTFS/USN差分更新、現在のデスクトップのワークスペース登録に対応しています。対応環境と制限は[作業ワークスペース](docs/virtual-desktop.md)・[検索](docs/search.md)を参照してください。
 
 [Releases](https://github.com/tomoya-asdf/win-tools/releases) の ZIP を展開し、直下の `WinTools.Launcher.exe` を実行します。ソースから作る場合は Windows x64 と .NET 10 SDK で `Build-WinTools.bat` を実行し、`bin/WinTools.Launcher.exe` を起動します。
 
@@ -11,7 +11,7 @@ Windows 10/11 x64 向けツール集（v2.12.0）。ツールのタブ編集、�
 - [フォルダ比較](docs/files.md)・[一時保存](docs/temporary-save.md)・[ログ表示](docs/logs.md)
 - [共通CLI・コマンドパレット](docs/cli.md)
 - [MCP Server・権限設定](docs/mcp.md)
-- [開発・検証・リリース](docs/development.md)
+- [開発・検証・リリース（WinTools.Core・共通コマンド登録）](docs/development.md)
 
 更新は設定の「その他 → アップデートの確認」または通知領域から行います。v2.6.0 では旧検索キャッシュを再構築するため、[移行手順](docs/search.md#暗号化と移行) を確認してください。
 

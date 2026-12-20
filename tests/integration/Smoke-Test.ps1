@@ -1,5 +1,6 @@
-param([Parameter(Mandatory=$true)][string]$Bin)
+param([Parameter(Mandatory=$true)][string]$Bin, [string]$ExpectedVersion = '2.12.1')
 $ErrorActionPreference = 'Stop'
+$Bin = (Resolve-Path -LiteralPath $Bin).ProviderPath
 $cli = Join-Path $Bin 'wintools-cli.exe'
 $mcp = Join-Path $Bin 'wintools-mcp.exe'
 $dir = Join-Path $env:TEMP ('wintools-integration-' + [guid]::NewGuid())
@@ -11,6 +12,19 @@ function Invoke-CliJson {
     $raw = & $cli @args
     if ($LASTEXITCODE -ne 0) { throw "CLI failed: $LASTEXITCODE" }
     return ($raw -join "`n" | ConvertFrom-Json)
+}
+# Expected native failures must not become terminating PowerShell errors.
+function Assert-NativeExitCode {
+    param([string]$Exe, [int]$Expected, [string[]]$Arguments = @())
+    $ErrorActionPreference = 'Continue'
+    $PSNativeCommandUseErrorActionPreference = $false
+    & $Exe @Arguments 2>$null | Out-Null
+    $actual = $LASTEXITCODE
+    if ($actual -ne $Expected) { throw "Expected exit code $Expected from $Exe, got $actual" }
+}
+# Windows PowerShell 5.1 has no Set-Content -Encoding utf8NoBOM.
+function Write-McpSettings([string]$Json) {
+    [IO.File]::WriteAllText($settings, $Json, [Text.UTF8Encoding]::new($false))
 }
 function Receive-Mcp([int]$id) {
     while ($true) {
@@ -30,7 +44,7 @@ try {
     Set-Content -LiteralPath (Join-Path $dir 'left/a.txt') -Value 'a'
     Set-Content -LiteralPath (Join-Path $dir 'left/b.txt') -Value 'bb'
     Set-Content -LiteralPath (Join-Path $dir 'right/a.txt') -Value 'longer'
-    if ((& $cli --version) -ne '2.12.0' -or $LASTEXITCODE) { throw 'CLI version' }
+    if ((& $cli --version) -ne $ExpectedVersion -or $LASTEXITCODE) { throw 'CLI version' }
     & $cli --help | Out-Null
     if ($LASTEXITCODE) { throw 'CLI help' }
     $page=Invoke-CliJson file list (Join-Path $dir 'left') --limit 1 --json
@@ -39,18 +53,16 @@ try {
     if ($next.rows[0].path -eq $page.rows[0].path -or $null -ne $next.nextOffset) { throw 'CLI second page' }
     $diff=Invoke-CliJson folder compare (Join-Path $dir 'left') (Join-Path $dir 'right') --hash --json
     if (@($diff.rows).Count -lt 2) { throw 'CLI comparison' }
-    & $cli file list (Join-Path $dir 'left') --limit 0 2>$null
-    if ($LASTEXITCODE -ne 2) { throw 'CLI invalid argument exit code' }
+    Assert-NativeExitCode -Exe $cli -Expected 2 -Arguments @('file','list',(Join-Path $dir 'left'),'--limit','0')
     $out=Join-Path $dir 'result.json'
     & $cli file list (Join-Path $dir 'left') --output $out
     if ($LASTEXITCODE -or !(Test-Path $out)) { throw 'CLI output' }
 
     New-Item -ItemType Directory $userDir -Force | Out-Null
-    '{"Enabled":false}' | Set-Content -LiteralPath $settings -Encoding utf8NoBOM
-    & $mcp 2>$null
-    if ($LASTEXITCODE -ne 3) { throw 'MCP should be disabled' }
+    Write-McpSettings '{"Enabled":false}'
+    Assert-NativeExitCode -Exe $mcp -Expected 3
     $cfg=@{Enabled=$true; ReadOnly=$true; Features=@('file list','temporary copy','workspace start'); Roots=@($dir); ApprovedTools=@()}
-    $cfg | ConvertTo-Json | Set-Content -LiteralPath $settings -Encoding utf8NoBOM
+    Write-McpSettings ($cfg | ConvertTo-Json)
     $info=[Diagnostics.ProcessStartInfo]::new($mcp)
     $info.UseShellExecute=$false
     $info.RedirectStandardInput=$true
@@ -71,7 +83,7 @@ try {
     Send-Mcp @{jsonrpc='2.0';id=4;method='tools/call';params=@{name='file_list';arguments=@{path=$env:WINDIR}}}
     if (-not (Receive-Mcp 4).isError) { throw 'MCP outside path must fail' }
     $cfg.Enabled=$false
-    $cfg | ConvertTo-Json | Set-Content -LiteralPath $settings -Encoding utf8NoBOM
+    Write-McpSettings ($cfg | ConvertTo-Json)
     Send-Mcp @{jsonrpc='2.0';id=5;method='tools/call';params=@{name='file_list';arguments=@{path=$dir}}}
     if (-not (Receive-Mcp 5).isError) { throw 'MCP revoked feature must fail' }
     Write-Host 'CLI/MCP smoke test passed.'
