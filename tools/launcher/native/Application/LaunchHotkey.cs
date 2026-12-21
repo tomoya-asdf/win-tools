@@ -4,99 +4,232 @@ using Id = WinTools.ShortcutSettings.Id;
 
 namespace WinTools;
 
+// Only configured chords (or one explicit capture) are consumed; no input is recorded.
 sealed class LaunchHotkey : NativeWindow, IDisposable
 {
-    readonly Action reveal, openPalette;
+    const int Dispatch = 0x8001, Captured = 0x8002;
+    readonly Action reveal, openPalette, openApps;
     readonly Dictionary<Id, Keys> registered = new();
-    static readonly Id[] Globals = [Id.Launch, Id.PaletteGlobal];
-    static int HotkeyId(Id id) => id == Id.Launch ? 1 : 2;
+    readonly HashSet<int> held = new(), suppressed = new();
+    static readonly Id[] Globals = [Id.Launch, Id.PaletteGlobal, Id.AppLauncherGlobal];
+    readonly HookProc callback;
+    readonly IntPtr dispatchWindow;
+    readonly object gate = new();
+    Thread? hookThread;
+    uint hookThreadId;
+    bool hookInstalled, paused;
+    int generation, captureGeneration;
+    IntPtr captureWindow;
+    Action<Keys>? capture;
+    bool capturePending;
+    internal bool Paused { get { lock (gate) return paused; } set { lock (gate) { paused = value; generation++; } } }
 
-    [DllImport("user32.dll", SetLastError = true)]
-    static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
-    [DllImport("user32.dll", SetLastError = true)]
-    static extern bool UnregisterHotKey(IntPtr window, int id);
-
-    internal LaunchHotkey(Action reveal, Action openPalette)
+    delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr module, uint thread);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string? name);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", SetLastError = true)] static extern bool PostMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool PeekMessage(out NativeMessage message, IntPtr window, uint min, uint max, uint remove);
+    [DllImport("user32.dll")] static extern int GetMessage(out NativeMessage message, IntPtr window, uint min, uint max);
+    [DllImport("user32.dll")] static extern bool TranslateMessage(ref NativeMessage message);
+    [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref NativeMessage message);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool PostThreadMessage(uint thread, uint message, IntPtr wParam, IntPtr lParam);
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativeMessage
     {
-        this.reveal = reveal;
-        this.openPalette = openPalette;
+        public IntPtr Window;
+        public uint Message;
+        public UIntPtr WParam;
+        public IntPtr LParam;
+        public uint Time;
+        public Point Point;
+        public uint Private;
+    }
+
+
+    internal LaunchHotkey(Action reveal, Action openPalette, Action openApps)
+    {
+        this.reveal = reveal; this.openPalette = openPalette; this.openApps = openApps;
+        callback = OnKey;
         CreateHandle(new CreateParams { Parent = new IntPtr(-3) });
+        dispatchWindow = Handle;
     }
-    void Register(Id id, Keys value)
+    void EnsureHook()
     {
-        if (value == Keys.None) return;
-        uint modifiers = 0x4000; // MOD_NOREPEAT
-        if ((value & Keys.Control) != 0) modifiers |= 2;
-        if ((value & Keys.Alt) != 0) modifiers |= 1;
-        if ((value & Keys.Shift) != 0) modifiers |= 4;
-        if (!RegisterHotKey(Handle, HotkeyId(id), modifiers, (uint)(value & Keys.KeyCode)))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), $"{ShortcutSettings.Format(value)} を登録できません。他のアプリや Windows の割り当てを確認してください。");
-        registered.Add(id, value);
-    }
-    void Remove(Id id)
-    {
-        if (!registered.ContainsKey(id)) return;
-        if (!UnregisterHotKey(Handle, HotkeyId(id)))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "ショートカットの解除に失敗しました。");
-        registered.Remove(id);
+        lock (gate) { if (hookInstalled) return; }
+        hookThread?.Join();
+        using var ready = new ManualResetEventSlim();
+        int error = 0;
+        hookThread = new Thread(() =>
+        {
+            IntPtr handle = IntPtr.Zero;
+            try
+            {
+                // Create the native message queue before reporting readiness.
+                PeekMessage(out _, IntPtr.Zero, 0, 0, 0);
+                hookThreadId = GetCurrentThreadId();
+                handle = SetWindowsHookEx(13, callback, GetModuleHandle(null), 0); // WH_KEYBOARD_LL
+                if (handle == IntPtr.Zero) error = Marshal.GetLastWin32Error();
+                lock (gate) hookInstalled = handle != IntPtr.Zero;
+            }
+            catch (Exception e) { System.Diagnostics.Trace.WriteLine(e.Message); error = -1; }
+            finally { ready.Set(); }
+            if (handle == IntPtr.Zero) return;
+            try
+            {
+                while (GetMessage(out var message, IntPtr.Zero, 0, 0) > 0)
+                {
+                    TranslateMessage(ref message);
+                    DispatchMessage(ref message);
+                }
+            }
+            finally
+            {
+                UnhookWindowsHookEx(handle);
+                lock (gate) { hookInstalled = false; held.Clear(); suppressed.Clear(); }
+            }
+        }) { IsBackground = true, Name = "WinTools global hotkeys" };
+        hookThread.Start();
+        ready.Wait();
+        lock (gate)
+            if (!hookInstalled) throw new Win32Exception(error, "グローバルキーボードフックを開始できません。");
     }
     internal string? Restore(ShortcutSettings settings)
     {
-        var errors = new List<string>();
-        foreach (var id in Globals)
-            try { Register(id, settings[id]); }
-            catch (Exception e) { errors.Add(e.Message); }
-        return errors.Count == 0 ? null : string.Join("\n", errors);
+        try { EnsureHook(); SetBindings(settings); return null; }
+        catch (Exception e) { return e.Message; }
     }
-    internal bool IsRegistered(Id id) => registered.ContainsKey(id);
+    void SetBindings(ShortcutSettings settings)
+    {
+        lock (gate)
+        {
+            generation++;
+            registered.Clear();
+            foreach (var id in Globals)
+                if (settings[id] != Keys.None) registered.Add(id, settings[id]);
+        }
+    }
+    internal bool IsRegistered(Id id) { lock (gate) return hookInstalled && registered.ContainsKey(id); }
     internal void Change(ShortcutSettings next)
     {
-        // Release changed bindings first so swapping two keys works. Keep unchanged registrations intact.
-        var previous = new Dictionary<Id, Keys>(registered);
-        var changed = Globals.Where(id => registered.GetValueOrDefault(id) != next[id]).ToArray();
-        try
+        EnsureHook();
+        // Save first: failure leaves the previous live bindings untouched.
+        next.Save();
+        SetBindings(next);
+    }
+    internal void BeginCapture(IntPtr window, Action<Keys> receive)
+    {
+        EnsureHook();
+        lock (gate)
         {
-            foreach (var id in changed) Remove(id);
-            foreach (var id in changed) Register(id, next[id]);
-            next.Save();
+            captureGeneration++;
+            captureWindow = window;
+            capturePending = false;
+            capture = receive;
         }
-        catch (Exception e)
+    }
+    internal void EndCapture()
+    {
+        lock (gate)
         {
-            var errors = new List<string>();
-            foreach (var id in changed)
-                if (registered.GetValueOrDefault(id) != previous.GetValueOrDefault(id))
-                    try { Remove(id); } catch (Exception rollback) { errors.Add(rollback.Message); }
-            foreach (var id in changed)
-                if (!registered.ContainsKey(id) && previous.TryGetValue(id, out var old))
-                    try { Register(id, old); } catch (Exception rollback) { errors.Add(rollback.Message); }
-            if (errors.Count > 0) throw new InvalidOperationException(e.Message + "\n以前のキーの復元にも失敗しました。再設定してください。\n" + string.Join("\n", errors), e);
-            throw;
+            captureGeneration++;
+            capture = null;
+            captureWindow = IntPtr.Zero;
+            capturePending = false;
         }
+    }
+    static bool Down(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
+    static Keys Modifiers() =>
+        (Down(0x11) ? Keys.Control : Keys.None) |
+        (Down(0x12) ? Keys.Alt : Keys.None) |
+        (Down(0x10) ? Keys.Shift : Keys.None) |
+        (Down(0x5B) || Down(0x5C) ? ShortcutSettings.WinModifier : Keys.None);
+    static bool IsModifier(int vk) => vk is 0x10 or 0x11 or 0x12 or 0x5B or 0x5C or >= 0xA0 and <= 0xA5;
+    IntPtr OnKey(int code, IntPtr wParam, IntPtr lParam)
+    {
+        if (code >= 0)
+        {
+            int vk = Marshal.ReadInt32(lParam);
+            int flags = Marshal.ReadInt32(lParam, 8);
+            // Ignore injected events. Do not interfere with modifier-only input.
+            if ((flags & 0x10) == 0 && !IsModifier(vk))
+            lock (gate)
+            {
+                int message = wParam.ToInt32();
+                if (message is 0x101 or 0x105)
+                {
+                    held.Remove(vk);
+                    if (suppressed.Remove(vk)) return (IntPtr)1;
+                }
+                else if (message is 0x100 or 0x104)
+                {
+                    if (!held.Add(vk))
+                    {
+                        if (suppressed.Contains(vk)) return (IntPtr)1;
+                    }
+                    else
+                    {
+                        var chord = (Keys)vk | Modifiers() | ((flags & 0x20) != 0 ? Keys.Alt : Keys.None);
+                        if (capture != null && !capturePending && GetForegroundWindow() == captureWindow)
+                        {
+                            if (PostMessage(dispatchWindow, Captured, (IntPtr)captureGeneration, (IntPtr)(int)chord))
+                            { capturePending = true; suppressed.Add(vk); return (IntPtr)1; }
+                        }
+                        else if (!paused && capture == null && registered.ContainsValue(chord))
+                        {
+                            if (PostMessage(dispatchWindow, Dispatch, (IntPtr)generation, (IntPtr)(int)chord))
+                            { suppressed.Add(vk); return (IntPtr)1; }
+                        }
+                    }
+                }
+            }
+        }
+        return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
     }
     protected override void WndProc(ref Message message)
     {
-        if (message.Msg == 0x0312)
+        if (message.Msg == Captured)
         {
-            // Ignore queued messages from bindings removed/replaced while saving.
-            var id = message.WParam.ToInt32() switch { 1 => Id.Launch, 2 => Id.PaletteGlobal, _ => (Id?)null };
-            if (id is { } action && registered.TryGetValue(action, out var key))
+            Action<Keys>? receive;
+            lock (gate) receive = message.WParam.ToInt32() == captureGeneration ? capture : null;
+            receive?.Invoke((Keys)message.LParam.ToInt32());
+            return;
+        }
+        if (message.Msg == Dispatch)
+        {
+            Action? action = null;
+            lock (gate)
             {
-                uint packed = unchecked((uint)message.LParam.ToInt64());
-                uint mods = 0;
-                if ((key & Keys.Control) != 0) mods |= 2;
-                if ((key & Keys.Alt) != 0) mods |= 1;
-                if ((key & Keys.Shift) != 0) mods |= 4;
-                if ((packed & 7) == mods && (packed >> 16) == (uint)(key & Keys.KeyCode))
-                { if (action == Id.Launch) reveal(); else openPalette(); }
+                if (!paused && capture == null && message.WParam.ToInt32() == generation)
+                {
+                    var chord = (Keys)message.LParam.ToInt32();
+                    foreach (var id in Globals)
+                        if (registered.TryGetValue(id, out var key) && key == chord)
+                        {
+                            action = id == Id.Launch ? reveal : id == Id.PaletteGlobal ? openPalette : openApps;
+                            break;
+                        }
+                }
             }
+            action?.Invoke();
             return;
         }
         base.WndProc(ref message);
     }
     public void Dispose()
     {
-        foreach (var id in registered.Keys.ToArray()) UnregisterHotKey(Handle, HotkeyId(id));
-        registered.Clear();
+        EndCapture();
+        Paused = true;
+        if (hookThread is { IsAlive: true })
+        {
+            PostThreadMessage(hookThreadId, 0x0012, IntPtr.Zero, IntPtr.Zero); // WM_QUIT
+            hookThread.Join();
+        }
+        lock (gate) registered.Clear();
         DestroyHandle();
     }
 }

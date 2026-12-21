@@ -14,12 +14,13 @@ static class ShortcutEditor
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         dialog.Controls.Add(layout);
         layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(650, 0),
-            Text = "キー名を文字で入力してください（例: Ctrl+Alt+W、Ctrl+Shift+Space、F5）。空欄は無効。グローバルは修飾キー2個以上、ランチャー内は Ctrl/Alt または Fキー。Enter・Esc・矢印などの基本操作は固定です。" }, 0, 0);
+            Text = "「キー登録」を押して実際のキーを入力、または文字で指定できます。空欄は無効。グローバルは修飾キーなしでも登録可能（通常入力を奪うので注意）。ランチャー内の基本操作は固定です。" }, 0, 0);
         var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
         layout.Controls.Add(scroll, 0, 1);
-        var fields = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 3, Padding = new Padding(0, 4, 0, 4) };
+        var fields = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 4, Padding = new Padding(0, 4, 0, 4) };
         fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
         fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
+        fields.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         fields.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         scroll.Controls.Add(fields);
         var inputs = new Dictionary<Id, TextBox>();
@@ -27,7 +28,7 @@ static class ShortcutEditor
         int row = 0;
         void Heading(string text)
         {
-            var label = NativeUi.Heading(text); fields.Controls.Add(label, 0, row++); fields.SetColumnSpan(label, 3);
+            var label = NativeUi.Heading(text); fields.Controls.Add(label, 0, row++); fields.SetColumnSpan(label, 4);
         }
         foreach (var binding in ShortcutSettings.Bindings)
         {
@@ -37,7 +38,8 @@ static class ShortcutEditor
             var input = new TextBox { Text = owner.Shortcuts.Text(binding.Id), Anchor = AnchorStyles.Left | AnchorStyles.Right };
             labels.Add(binding.Id, label); inputs.Add(binding.Id, input);
             fields.Controls.Add(label, 0, row); fields.Controls.Add(input, 1, row);
-            fields.Controls.Add(Launcher.Button("解除", () => input.Clear()), 2, row++);
+            fields.Controls.Add(Launcher.Button("キー登録", () => Capture(owner, dialog, binding, input)), 2, row);
+            fields.Controls.Add(Launcher.Button("解除", () => input.Clear()), 3, row++);
         }
         void RegistrationStatus()
         {
@@ -53,6 +55,9 @@ static class ShortcutEditor
             {
                 var next = ShortcutSettings.Create(inputs.ToDictionary(x => x.Key, x => x.Value.Text));
                 if (owner.ChangeShortcuts is not { } change) throw new InvalidOperationException("常駐ランチャーから設定してください。");
+                if (ShortcutSettings.Bindings.Any(b => b.Global && next[b.Id] != Keys.None && next[b.Id] != owner.Shortcuts[b.Id] &&
+                    (next[b.Id] & ~Keys.KeyCode) == Keys.None) &&
+                    MessageBox.Show(dialog, "修飾キーのないグローバルキーは通常の文字入力や操作を無効にします。保存しますか？", "確認", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
                 change(next);
                 dialog.Close();
             }
@@ -65,6 +70,49 @@ static class ShortcutEditor
         }));
         footer.Controls.Add(Launcher.Button("キャンセル", dialog.Close));
         owner.Theme(dialog);
-        dialog.ShowDialog(owner);
+        var hotkeys = owner.GlobalHotkeys;
+        if (hotkeys != null) hotkeys.Paused = true;
+        try { dialog.ShowDialog(owner); }
+        finally { if (hotkeys != null) hotkeys.Paused = false; }
+    }
+    static void Capture(Launcher owner, Form parent, ShortcutSettings.Binding binding, TextBox input)
+    {
+        if (owner.GlobalHotkeys is not { } hotkeys)
+        { MessageBox.Show(parent, "常駐ランチャーでキー登録を実行してください。"); return; }
+        using var prompt = new Form { Text = "キー登録", StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+            ClientSize = new Size(430, 145), ShowInTaskbar = false };
+        var caption = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
+            Text = "登録したいキーを押してください。\nEsc 単独またはキャンセルで中止します。" };
+        var cancel = Launcher.Button("キャンセル", () => prompt.DialogResult = DialogResult.Cancel);
+        cancel.Dock = DockStyle.Bottom;
+        prompt.Controls.Add(caption); prompt.Controls.Add(cancel);
+        prompt.Shown += (_, _) =>
+        {
+            try
+            {
+                hotkeys.BeginCapture(prompt.Handle, hotkeyReceiver);
+            }
+            catch (Exception e) { MessageBox.Show(prompt, e.Message); prompt.DialogResult = DialogResult.Cancel; }
+        };
+        void hotkeyReceiver(Keys key)
+        {
+            if (key == Keys.Escape) { prompt.DialogResult = DialogResult.Cancel; return; }
+            try
+            {
+                string text = ShortcutSettings.Format(key);
+                ShortcutSettings.Parse(text, binding.Global, binding.Id);
+                input.Text = text;
+                prompt.DialogResult = DialogResult.OK;
+            }
+            catch (ArgumentException e)
+            {
+                caption.Text = e.Message + "\n別のキーを入力してください。";
+                hotkeys.BeginCapture(prompt.Handle, hotkeyReceiver);
+            }
+        }
+        owner.Theme(prompt);
+        try { prompt.ShowDialog(parent); }
+        finally { hotkeys.EndCapture(); }
     }
 }

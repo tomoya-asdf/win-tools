@@ -25,6 +25,8 @@ sealed class Launcher : Form, IMessageFilter
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal ShortcutSettings Shortcuts { get; set; } = ShortcutSettings.Defaults();
     internal Action<ShortcutSettings>? ChangeShortcuts;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal LaunchHotkey? GlobalHotkeys { get; set; }
     internal Func<ShortcutSettings.Id, bool>? IsGlobalShortcutRegistered;
     internal event Action? ExitRequested;
     internal Func<Task>? CheckForUpdates;

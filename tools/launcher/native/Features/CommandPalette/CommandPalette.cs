@@ -8,11 +8,12 @@ sealed class CommandPalette : Form
 {
     sealed record Entry(string Name,string Search,Func<Task> Run) { public override string ToString()=>Name; }
     readonly Launcher owner;
-    readonly TextBox input=new(){Dock=DockStyle.Fill,PlaceholderText="ツール名・コマンド（例：notepad, wt: search 報告書）"};
+    readonly TextBox input=new(){Dock=DockStyle.Fill,PlaceholderText="ツール名・アプリ名・コマンド（例：notepad, wt: search 報告書）"};
     readonly ListBox matches=new(){Dock=DockStyle.Fill,IntegralHeight=false};
     readonly Label hint=NativeUi.Description("↑↓ 選択 / Enter 実行 / Esc 閉じる / cmd: 直接 / terminal: コンソール保持 / wt: 共通コマンド");
     List<Entry> entries=[];
     bool opening,executing;
+    int revision;
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     internal CommandPalette(Launcher owner)
     {
@@ -26,31 +27,18 @@ sealed class CommandPalette : Form
         FormClosing+=(_,e)=>{if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
         owner.StyleCommandPalette(this);
     }
+    internal void Dismiss() { revision++; Hide(); }
     internal async Task Reveal()
     {
         if(opening||executing||IsDisposed)return;
         if(Visible){Hide();return;}
         opening=true;
+        int version = ++revision;
         try
         {
-            var tools=await Task.Run(()=>Catalog.Read(null));
-            if(IsDisposed||!owner.CanOpenPalette)return;
-            entries=[];
-            foreach(var spec in CommandRegistry.Gui.Where(g=>g.Route is "refresh" or "custom-manage" or "workspace-manage"))
-                entries.Add(new(spec.Name,spec.Keywords??"",async()=>{
-                    switch(spec.Route)
-                    {
-                        case "refresh": NativeSettings.RequestSearchRefresh();break;
-                        case "custom-manage": owner.OpenTab(0);owner.ManageCustomTools();break;
-                        case "workspace-manage": owner.OpenTab(0);await Workspaces.Manage(owner);break;
-                    }
-                }));
-            foreach(var t in tools)
-                entries.Add(new(t.Name+"  ["+t.Category+"]",$"{t.Name} {t.Keywords} {t.Kind} {t.Path} {CommandRegistry.Aliases(t)}",async()=>{
-                    // Dialog-based tools and workspaces need a visible owner; ordinary launchers do not.
-                    if(t.Kind is "TemporaryCopy" or "TemporaryClear" or "Workspace" or "CaptureWorkspace")owner.OpenTab(0);
-                    await owner.ExecuteTool(t,fromPalette:true);
-                }));
+            var launchEntries = await LaunchEntries.Read(owner);
+            if(IsDisposed||version != revision||!owner.CanOpenPalette)return;
+            entries=launchEntries.Select(t=>new Entry(t.ToString(),t.Search,t.Run)).ToList();
             input.Clear();Filter();
             var area=Screen.FromPoint(Cursor.Position).WorkingArea;
             NativeUi.FitToArea(this,area);Location=new Point(area.Left+(area.Width-Width)/2,area.Top+Math.Max(0,(area.Height-Height)/3));
@@ -74,7 +62,7 @@ sealed class CommandPalette : Form
         try
         {
             matches.Items.Clear();
-            if(!explicitCommand)foreach(var entry in entries.Where(x=>words.All(w=>(x.Name+" "+x.Search).Contains(w,StringComparison.OrdinalIgnoreCase))).Take(100))matches.Items.Add(entry);
+            if(!explicitCommand)foreach(var entry in entries.Where(x=>words.All(w=>(x.Name+" "+x.Search).Contains(w,StringComparison.OrdinalIgnoreCase))))matches.Items.Add(entry);
             if(text.Length>0)
             {
                 string body=terminal?text[9..].Trim():explicitCommand?WorkspaceTargets.CommandBody(text):text;

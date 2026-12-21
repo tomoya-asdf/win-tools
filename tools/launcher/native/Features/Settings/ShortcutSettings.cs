@@ -5,12 +5,13 @@ namespace WinTools;
 // Stable IDs are independent of labels and tab text. Empty strings explicitly disable bindings.
 sealed class ShortcutSettings
 {
-    internal enum Id { Launch, PaletteGlobal, PaletteLocal, Tools, Files, Grep, Clipboard, History, Settings, FocusSearch, Refresh, CopyPath, OpenFolder }
+    internal enum Id { Launch, PaletteGlobal, AppLauncherGlobal, PaletteLocal, Tools, Files, Grep, Clipboard, History, Settings, FocusSearch, Refresh, CopyPath, OpenFolder }
     internal sealed record Binding(Id Id, string Label, string Default, bool Global = false);
     internal static readonly Binding[] Bindings =
     [
         new(Id.Launch, "ランチャーを開く", "", true),
         new(Id.PaletteGlobal, "コマンドパレットを開く", "Ctrl+Shift+Space", true),
+        new(Id.AppLauncherGlobal, "アプリランチャーを開く", "Alt+W", true),
         new(Id.PaletteLocal, "コマンドパレットを開く", "Ctrl+Shift+P"),
         new(Id.Tools, "ツール検索", "Ctrl+1"), new(Id.Files, "ファイル検索", "Ctrl+2"),
         new(Id.Grep, "Grep検索", "Ctrl+3"), new(Id.Clipboard, "クリップボード履歴", "Ctrl+4"),
@@ -19,6 +20,7 @@ sealed class ShortcutSettings
         new(Id.CopyPath, "選択パスをコピー（検索結果一覧）", "Ctrl+C"),
         new(Id.OpenFolder, "選択項目のフォルダを開く（検索タブ）", "Ctrl+Enter")
     ];
+    internal const Keys WinModifier = (Keys)0x80000;
     internal static readonly Id[] Tabs = [Id.Tools, Id.Files, Id.Grep, Id.Clipboard, Id.History, Id.Settings];
     internal static string PathName => Path.Combine(Program.UserDir, "KeyboardShortcuts.json");
     readonly Dictionary<Id, Keys> keys;
@@ -48,8 +50,15 @@ sealed class ShortcutSettings
         var data = Palette.Parse(json);
         if (data.TryGetValue("SchemaVersion", out var schema) && !Equals(schema, 1))
             throw new InvalidDataException("未対応のショートカット設定バージョンです。");
-        return Create(Bindings.ToDictionary(b => b.Id, b => data.TryGetValue(b.Id.ToString(), out var v)
-            ? v as string ?? throw new InvalidDataException("ショートカット設定値が不正です: " + b.Id) : b.Default));
+        var values = Bindings.ToDictionary(b => b.Id, b => data.TryGetValue(b.Id.ToString(), out var v)
+            ? v as string ?? throw new InvalidDataException("ショートカット設定値が不正です: " + b.Id) : b.Default);
+        if (!data.ContainsKey(nameof(Id.AppLauncherGlobal)))
+        {
+            var proposed = Parse(values[Id.AppLauncherGlobal], true, Id.AppLauncherGlobal);
+            if (Bindings.Any(b => b.Id != Id.AppLauncherGlobal && Parse(values[b.Id], b.Global, b.Id) == proposed))
+                values[Id.AppLauncherGlobal] = "";
+        }
+        return Create(values);
     }
     // The smoke test uses the same serialization path as Save().
     internal string Serialize()
@@ -96,8 +105,8 @@ sealed class ShortcutSettings
         Keys modifiers = Keys.None;
         foreach (var part in parts.SkipLast(1))
         {
-            Keys flag = part switch { "CTRL" or "CONTROL" => Keys.Control, "SHIFT" => Keys.Shift, "ALT" => Keys.Alt, _ => Keys.None };
-            if (flag == Keys.None || (modifiers & flag) != 0) throw new ArgumentException("修飾キーは Ctrl / Alt / Shift を重複せず指定してください。");
+            Keys flag = part switch { "CTRL" or "CONTROL" => Keys.Control, "SHIFT" => Keys.Shift, "ALT" => Keys.Alt, "WIN" or "WINDOWS" when global => WinModifier, _ => Keys.None };
+            if (flag == Keys.None || (modifiers & flag) != 0) throw new ArgumentException("修飾キーは Ctrl / Alt / Shift（グローバルのみ Win）を重複せず指定してください。");
             modifiers |= flag;
         }
         string last = parts[^1];
@@ -105,18 +114,33 @@ sealed class ShortcutSettings
         if (last.Length == 1 && (last[0] is >= 'A' and <= 'Z' or >= '0' and <= '9')) key = (Keys)last[0];
         else if (last == "SPACE") key = Keys.Space;
         else if (last == "ENTER") key = Keys.Enter;
-        else if (last.StartsWith("F", StringComparison.Ordinal) && int.TryParse(last[1..], out int n) && n >= 1 && n <= 12 && last == "F" + n) key = (Keys)((int)Keys.F1 + n - 1);
-        else throw new ArgumentException("A～Z、0～9、F1～F12、Space、Enter を指定してください。");
+        else if (last.Length > 0 && char.IsLetter(last[0]) && last.All(char.IsLetterOrDigit) && Enum.TryParse<Keys>(last, true, out var named) && SupportedKey(named, global)) key = named;
+        else throw new ArgumentException("対応する英数字・Fキー・Space・Enter 等を指定してください。");
         bool function = (int)key >= (int)Keys.F1 && (int)key <= (int)Keys.F12;
-        int count = parts.Length - 1;
-        if (global && (count < 2 || key == Keys.Enter)) throw new ArgumentException("グローバルキーは修飾キー2個以上＋英数字 / Fキー / Space で指定してください。");
         if (!global && !function && (modifiers & (Keys.Control | Keys.Alt)) == 0) throw new ArgumentException("英数字・Space・Enter には Ctrl または Alt が必要です。");
         var combined = modifiers | key;
-        if (combined == (Keys.Alt | Keys.F4) || combined == (Keys.Shift | Keys.F10) || key == Keys.F12 && global || combined == (Keys.Control | Keys.Alt | Keys.Enter))
+        if (global && (combined == (Keys.Control | Keys.Alt | Keys.Delete) || combined == (WinModifier | Keys.L)))
+            throw new ArgumentException("Windows のセキュリティ操作は割り当てできません。");
+        if (!global && (combined == (Keys.Alt | Keys.F4) || combined == (Keys.Shift | Keys.F10) || combined == (Keys.Control | Keys.Alt | Keys.Enter)))
             throw new ArgumentException("Windows または標準操作用の予約キーです。");
-        if (modifiers == Keys.Control && (key is Keys.A or Keys.V or Keys.X or Keys.Z or Keys.Y || key == Keys.C && id != Id.CopyPath))
+        if (!global && modifiers == Keys.Control && (key is Keys.A or Keys.V or Keys.X or Keys.Z or Keys.Y || key == Keys.C && id != Id.CopyPath))
             throw new ArgumentException("標準のテキスト編集キーは割り当てできません（パスコピーの Ctrl+C を除く）。");
         return combined;
+    }
+    static bool SupportedKey(Keys key, bool global)
+    {
+        int code = (int)key;
+        if (code >= (int)Keys.A && code <= (int)Keys.Z || code >= (int)Keys.D0 && code <= (int)Keys.D9 ||
+            code >= (int)Keys.F1 && code <= (int)(global ? Keys.F24 : Keys.F12) || key is Keys.Space or Keys.Enter)
+            return true;
+        if (!global) return false;
+        return key is Keys.Tab or Keys.Escape or Keys.Back or Keys.Delete or Keys.Insert or Keys.Home or Keys.End
+            or Keys.PageUp or Keys.PageDown or Keys.Left or Keys.Right or Keys.Up or Keys.Down
+            or Keys.PrintScreen or Keys.Pause or Keys.Apps or Keys.Oemplus or Keys.OemMinus or Keys.Oemcomma
+            or Keys.OemPeriod or Keys.OemQuestion or Keys.OemSemicolon or Keys.OemQuotes or Keys.OemOpenBrackets
+            or Keys.OemCloseBrackets or Keys.OemPipe or Keys.Oemtilde or Keys.OemBackslash
+            or Keys.Add or Keys.Subtract or Keys.Multiply or Keys.Divide or Keys.Decimal
+            || code >= (int)Keys.NumPad0 && code <= (int)Keys.NumPad9;
     }
     internal static string Format(Keys value)
     {
@@ -125,6 +149,7 @@ sealed class ShortcutSettings
         if ((value & Keys.Control) != 0) parts.Add("Ctrl");
         if ((value & Keys.Alt) != 0) parts.Add("Alt");
         if ((value & Keys.Shift) != 0) parts.Add("Shift");
+        if ((value & WinModifier) != 0) parts.Add("Win");
         var key = value & Keys.KeyCode;
         parts.Add(key == Keys.Space ? "Space" : key == Keys.Enter ? "Enter" : (int)key >= '0' && (int)key <= '9' ? ((char)(int)key).ToString() : key.ToString());
         return string.Join("+", parts);

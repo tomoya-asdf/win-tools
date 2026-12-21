@@ -81,6 +81,7 @@ static class Resident
             if (!SetForegroundWindow(active.Handle)) FlashWindow(active.Handle, true);
         }
         using var commandPalette = new CommandPalette(form);
+        using var appLauncher = new AppLauncher(form);
         bool followVirtualDesktop = new Palette().Bool("FollowVirtualDesktop", true);
         Guid? wallpaperDesktop = null;
         using var desktopFollowTimer = new System.Windows.Forms.Timer { Interval = 500 };
@@ -104,7 +105,7 @@ static class Resident
                     }
                 }
                 if (!followVirtualDesktop) return;
-                foreach (var window in new Form[] { form, commandPalette })
+                foreach (var window in new Form[] { form, commandPalette, appLauncher })
                     if (window.IsHandleCreated && WorkspaceDesktop.TryId(window.Handle, out var desktop) && desktop != current)
                         WorkspaceDesktop.MoveOwnWindow(window.Handle, current);
             }
@@ -115,11 +116,18 @@ static class Resident
         async void ShowPalette()
         {
             if(!form.CanOpenPalette)return;
-            try { await commandPalette.Reveal(); }
+            try { appLauncher.Hide(); await commandPalette.Reveal(); }
             catch(Exception e){tray.ShowBalloonTip(5000,"Win Tools",e.Message,ToolTipIcon.Warning);}
         }
+        async void ShowApps()
+        {
+            if (!form.CanOpenPalette) return;
+            try { commandPalette.Dismiss(); await appLauncher.Reveal(); }
+            catch (Exception e) { appLauncher.Hide(); tray.ShowBalloonTip(5000, "Win Tools", e.Message, ToolTipIcon.Warning); }
+        }
         form.ShowCommandPalette=ShowPalette;
-        using var hotkey = new LaunchHotkey(Reveal, ShowPalette);
+        using var hotkey = new LaunchHotkey(Reveal, ShowPalette, ShowApps);
+        form.GlobalHotkeys = hotkey;
         string? hotkeyError = null;
         try { form.Shortcuts = ShortcutSettings.Load(); }
         catch (Exception e) { hotkeyError = "ショートカット設定の読み込みに失敗しました。既定値で起動します。\n" + e.Message; }
@@ -127,11 +135,13 @@ static class Resident
         hotkeyError = string.Join("\n", new[] { hotkeyError, registrationError }.Where(x => !string.IsNullOrEmpty(x)));
         var launcherItem = menu.Items.Add("Win Tools を開く", null, (_, _) => Reveal());
         var paletteItem = menu.Items.Add("コマンドパレット", null, (_, _) => ShowPalette());
+        var appsItem = menu.Items.Add("アプリランチャー", null, (_, _) => ShowApps());
         void UpdateHotkeyLabels()
         {
             string Caption(string label, ShortcutSettings.Id id) => hotkey.IsRegistered(id) ? $"{label} ({form.Shortcuts.Text(id)})" : label;
             launcherItem.Text = Caption("Win Tools を開く", ShortcutSettings.Id.Launch);
             paletteItem.Text = Caption("コマンドパレット", ShortcutSettings.Id.PaletteGlobal);
+            appsItem.Text = Caption("アプリランチャー", ShortcutSettings.Id.AppLauncherGlobal);
         }
         form.IsGlobalShortcutRegistered = hotkey.IsRegistered;
         form.ChangeShortcuts = next =>

@@ -12,6 +12,7 @@ static class NativeSmoke
     {
         var defaults = ShortcutSettings.Defaults();
         if (!defaults.Matches(ShortcutSettings.Id.PaletteGlobal, Keys.Control | Keys.Shift | Keys.Space) ||
+            !defaults.Matches(ShortcutSettings.Id.AppLauncherGlobal, Keys.Alt | Keys.W) ||
             !defaults.Matches(ShortcutSettings.Id.Refresh, Keys.F5) || defaults.Matches(ShortcutSettings.Id.Launch, Keys.None)) return Fail();
         var edited = ShortcutSettings.Create(new Dictionary<ShortcutSettings.Id, string> {
             [ShortcutSettings.Id.PaletteGlobal] = "Alt+Ctrl+Q", [ShortcutSettings.Id.Refresh] = "", [ShortcutSettings.Id.Files] = "F8" });
@@ -33,8 +34,25 @@ static class NativeSmoke
             catch (ArgumentException) { return true; }
         }
         if (!Reject(ShortcutSettings.Id.Launch, "Ctrl+Shift+Space") || !Reject(ShortcutSettings.Id.Files, "Ctrl+1") ||
-            !Reject(ShortcutSettings.Id.Launch, "A") || !Reject(ShortcutSettings.Id.Files, "Alt+F4") ||
+            !Reject(ShortcutSettings.Id.Launch, "Ctrl+Alt+Delete") || !Reject(ShortcutSettings.Id.Launch, "Win+L") ||
+            !Reject(ShortcutSettings.Id.Launch, "Alt+W") || !Reject(ShortcutSettings.Id.Files, "Alt+F4") ||
             !Reject(ShortcutSettings.Id.Files, "Ctrl+V") || !Reject(ShortcutSettings.Id.Files, "Ctrl+Ctrl+Q")) return Fail();
+        var single = ShortcutSettings.Create(new Dictionary<ShortcutSettings.Id, string> {
+            [ShortcutSettings.Id.Launch] = "A", [ShortcutSettings.Id.PaletteGlobal] = "Win+E",
+            [ShortcutSettings.Id.AppLauncherGlobal] = "Alt+F4" });
+        if (single[ShortcutSettings.Id.Launch] != Keys.A ||
+            single[ShortcutSettings.Id.PaletteGlobal] != (ShortcutSettings.WinModifier | Keys.E) ||
+            single[ShortcutSettings.Id.AppLauncherGlobal] != (Keys.Alt | Keys.F4) ||
+            ShortcutSettings.Read(single.Serialize()).Text(ShortcutSettings.Id.PaletteGlobal) != "Win+E") return Fail();
+        var migrated = ShortcutSettings.Read("{\"SchemaVersion\":1,\"Launch\":\"Ctrl+Alt+Q\"}");
+        if (migrated.Text(ShortcutSettings.Id.Launch) != "Ctrl+Alt+Q" ||
+            migrated.Text(ShortcutSettings.Id.AppLauncherGlobal) != "Alt+W") return Fail();
+        var collision = ShortcutSettings.Read("{\"SchemaVersion\":1,\"Files\":\"Alt+W\"}");
+        if (collision.Text(ShortcutSettings.Id.Files) != "Alt+W" ||
+            collision[ShortcutSettings.Id.AppLauncherGlobal] != Keys.None) return Fail();
+        if (ShortcutSettings.Parse(ShortcutSettings.Format(Keys.Alt | Keys.Oemcomma), true, ShortcutSettings.Id.Launch) != (Keys.Alt | Keys.Oemcomma) ||
+            InstalledApps.GuessCategory("Visual Studio Code") != "開発" ||
+            InstalledApps.GuessCategory("Microsoft Excel") != "Office・仕事") return Fail();
         return (WorkspaceStatusDrawing.MarkerColor("running") == Color.FromArgb(32, 166, 80) &&
             WorkspaceStatusDrawing.MarkerColor("stopped") == Color.FromArgb(234, 179, 8) &&
             WorkspaceStatusDrawing.MarkerColor("unknown") == Color.Gray && WorkspaceStatusDrawing.MarkerColor("") == null) || Fail();
@@ -264,7 +282,6 @@ static class NativeSmoke
         var backup = Path.Combine(root, "backup");
         const string launcher = "WinTools.Launcher.exe";
         const string search = "WinTools.Search.exe";
-        const string explorer = "WinTools.Explorer.exe";
         const string catalog = "WinTools.Builtins.json";
         File.WriteAllText(Path.Combine(root, launcher), "old");
         foreach (var name in new[] { search, catalog }) File.WriteAllText(Path.Combine(bin, name), "old");

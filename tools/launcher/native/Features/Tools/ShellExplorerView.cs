@@ -32,7 +32,7 @@ sealed class ExplorerPaneSite : IWinToolsShellServiceProvider,IWinToolsExplorerP
         result=0;
         if(service!=Visibility)return unchecked((int)0x80004002); // E_NOINTERFACE
         nint unknown=Marshal.GetIUnknownForObject(this);
-        try{return Marshal.QueryInterface(unknown,ref iid,out result);}
+        try{return Marshal.QueryInterface(unknown,in iid,out result);}
         finally{Marshal.Release(unknown);}
     }
     public int GetPaneState(ref Guid pane,out uint state)
