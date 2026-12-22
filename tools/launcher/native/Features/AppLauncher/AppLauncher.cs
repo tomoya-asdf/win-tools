@@ -50,6 +50,14 @@ sealed class AppLauncher : Form
             if (node.Tag is LaunchEntry) _ = Execute(node);
             else if (node.IsExpanded) node.Collapse(); else node.Expand();
         };
+        tree.KeyDown += (_, e) =>
+        {
+            if (e.KeyData == Keys.Right && tree.SelectedNode is { Tag: LaunchEntry } node)
+            {
+                e.SuppressKeyPress = true;
+                _ = Execute(node);
+            }
+        };
     }
 
     internal void Reveal()
@@ -113,7 +121,8 @@ sealed class AppLauncher : Form
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (keyData == Keys.Escape) { Hide(); return true; }
-        if (keyData == Keys.Enter && tree.SelectedNode is { } node)
+        if (tree.SelectedNode is { } node &&
+            (keyData == Keys.Enter || keyData == Keys.Right && node.Tag is LaunchEntry))
         {
             if (node.Tag is LaunchEntry) _ = Execute(node);
             else if (node.IsExpanded) node.Collapse(); else node.Expand();

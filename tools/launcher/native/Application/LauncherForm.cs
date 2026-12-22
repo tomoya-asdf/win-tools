@@ -17,7 +17,7 @@ sealed class Launcher : Form, IMessageFilter
     readonly Dictionary<string, DateTimeOffset> latest = new(StringComparer.OrdinalIgnoreCase);
     readonly ToolTabs toolTabs;
     internal Control ClipboardPage => toolTabs.ClipboardContent;
-    internal bool ReadyToCloseTools() => !toolTabs.HasModalWindow&&toolTabs.ReadyToClose();
+    internal bool ReadyToCloseTools() => !GlazeSettings.Busy&&!toolTabs.HasModalWindow&&toolTabs.ReadyToClose();
     internal void RestoreExplorerSession()=>toolTabs.RestoreExplorerSession();
     internal Form DialogHost => Form.ActiveForm is { } active&&toolTabs?.Windows.Contains(active)==true?active:this;
     internal event Action? RestartRequested;

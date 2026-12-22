@@ -3,7 +3,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>2.13.3</Version>
+    <Version>2.13.4</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <AssemblyName>WinTools.Core</AssemblyName>
     <RootNamespace>WinTools</RootNamespace>
@@ -12,6 +12,7 @@
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.0" />
     <PackageReference Include="SQLite3MC.PCLRaw.bundle" Version="2.7.1" />
     <PackageReference Include="System.Diagnostics.EventLog" Version="10.0.0" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
     <EmbeddedResource Include="WinTools.Builtins.json" LogicalName="WinTools.Builtins.json" />
     <InternalsVisibleTo Include="WinTools.Launcher" />
     <InternalsVisibleTo Include="WinTools.Workspace" />

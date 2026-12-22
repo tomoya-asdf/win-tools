@@ -14,6 +14,8 @@ Windows x64 / .NET 10 SDK / Rust stable (MSVC) / Visual Studio C++ ビルドツ�
 - `tools/cli/native/`, `tools/mcp/native/`: Coreを `ProjectReference` するコンソールEXE。ランチャーの全ソースをリンクしません。
 - `tools/logs/lib/`: NTFS USN Journal の読み取りライブラリ。
 - `tools/glazewm/`: GlazeWM 設定、Rust 補助ツール、IPC とマウス・キーボード操作。
+- `tools/launcher/native/Features/GlazeWM/`: 専用設定画面、Windows デスクトップと GlazeWM の同期、配置保存・復元。
+- `tools/core/GlazeProfile.cs`: デスクトップ・モニター別の設定生成、同期の対応関係。
 
 - `tools/core/WinTools.Core.csproj`: Windows向けの独立クラスライブラリ（WinForms非依存）。GUI・CLI・MCP・Workspace・Explorerが参照。
 - `tools/core/CommandRegistry.cs`: CLI/MCP/共通パレットのID、説明、引数個数、オプション、公開可否、処理ハンドラー。

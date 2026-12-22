@@ -70,6 +70,23 @@ static class NativeSmoke
     internal static bool Run(List<Tool> tools)
     {
         if (!ShortcutSmoke()) return Fail();
+        var savedWindow = new GlazeLayouts.SavedWindow("previous", "editor", "Editor", "notes", 0, 0, 800, 600, "tiling", false, false);
+        var savedLayout = new GlazeLayouts.SavedLayout("desktop", "monitor", "desktop", "horizontal", 1920, 1080, DateTimeOffset.Now, [savedWindow]);
+        var reopened = new GlazeContainer { Id = "new", ProcessName = "editor", ClassName = "Editor", Title = "notes" };
+        var ambiguous = new GlazeContainer { Id = "other", ProcessName = "editor", ClassName = "Editor", Title = "notes" };
+        if (GlazeLayouts.Match(savedLayout, [reopened]).Single().Window != reopened ||
+            GlazeLayouts.Match(savedLayout, [reopened, ambiguous]).Count != 0) return Fail();
+        if (Environment.GetEnvironmentVariable("WINTOOLS_TEST_GLAZE_IPC") == "1")
+        {
+            var snapshot = Task.Run(async () =>
+            {
+                using var client = await GlazeClient.Connect();
+                _ = await client.Paused();
+                return await client.Snapshot();
+            }).GetAwaiter().GetResult();
+            if (snapshot.Monitors.Length == 0 || snapshot.Workspaces.Any(w => !Guid.TryParse(w.Container.Id, out _))) return Fail();
+            Console.Error.WriteLine($"GlazeWM read-only IPC passed ({snapshot.Monitors.Length} monitor(s)).");
+        }
         using (var owner = new Launcher())
         using (var catalog = new LaunchEntries(owner))
         using (var appLauncher = new AppLauncher(owner, catalog))

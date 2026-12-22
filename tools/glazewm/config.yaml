@@ -50,7 +50,7 @@ window_rules:
     match:
       # Win Tools transient surfaces must never be tiled or focused as tiles.
       - window_process: { equals: 'WinTools.Launcher' }
-        window_title: { regex: '^Win Tools(?: \| (?:アプリランチャー|コマンドパレット))?$' }
+        window_title: { regex: '^Win Tools(?: \| (?:アプリランチャー|コマンドパレット|GlazeWM))?$' }
       - window_process: { equals: 'WinTools.Workspace' }
       - window_process: { equals: 'zebar' }
       - window_process: { equals: 'PowerToys.PowerLauncher' }

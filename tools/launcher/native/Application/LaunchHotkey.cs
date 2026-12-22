@@ -10,6 +10,11 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
     const int Dispatch = 0x8001, Captured = 0x8002;
     readonly Action reveal, openPalette, openApps;
     readonly Action<string> runTarget;
+    readonly Action dismissPalette;
+    readonly Func<Keys, bool> isGlazeShortcut;
+    readonly Action<Keys> runGlazeShortcut;
+    volatile bool paletteVisible;
+    internal bool PaletteVisible { set => paletteVisible = value; }
     readonly Dictionary<Id, Keys> registered = new();
     readonly Dictionary<Keys, string> targets = new();
     readonly HashSet<int> held = new(), suppressed = new();
@@ -53,9 +58,12 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
     }
 
 
-    internal LaunchHotkey(Action reveal, Action openPalette, Action openApps, Action<string> runTarget)
+    internal LaunchHotkey(Action reveal, Action openPalette, Action openApps, Action<string> runTarget,
+        Action dismissPalette, Func<Keys, bool> isGlazeShortcut, Action<Keys> runGlazeShortcut)
     {
         this.reveal = reveal; this.openPalette = openPalette; this.openApps = openApps; this.runTarget = runTarget;
+        this.dismissPalette = dismissPalette;
+        this.isGlazeShortcut = isGlazeShortcut; this.runGlazeShortcut = runGlazeShortcut;
         callback = OnKey;
         CreateHandle(new CreateParams { Parent = new IntPtr(-3) });
         dispatchWindow = Handle;
@@ -183,7 +191,8 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
                             if (PostMessage(dispatchWindow, Captured, (IntPtr)captureGeneration, (IntPtr)(int)chord))
                             { capturePending = true; suppressed.Add(vk); return (IntPtr)1; }
                         }
-                        else if (!paused && capture == null && (registered.ContainsValue(chord) || targets.ContainsKey(chord)))
+                        else if (!paused && capture == null && (chord == Keys.Escape && paletteVisible ||
+                            registered.ContainsValue(chord) || targets.ContainsKey(chord) || isGlazeShortcut(chord)))
                         {
                             if (PostMessage(dispatchWindow, Dispatch, (IntPtr)generation, (IntPtr)(int)chord))
                             { suppressed.Add(vk); return (IntPtr)1; }
@@ -211,7 +220,8 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
                 if (!paused && capture == null && message.WParam.ToInt32() == generation)
                 {
                     var chord = (Keys)message.LParam.ToInt32();
-                    foreach (var id in Globals)
+                    if(chord == Keys.Escape && paletteVisible) action = dismissPalette;
+                    else foreach (var id in Globals)
                         if (registered.TryGetValue(id, out var key) && key == chord)
                         {
                             action = id == Id.Launch ? reveal : id == Id.PaletteGlobal ? openPalette : openApps;
@@ -219,6 +229,7 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
                         }
                     if (action == null && targets.TryGetValue(chord, out var target))
                         action = () => runTarget(target);
+                    if (action == null && isGlazeShortcut(chord)) action = () => runGlazeShortcut(chord);
                 }
             }
             action?.Invoke();

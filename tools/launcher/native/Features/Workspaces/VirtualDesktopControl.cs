@@ -5,6 +5,8 @@ using System.Text.Json;
 
 namespace WinTools;
 
+internal sealed record DesktopSnapshot(Guid Current, Guid[] Desktops);
+
 // Parent-side client. No private Explorer COM calls are permitted in this process.
 static class VirtualDesktopControl
 {
@@ -132,6 +134,7 @@ static class VirtualDesktopControl
     internal static Task<bool> EnsureAsync(bool retry = false) => Task.Run(() => EnsureCompatible(retry));
     internal static Task<Guid> CurrentAsync() => Task.Run(Current);
     internal static Task<Guid[]> ListAsync() => Task.Run(List);
+    internal static Task<DesktopSnapshot> SnapshotAsync() => Task.Run(() => Call<DesktopSnapshot>("snapshot"));
     internal static Task<Guid> CreateAsync() => Task.Run(() => Call<Guid>("create"));
     internal static Task RenameAsync(Guid id, string name) => Task.Run(() => Rename(id, name));
     internal static Task SwitchAsync(Guid id) => Task.Run(() => Switch(id));

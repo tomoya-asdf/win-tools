@@ -1,6 +1,6 @@
 [package]
 name = "wintools-glazewm"
-version = "2.13.3"
+version = "2.13.4"
 edition = "2021"
 license = "MIT"
 

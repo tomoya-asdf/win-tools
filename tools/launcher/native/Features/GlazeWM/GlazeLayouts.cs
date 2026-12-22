@@ -1,0 +1,138 @@
+using System.Text.Json;
+
+namespace WinTools;
+
+// Saved geometry belongs to the workspace and the physical monitor. Use the
+// Win Tools registration ID when a registered desktop can be recreated.
+sealed class GlazeLayouts
+{
+    internal sealed record SavedWindow(string Id, string Process, string Class, string Title,
+        int X, int Y, int Width, int Height, string State, bool OnTop, bool Maximized);
+    internal sealed record SavedLayout(string Scope, string Monitor, string Caption, string Direction,
+        int Width, int Height, DateTimeOffset SavedAt, SavedWindow[] Windows);
+    static string PathName => Path.Combine(Program.UserDir, "GlazeWM.Layouts.json");
+    Dictionary<string, SavedLayout> saved;
+    internal GlazeLayouts()
+    {
+        try
+        {
+            saved = File.Exists(PathName) ? JsonSerializer.Deserialize<Dictionary<string, SavedLayout>>(
+                File.ReadAllText(PathName), Program.Json) ?? new() : new();
+        }
+        catch (Exception e) { System.Diagnostics.Trace.WriteLine(e.Message); saved = new(); }
+    }
+    static string Scope(GlazeWorkspace workspace, IReadOnlyDictionary<string, GlazeProfile.Workspace> mapping)
+    {
+        if (!mapping.TryGetValue(workspace.Name, out var mapped)) return "glaze:" + workspace.Name;
+        var registration = WorkspaceStore.ReadDesktops().FirstOrDefault(pair => pair.Value.Desktop == mapped.Desktop).Key;
+        return registration == Guid.Empty ? "desktop:" + mapped.Desktop.ToString("D") : "workspace:" + registration.ToString("D");
+    }
+    static string Key(string scope, string monitor) => scope + "|" + monitor;
+    internal string Key(GlazeWorkspace workspace, IReadOnlyDictionary<string, GlazeProfile.Workspace> mapping) =>
+        Key(Scope(workspace, mapping), workspace.Monitor.MonitorKey);
+    internal SavedLayout? Find(GlazeWorkspace workspace, IReadOnlyDictionary<string, GlazeProfile.Workspace> mapping) =>
+        saved.GetValueOrDefault(Key(workspace, mapping));
+    internal int Count => saved.Count;
+    internal void Capture(IEnumerable<GlazeWorkspace> workspaces, IReadOnlyDictionary<string, GlazeProfile.Workspace> mapping,
+        IReadOnlyDictionary<nint, Guid> nativeIds, bool automatic)
+    {
+        bool changed = false;
+        var next = new Dictionary<string, SavedLayout>(saved);
+        foreach (var workspace in workspaces)
+        {
+            var monitor = workspace.Monitor;
+            if (monitor.Width <= 0 || monitor.Height <= 0) continue;
+            var windows = workspace.Windows.Where(w => w.Width > 0 && w.Height > 0 && w.State != null &&
+                (!mapping.TryGetValue(workspace.Name, out var mapped) ||
+                    nativeIds.GetValueOrDefault((nint)w.Handle) == mapped.Desktop))
+                .Select(w => new SavedWindow(w.Id, w.ProcessName, w.ClassName, w.Title, w.X - monitor.X,
+                    w.Y - monitor.Y, w.Width, w.Height, w.State!.Type, w.State.ShownOnTop, w.State.Maximized)).ToList();
+            if (windows.Count == 0) continue;
+            string scope = Scope(workspace, mapping);
+            string key = Key(scope, monitor.MonitorKey);
+            var old = next.GetValueOrDefault(key);
+            // Closed/unmanaged windows can return after a desktop switch.
+            if (automatic && old != null)
+                windows.AddRange(old.Windows.Where(previous => !windows.Any(current => SameIdentity(previous, current))));
+            string direction = workspace.Container.TilingDirection == "vertical" ? "vertical" : "horizontal";
+            if (old != null && old.Direction == direction && old.Width == monitor.Width && old.Height == monitor.Height &&
+                old.Windows.SequenceEqual(windows)) continue;
+            next[key] = new(scope, monitor.MonitorKey, workspace.Container.DisplayName ?? workspace.Name,
+                direction, monitor.Width, monitor.Height, DateTimeOffset.Now, windows.ToArray());
+            changed = true;
+        }
+        if (!changed) return;
+        AtomicFile.Write(PathName, JsonSerializer.Serialize(next, new JsonSerializerOptions { WriteIndented = true }));
+        saved = next;
+    }
+
+    static bool SameIdentity(SavedWindow first, SavedWindow second) =>
+        first.Process.Equals(second.Process, StringComparison.OrdinalIgnoreCase) &&
+        first.Class == second.Class && first.Title == second.Title;
+
+    internal static IReadOnlyList<(SavedWindow Saved, GlazeContainer Window)> Match(SavedLayout layout, GlazeContainer[] windows)
+    {
+        var pairs = new List<(SavedWindow, GlazeContainer)>();
+        var remaining = windows.ToList();
+        foreach (var previous in layout.Windows)
+        {
+            bool SameApp(GlazeContainer w) => w.ProcessName.Equals(previous.Process, StringComparison.OrdinalIgnoreCase) && w.ClassName == previous.Class;
+            var live = remaining.FirstOrDefault(w => w.Id == previous.Id && SameApp(w));
+            if (live == null)
+            {
+                var exact = remaining.Where(w => SameApp(w) && w.Title == previous.Title).ToArray();
+                // Multiple identical windows do not have a durable identity.
+                if (exact.Length == 1 && layout.Windows.Count(w => SameIdentity(previous, w)) == 1) live = exact[0];
+                else if (exact.Length == 0)
+                {
+                    var app = remaining.Where(SameApp).ToArray();
+                    if (app.Length == 1 && layout.Windows.Count(w => w.Process.Equals(previous.Process, StringComparison.OrdinalIgnoreCase) && w.Class == previous.Class) == 1)
+                        live = app[0];
+                }
+            }
+            if (live == null) continue;
+            pairs.Add((previous, live)); remaining.Remove(live);
+        }
+        return pairs;
+    }
+
+    internal async Task<int> Restore(GlazeClient client, GlazeWorkspace workspace,
+        IReadOnlyDictionary<string, GlazeProfile.Workspace> mapping, IReadOnlyDictionary<nint, Guid> nativeIds,
+        HashSet<string>? newWindows = null)
+    {
+        var layout = Find(workspace, mapping);
+        if (layout == null || layout.Width <= 0 || layout.Height <= 0) return 0;
+        var candidates = workspace.Windows.Where(w => !mapping.TryGetValue(workspace.Name, out var mapped) ||
+            nativeIds.GetValueOrDefault((nint)w.Handle) == mapped.Desktop).ToArray();
+        var pairs = Match(layout, candidates).Where(pair => newWindows == null || newWindows.Contains(pair.Window.Id)).ToArray();
+        if (pairs.Length == 0) return 0;
+        if (workspace.Container.TilingDirection != layout.Direction)
+            await client.Command("set-tiling-direction " + (layout.Direction == "vertical" ? "vertical" : "horizontal"), workspace.Container.Id);
+        var monitor = workspace.Monitor;
+        foreach (var (previous, window) in pairs)
+        {
+            int x = monitor.X + (int)Math.Round(previous.X * (double)monitor.Width / layout.Width);
+            int y = monitor.Y + (int)Math.Round(previous.Y * (double)monitor.Height / layout.Height);
+            int width = Math.Max(100, (int)Math.Round(previous.Width * (double)monitor.Width / layout.Width));
+            int height = Math.Max(80, (int)Math.Round(previous.Height * (double)monitor.Height / layout.Height));
+            string size = $"--width {width}px --height {height}px";
+            switch (previous.State)
+            {
+                case "tiling":
+                    if (window.State?.Type != "tiling") await client.Command("set-tiling", window.Id);
+                    await client.Command("size " + size, window.Id);
+                    break;
+                case "floating":
+                    await client.Command($"set-floating --centered=false --shown-on-top={previous.OnTop.ToString().ToLowerInvariant()} --x-pos {x} --y-pos {y} {size}", window.Id);
+                    break;
+                case "fullscreen":
+                    await client.Command($"set-fullscreen --maximized={previous.Maximized.ToString().ToLowerInvariant()}", window.Id);
+                    break;
+                case "minimized":
+                    if (window.State?.Type != "minimized") await client.Command("set-minimized", window.Id);
+                    break;
+            }
+        }
+        return pairs.Length;
+    }
+}

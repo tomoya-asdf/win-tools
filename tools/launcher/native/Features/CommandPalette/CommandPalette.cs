@@ -15,7 +15,11 @@ sealed class CommandPalette : Form
     readonly Label hint=NativeUi.Description("↑↓ 選択 / Enter 実行 / Esc 閉じる / cmd: 直接 / terminal: コンソール保持 / wt: 共通コマンド");
     List<Entry> entries=[];
     bool executing;
+    bool activating;
+    long activationDeadline;
+    readonly System.Windows.Forms.Timer foregroundWatch = new() { Interval = 40 };
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     internal CommandPalette(Launcher owner, LaunchEntries catalog)
     {
         this.owner=owner;this.catalog=catalog;Text="Win Tools | コマンドパレット";Icon=Program.AppIcon.Value;AutoScaleMode=AutoScaleMode.Font;
@@ -25,8 +29,19 @@ sealed class CommandPalette : Form
         layout.RowStyles.Add(new(SizeType.AutoSize));layout.RowStyles.Add(new(SizeType.Percent,100));layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.Controls.Add(input,0,0);layout.Controls.Add(matches,0,1);layout.Controls.Add(hint,0,2);Controls.Add(layout);
         input.TextChanged+=(_,_)=>Filter();matches.DoubleClick+=(_,_)=>_=Execute();
-        Deactivate+=(_,_)=>Dismiss();
-        FormClosing+=(_,e)=>{if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
+        Deactivate+=(_,_)=>{if(!activating)Dismiss();};
+        FormClosing+=(_,e)=>{if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Dismiss();}};
+        foregroundWatch.Tick+=(_,_)=>
+        {
+            if(!Visible){foregroundWatch.Stop();return;}
+            if(GetForegroundWindow()==Handle){activating=false;return;}
+            if(activating && Environment.TickCount64 < activationDeadline)
+            {
+                Activate();SetForegroundWindow(Handle);input.Focus();
+                return;
+            }
+            Dismiss();
+        };
         owner.StyleCommandPalette(this);
         void Metrics() => matches.ItemHeight=Math.Max(matches.Font.Height+6,24*matches.DeviceDpi/96);
         matches.HandleCreated+=(_,_)=>Metrics();matches.DpiChangedAfterParent+=(_,_)=>Metrics();Metrics();
@@ -44,7 +59,7 @@ sealed class CommandPalette : Form
             e.DrawFocusRectangle();
         };
         catalog.LocalChanged+=Reload;catalog.AppsChanged+=Reload;
-        Disposed+=(_,_)=>{catalog.LocalChanged-=Reload;catalog.AppsChanged-=Reload;renderer.Dispose();};
+        Disposed+=(_,_)=>{catalog.LocalChanged-=Reload;catalog.AppsChanged-=Reload;foregroundWatch.Dispose();renderer.Dispose();};
         Reload();
     }
     void Reload()
@@ -58,19 +73,26 @@ sealed class CommandPalette : Form
                 if(matches.Items[i] is Entry { Launch: { } launch } && launch.Id==selected){matches.SelectedIndex=i;break;}
         }
     }
-    internal void Dismiss() { Hide(); input.Clear(); }
+    internal void Dismiss() { activating=false;foregroundWatch.Stop();Hide();input.Clear(); }
     internal void Reveal()
     {
         if(executing||IsDisposed||!owner.CanOpenPalette)return;
         if(Visible){Dismiss();return;}
         if(input.Text.Length>0)input.Clear();
-        var area=Screen.FromPoint(Cursor.Position).WorkingArea;
-        NativeUi.FitToArea(this,area);Location=new Point(area.Left+(area.Width-Width)/2,area.Top+Math.Max(0,(area.Height-Height)/3));
+        var cursor=Cursor.Position;
+        var area=Screen.FromPoint(cursor).WorkingArea;
+        NativeUi.FitToArea(this,area);
+        // Keep the pointer over the popup so focus-follows-cursor does not
+        // immediately reactivate the previously focused tiling window.
+        Location=new Point(Math.Clamp(cursor.X-Width/2,area.Left,Math.Max(area.Left,area.Right-Width)),
+            Math.Clamp(cursor.Y-24*DeviceDpi/96,area.Top,Math.Max(area.Top,area.Bottom-Height)));
         // Reused hidden forms can retain the previous virtual desktop. Move only our own window.
         try { if(!WorkspaceDesktop.IsCurrent(Handle))WorkspaceDesktop.MoveOwnWindow(Handle,WorkspaceDesktop.Current()); }
         catch(Exception e) when(e is InvalidOperationException or System.Runtime.InteropServices.COMException or InvalidCastException){Trace.WriteLine(e.Message);}
-        Show();
-        Activate();SetForegroundWindow(Handle);input.Focus();
+        activating=true;activationDeadline=Environment.TickCount64+240;
+        Show();Activate();SetForegroundWindow(Handle);input.Focus();
+        if(GetForegroundWindow()==Handle)activating=false;
+        foregroundWatch.Start();
     }
     void Filter()
     {

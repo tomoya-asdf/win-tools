@@ -74,7 +74,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
                     if let Ok(windows) = shared.windows.try_lock() {
                         if let Some(window) = windows.get(&hwnd).filter(|w| w.draggable()) {
                             let event = if button == 3 { Event::Close(window.id.clone()) }
-                                else { Event::Start(window.clone(), (hook.pt.x, hook.pt.y), button == 1) };
+                                else { Event::Start(window.clone(), (hook.pt.x, hook.pt.y), button == 2) };
                             if shared.events.send(event).is_ok() {
                                 MOUSE_BUTTON.store(button, Ordering::SeqCst);
                                 return 1;
@@ -185,7 +185,7 @@ impl Drag {
             if let Some((current, _)) = workspace_with_window(&workspaces, &self.window.id) {
                 if current["parentId"] != monitor["id"] {
                     if let Some(workspace) = monitor["children"].as_array().and_then(|children| children.iter().find(|child| child["isDisplayed"] == true)) {
-                        if let Some(name) = workspace["name"].as_str().filter(|name| name.bytes().all(|b| b.is_ascii_digit())) {
+                        if let Some(name) = workspace["name"].as_str().filter(|name| name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')) {
                             glaze.command(&self.window.id, &format!("move --workspace {name}"))?;
                             glaze.command(&self.window.id, &format!("position --x-pos {} --y-pos {}", bounds.x, bounds.y))?;
                         }

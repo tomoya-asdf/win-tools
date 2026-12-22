@@ -63,15 +63,6 @@ static class NativeSettings
         Action(p,"CLIをユーザーPATHに登録",()=>IntegrationSettings.ChangePath(true));
         Action(p,"CLIのPATH登録を解除",()=>IntegrationSettings.ChangePath(false));
         Action(p,"MCP連携…",()=>IntegrationSettings.ShowMcp(owner));
-        p.Controls.Add(NativeUi.Heading("GlazeWM / Awesome WM 操作"));
-        p.Controls.Add(NativeUi.Description("GlazeWM 3.10.x 用の設定と Rust 補助ツールを使用します。Alt+左ドラッグでサイズ調整、Alt+右ドラッグで移動。連携を有効にすると次回の Win Tools 起動時にも起動します。"));
-        var glazeStatus = NativeUi.Description("");
-        void GlazeStatus() => glazeStatus.Text = owner.Glaze?.Enabled == true ? "連携有効（次回も起動）" : "連携無効";
-        p.Controls.Add(glazeStatus); GlazeStatus();
-        var glazeActions = NativeUi.ActionRow(p);
-        Action(glazeActions,"起動・連携を有効化",()=>{(owner.Glaze ?? throw new InvalidOperationException("常駐ランチャーから起動してください。")).Start();GlazeStatus();});
-        Action(glazeActions,"連携を停止",()=>{owner.Glaze?.Stop();GlazeStatus();});
-        Action(glazeActions,"設定ファイルを開く",()=>{(owner.Glaze ?? throw new InvalidOperationException("常駐ランチャーから開いてください。")).OpenConfig();});
         p.Controls.Add(NativeUi.Heading("外観"));
         var theme=palette.Theme;
         var themeLabel=NativeUi.Description(theme.Name);

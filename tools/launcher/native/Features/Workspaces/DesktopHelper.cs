@@ -282,6 +282,7 @@ static class DesktopHelper
                 ["probe"] => Probe(),
                 ["list"] => List(),
                 ["current"] => Current(),
+                ["snapshot"] => Use(m => new DesktopSnapshot(Current(m), List(m))),
                 ["create"] => Create(),
                 ["name", var id] => ReadName(Guid.Parse(id)),
                 ["reorder", var id, var index] => ReorderResult(Guid.Parse(id), int.Parse(index)),

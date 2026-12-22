@@ -110,8 +110,8 @@ static class Resident
                     }
                 }
                 if (!followVirtualDesktop) return;
-                foreach (var window in new Form[] { form, commandPalette, appLauncher })
-                    if (window.IsHandleCreated && WorkspaceDesktop.TryId(window.Handle, out var desktop) && desktop != current)
+                foreach (var window in new Form?[] { form, commandPalette, appLauncher, GlazeSettings.Current })
+                    if (window is { IsHandleCreated: true } && WorkspaceDesktop.TryId(window.Handle, out var desktop) && desktop != current)
                         WorkspaceDesktop.MoveOwnWindow(window.Handle, current);
             }
             catch (Exception e) when (e is InvalidOperationException or COMException or InvalidCastException or System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
@@ -140,7 +140,15 @@ static class Resident
             try { await target.Run(); }
             catch (Exception e) { tray.ShowBalloonTip(5000, "Win Tools", e.Message, ToolTipIcon.Warning); }
         }
-        using var hotkey = new LaunchHotkey(Reveal, ShowPalette, ShowApps, RunTarget);
+        using var hotkey = new LaunchHotkey(Reveal, ShowPalette, ShowApps, RunTarget, commandPalette.Dismiss,
+            glaze.IsShortcut, glaze.HandleShortcut);
+        void PopupVisibility()
+        {
+            hotkey.PaletteVisible = commandPalette.Visible;
+            glaze.PopupVisible = commandPalette.Visible || appLauncher.Visible;
+        }
+        commandPalette.VisibleChanged += (_, _) => PopupVisibility();
+        appLauncher.VisibleChanged += (_, _) => PopupVisibility();
         form.GlobalHotkeys = hotkey;
         string? hotkeyError = null;
         try { form.Shortcuts = ShortcutSettings.Load(); }

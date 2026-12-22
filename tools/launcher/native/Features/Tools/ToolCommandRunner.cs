@@ -71,6 +71,9 @@ static class ToolCommandRunner
         if(spec.Standalone is { } argument)return LaunchStandalone(argument,spec.Kind=="FolderLogs"&&!IsAdministrator());
         switch(spec.Route)
         {
+            case "glaze-settings":
+                GlazeSettings.Show(owner);
+                return "Succeeded";
             case "temporary-copy":
                 var source=Ask(owner,"コピーするファイル・フォルダ（パス入力可）","");
                 if(string.IsNullOrEmpty(source))return "Cancelled";

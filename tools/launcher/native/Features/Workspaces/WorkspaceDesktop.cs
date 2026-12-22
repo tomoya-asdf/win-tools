@@ -32,6 +32,14 @@ static class WorkspaceDesktop
         try { id = Id(window); return true; }
         catch (Exception e) when (e is COMException or InvalidOperationException or InvalidCastException) { id = Guid.Empty; return false; }
     }
+    internal static Dictionary<nint, Guid> DesktopIds(IEnumerable<nint> windows) => WithManager(manager =>
+    {
+        var result = new Dictionary<nint, Guid>();
+        foreach (var window in windows)
+            if (manager.GetWindowDesktopId(window, out var desktop) >= 0 && desktop != Guid.Empty)
+                result[window] = desktop;
+        return result;
+    });
     internal static bool IsCurrent(nint window)
     {
         try { return WithManager(m => m.IsWindowOnCurrentVirtualDesktop(window, out var current) == 0 && current); }
@@ -68,6 +76,7 @@ static class WorkspaceDesktop
     delegate bool EnumProc(nint window, nint data);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, nint data);
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
+    internal static nint Foreground => GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool IsWindowVisible(nint window);
     [DllImport("user32.dll")] static extern nint GetAncestor(nint window, uint flags);
     internal static bool IsMovableRoot(Window window) => Same(window) && IsWindowVisible(window.Handle) && GetAncestor(window.Handle, 3) == window.Handle && TryId(window.Handle, out _);
@@ -91,6 +100,12 @@ static class WorkspaceDesktop
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
     }
     internal static bool IsProcess(uint pid,long started) => started != 0 && Started(pid)==started;
+    internal static Window? Identity(nint handle)
+    {
+        if (GetWindowThreadProcessId(handle, out var pid) == 0 || pid == 0) return null;
+        long started = Started(pid);
+        return started == 0 ? null : new Window(handle, pid, started, "");
+    }
     internal static bool Same(Window w) => GetWindowThreadProcessId(w.Handle, out var pid) != 0 && pid == w.Pid && w.Started != 0 && Started(pid) == w.Started;
     internal static bool InDesktop(Window w, Guid desktop)
     {

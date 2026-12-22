@@ -173,5 +173,15 @@
     "Standalone": "--ocr",
     "Route": "tab",
     "Icon": "image"
+  },
+  {
+    "Name": "GlazeWM 設定",
+    "Kind": "GlazeSettings",
+    "Keywords": "glaze wm awesome タイル 仮想デスクトップ モニター 配置 タイトルバー",
+    "GuiOnly": true,
+    "Catalog": true,
+    "Category": "Windows ツール",
+    "Route": "glaze-settings",
+    "Icon": "mono-window"
   }
 ]

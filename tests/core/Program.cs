@@ -28,10 +28,53 @@ Check(gui.Where(g=>g.Standalone!=null).Select(g=>g.Standalone).Distinct().Count(
 Check(CommandRegistry.DefaultTabs().SequenceEqual(new[]{"FilesSearch","GrepSearch","ClipboardHistory","ExecutionHistory","Settings"}),"Default tabs");
 Check(ToolCatalog.Builtins().Select(t=>t.Kind).SequenceEqual(new[]{
     "FilesSearch","GrepSearch","ClipboardHistory","ExecutionHistory","Settings","SplitExplorer","CaptureWorkspace",
-    "FileInventory","SheetInventory","FolderCompare","WorkLogs","FolderLogs","TemporaryManager","FileMonitor","Ocr"
+    "FileInventory","SheetInventory","FolderCompare","WorkLogs","FolderLogs","TemporaryManager","FileMonitor","Ocr","GlazeSettings"
 }),"Built-in catalog compatibility");
 Check(CommandRegistry.FindStandalone("--folder-compare")?.Kind=="FolderCompare","Legacy argument");
 Check(CommandRegistry.GetGui("WorkspaceManager").Keywords=="workspace manage","Legacy palette alias");
+var desktop1=Guid.NewGuid();var desktop2=Guid.NewGuid();
+var screens=new[] { new GlazeProfile.Monitor(@"\\.\DISPLAY1",0), new GlazeProfile.Monitor(@"\\.\DISPLAY2",1) };
+var mapping=GlazeProfile.Workspaces([desktop1,desktop2],screens);
+Check(mapping.Length==4 && mapping.Select(w=>w.Name).Distinct().Count()==4 &&
+    mapping.Where(w=>w.Desktop==desktop2).Select(w=>w.Index).SequenceEqual(new[]{0,1}),"GlazeWM desktop/monitor mapping");
+Check(mapping.Single(w=>w.Desktop==desktop1&&w.Index==0).Name ==
+    GlazeProfile.Workspaces([desktop2,desktop1],screens).Single(w=>w.Desktop==desktop1&&w.Index==0).Name,"Workspace identity survives reorder");
+Check(GlazeProfile.FollowGlazeMove(desktop1,desktop2,desktop1,desktop1,false) &&
+    !GlazeProfile.FollowGlazeMove(desktop2,desktop1,desktop1,desktop1,false) &&
+    !GlazeProfile.FollowGlazeMove(desktop1,desktop2,desktop1,desktop1,true),"Native change takes precedence over automatic Glaze focus");
+string glazeYaml=GlazeProfile.Render("""
+general:
+  focus_follows_cursor: true
+window_effects:
+  focused_window:
+    hide_title_bar: { enabled: false }
+workspaces:
+  - name: '1'
+keybindings:
+  - commands: ['focus --workspace 1']
+    bindings: ['alt+1']
+  - commands: ['focus --direction left']
+    bindings: ['alt+h']
+window_rules:
+  - commands: ['move --workspace 1', 'set-floating']
+    match: [{window_process: {equals: example}}]
+""",new GlazeProfile.Options(HideTitleBars:true,InnerGap:9),mapping);
+var yamlTree=new YamlDotNet.RepresentationModel.YamlStream();
+yamlTree.Load(new StringReader(glazeYaml));
+var yamlRoot=(YamlDotNet.RepresentationModel.YamlMappingNode)yamlTree.Documents[0].RootNode;
+Check(yamlRoot["workspaces"] is YamlDotNet.RepresentationModel.YamlSequenceNode { Children.Count:4 } &&
+    !glazeYaml.Contains("focus --workspace 1") && !glazeYaml.Contains("move --workspace 1") &&
+    glazeYaml.Contains("focus --direction left") && glazeYaml.Contains("set-floating") &&
+    glazeYaml.Contains("inner_gap: 9px"),"Generated GlazeWM profile");
+var firstWorkspace=(YamlDotNet.RepresentationModel.YamlMappingNode)((YamlDotNet.RepresentationModel.YamlSequenceNode)yamlRoot["workspaces"]).Children[0];
+var titleEffects=(YamlDotNet.RepresentationModel.YamlMappingNode)yamlRoot["window_effects"];
+foreach(string state in new[]{"focused_window","other_windows"})
+{
+    var title=(YamlDotNet.RepresentationModel.YamlMappingNode)((YamlDotNet.RepresentationModel.YamlMappingNode)titleEffects[state])["hide_title_bar"];
+    Check(title["enabled"] is YamlDotNet.RepresentationModel.YamlScalarNode { Value:"true",Style:YamlDotNet.Core.ScalarStyle.Plain },"Title-bar boolean");
+}
+Check(firstWorkspace["bind_to_monitor"] is YamlDotNet.RepresentationModel.YamlScalarNode { Value:"0",Style:YamlDotNet.Core.ScalarStyle.Plain } &&
+    firstWorkspace["keep_alive"] is YamlDotNet.RepresentationModel.YamlScalarNode { Value:"true",Style:YamlDotNet.Core.ScalarStyle.Plain },"Workspace configuration scalar types");
 var parsed=CommandLine.Parse(["folder","compare",@"C:\Old",@"C:\New","--hash","--json"]);
 Check(parsed.Spec.Id=="folder compare" && parsed.Args.Hash && parsed.Json,"CLI parser");
 Check(CommandLine.Split("search \"報告 書\"").SequenceEqual(new[]{"search","報告 書"}),"Palette quoting");
