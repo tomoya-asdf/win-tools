@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ApplicationIcon>../../launcher/native/WinTools.ico</ApplicationIcon>
-    <Version>2.13.4</Version>
+    <Version>2.13.5</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <AssemblyName>WinTools.Explorer</AssemblyName>
   </PropertyGroup>

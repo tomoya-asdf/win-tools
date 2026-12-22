@@ -1,4 +1,4 @@
-# 共通CLI（v2.13.4）
+# 共通CLI（v2.13.5）
 
 Windows x64。配布ZIPの `bin/wintools-cli.exe` を実行します。開発時は `Build-WinTools.bat`。
 ランチャーの設定 → CLI / MCP連携からユーザーPATHを登録・解除できます。

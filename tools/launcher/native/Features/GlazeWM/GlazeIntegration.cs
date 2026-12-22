@@ -197,7 +197,13 @@ sealed class GlazeIntegration : IDisposable
 
     static void StartGlaze(string executable)
     {
-        var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true };
+        // GlazeWM may require UIAccess; launch through the Windows shell
+        // rather than CreateProcess, without forcing administrator elevation.
+        var start = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = true,
+            WorkingDirectory = Path.GetDirectoryName(executable) ?? AppContext.BaseDirectory
+        };
         start.ArgumentList.Add("start");
         start.ArgumentList.Add("--config");
         start.ArgumentList.Add(ActiveConfig);
