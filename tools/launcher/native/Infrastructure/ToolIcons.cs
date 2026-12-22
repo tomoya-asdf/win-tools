@@ -91,6 +91,10 @@ static class ToolIcons
         string ext = Path.GetExtension(path).ToLowerInvariant();
         if (ext is not (".png" or ".ico")) throw new InvalidDataException("PNG または ICO を選択してください。");
         using var image = Decode(path, MaxImport, 1024, ext == ".ico");
+        return Store(image);
+    }
+    static string Store(Bitmap image)
+    {
         using var png = new MemoryStream();
         // ICO images are also normalized to a 64 px canvas.
         using (var normalized = new Bitmap(64, 64, PixelFormat.Format32bppArgb))
@@ -113,6 +117,61 @@ static class ToolIcons
             finally { File.Delete(temp); }
         }
         return id;
+    }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct ShellFileInfo
+    {
+        public IntPtr Icon;
+        public int Index;
+        public uint Attributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string DisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string TypeName;
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SHGetFileInfo(string path, uint attributes, out ShellFileInfo info, uint size, uint flags);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern int SHParseDisplayName(string name, IntPtr binding, out IntPtr pidl, uint mask, out uint attributes);
+    [DllImport("shell32.dll", EntryPoint = "SHGetFileInfoW")]
+    static extern IntPtr SHGetFileInfoPidl(IntPtr pidl, uint attributes, out ShellFileInfo info, uint size, uint flags);
+    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
+    internal static Bitmap? ShellBitmap(string target, bool shellApp = false)
+    {
+        try
+        {
+            var value = WorkspaceTargets.LaunchValue(target);
+            if (WorkspaceTargets.IsCommand(target)) return null;
+            ShellFileInfo info;
+            uint size = (uint)Marshal.SizeOf<ShellFileInfo>();
+            if (shellApp && !Path.IsPathFullyQualified(value))
+            {
+                string name = value.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) || value.StartsWith("::{")
+                    ? value : @"shell:AppsFolder\" + value;
+                if (SHParseDisplayName(name, IntPtr.Zero, out var pidl, 0, out _) != 0) return null;
+                try { SHGetFileInfoPidl(pidl, 0, out info, size, 0x100 | 0x8); }
+                finally { Marshal.FreeCoTaskMem(pidl); }
+            }
+            else
+            {
+                if (!Path.IsPathFullyQualified(value) || (!File.Exists(value) && !Directory.Exists(value))) return null;
+                SHGetFileInfo(value, 0, out info, size, 0x100);
+            }
+            if (info.Icon == IntPtr.Zero) return null;
+            try { using var icon = (Icon)Icon.FromHandle(info.Icon).Clone(); return icon.ToBitmap(); }
+            finally { DestroyIcon(info.Icon); }
+        }
+        catch (Exception e) when (ImageError(e)) { return null; }
+    }
+    internal static string? Automatic(string target)
+    {
+        using var icon = ShellBitmap(target);
+        try { return icon == null ? null : Store(icon); }
+        catch (Exception e) when (ImageError(e)) { return null; }
+    }
+    internal static Bitmap? StoredBitmap(string? id)
+    {
+        if (ImportedPath(id) is not { } path) return null;
+        try { return Decode(path, MaxStored, 64, false); }
+        catch (Exception e) when (ImageError(e)) { return null; }
     }
     internal static string OverrideKey(Tool tool) => ExecutionHistoryPanel.LegacyKey(tool.Kind, tool.Path, tool.Name);
     static Dictionary<string, string> ReadOverrides() => File.Exists(OverridePath)
@@ -160,6 +219,11 @@ static class ToolIcons
                 fonts[size] = font = new Font("Segoe MDL2 Assets", size * .85f, FontStyle.Regular, GraphicsUnit.Pixel);
             TextRenderer.DrawText(g, preset.Glyph, font, box, color, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                 TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping);
+        }
+        internal void DrawEntry(Graphics g, Rectangle box, LaunchEntry entry, Color color)
+        {
+            if (entry.AppIcon != null) g.DrawImage(entry.AppIcon, Fit(entry.AppIcon.Size, box));
+            else Draw(g, box, entry.IconId, entry.FallbackIcon, color);
         }
         internal void Clear() { foreach (var image in images.Values) image?.Dispose(); images.Clear(); }
         public void Dispose() { Clear(); foreach (var font in fonts.Values) font.Dispose(); fonts.Clear(); }

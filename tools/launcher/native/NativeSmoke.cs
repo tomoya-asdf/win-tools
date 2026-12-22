@@ -50,6 +50,16 @@ static class NativeSmoke
         var collision = ShortcutSettings.Read("{\"SchemaVersion\":1,\"Files\":\"Alt+W\"}");
         if (collision.Text(ShortcutSettings.Id.Files) != "Alt+W" ||
             collision[ShortcutSettings.Id.AppLauncherGlobal] != Keys.None) return Fail();
+        var targetId = "tool:CustomTool:7e7be1fa-6c8c-4dc5-8152-5f838579b596";
+        var targetKeys = ShortcutSettings.Create(new Dictionary<ShortcutSettings.Id,string>(),
+            new Dictionary<string,string> { [targetId] = "Win+F8" });
+        if (ShortcutSettings.Read(targetKeys.Serialize()).TargetKeys[targetId] != (ShortcutSettings.WinModifier | Keys.F8)) return Fail();
+        try
+        {
+            ShortcutSettings.Create(new Dictionary<ShortcutSettings.Id,string>(), new Dictionary<string,string> { [targetId] = "Alt+W" });
+            return Fail();
+        }
+        catch (ArgumentException) { }
         if (ShortcutSettings.Parse(ShortcutSettings.Format(Keys.Alt | Keys.Oemcomma), true, ShortcutSettings.Id.Launch) != (Keys.Alt | Keys.Oemcomma) ||
             InstalledApps.GuessCategory("Visual Studio Code") != "開発" ||
             InstalledApps.GuessCategory("Microsoft Excel") != "Office・仕事") return Fail();
@@ -60,6 +70,15 @@ static class NativeSmoke
     internal static bool Run(List<Tool> tools)
     {
         if (!ShortcutSmoke()) return Fail();
+        using (var owner = new Launcher())
+        using (var catalog = new LaunchEntries(owner))
+        using (var appLauncher = new AppLauncher(owner, catalog))
+        using (var palette = new CommandPalette(owner, catalog))
+        {
+            _ = appLauncher.Handle;
+            _ = palette.Handle;
+            if (catalog.Local.Count == 0 || catalog.Local.Any(entry => entry.Id.StartsWith("app:"))) return Fail();
+        }
         if (ToolIcons.Default(new("OCR", "Ocr", "Ocr")) != "image" || ToolIcons.TargetDefault("cmd: dir") != "terminal") return Fail();
         var oldTool = System.Text.Json.JsonSerializer.Deserialize<Tool>("{\"Name\":\"Legacy\",\"Kind\":\"CustomTool\",\"Path\":\"https://example.invalid/\"}");
         if (oldTool is not { IconId: null } || System.Text.Json.JsonSerializer.Deserialize<Tool>(

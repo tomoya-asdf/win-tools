@@ -7,14 +7,17 @@ namespace WinTools;
 sealed class AppLauncher : Form
 {
     readonly Launcher owner;
+    readonly LaunchEntries catalog;
     readonly TreeView tree = new() { Dock = DockStyle.Fill, HideSelection = false, ShowLines = false, FullRowSelect = true };
-    int revision;
+    readonly ImageList images = new() { ColorDepth = ColorDepth.Depth32Bit };
+    readonly ToolIcons.Renderer renderer = new();
     bool executing;
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
 
-    internal AppLauncher(Launcher owner)
+    internal AppLauncher(Launcher owner, LaunchEntries catalog)
     {
         this.owner = owner;
+        this.catalog = catalog;
         Text = "Win Tools | アプリランチャー";
         Icon = Program.AppIcon.Value;
         AutoScaleMode = AutoScaleMode.Font;
@@ -25,6 +28,17 @@ sealed class AppLauncher : Form
         panel.Controls.Add(tree); Controls.Add(panel);
         owner.StyleCommandPalette(this);
         tree.BackColor = BackColor; tree.ForeColor = ForeColor;
+        images.ImageSize = new Size(20 * DeviceDpi / 96, 20 * DeviceDpi / 96);
+        tree.ImageList = images;
+        _ = images.Handle;
+        DpiChanged += (_, _) =>
+        {
+            images.ImageSize = new Size(20 * DeviceDpi / 96, 20 * DeviceDpi / 96);
+            Populate();
+        };
+        catalog.LocalChanged += Populate;
+        Disposed += (_, _) => { catalog.LocalChanged -= Populate; images.Dispose(); renderer.Dispose(); };
+        Populate();
         Deactivate += (_, _) => Hide();
         FormClosing += (_, e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } };
         tree.NodeMouseClick += (_, e) =>
@@ -38,13 +52,10 @@ sealed class AppLauncher : Form
         };
     }
 
-    internal async Task Reveal()
+    internal void Reveal()
     {
         if (executing || IsDisposed || !owner.CanOpenPalette) return;
-        int version = ++revision;
         if (Visible) Hide(); // Always reopen at the current cursor rather than toggling.
-        tree.Nodes.Clear();
-        tree.Nodes.Add("読み込み中…");
         var cursor = Cursor.Position;
         var area = Screen.FromPoint(cursor).WorkingArea;
         ClientSize = new Size(Math.Min(area.Width, 420 * DeviceDpi / 96), Math.Min(area.Height, 480 * DeviceDpi / 96));
@@ -55,26 +66,46 @@ sealed class AppLauncher : Form
         try { if (!WorkspaceDesktop.IsCurrent(Handle)) WorkspaceDesktop.MoveOwnWindow(Handle, WorkspaceDesktop.Current()); }
         catch (Exception e) { Trace.WriteLine(e.Message); }
         Show(); Activate(); SetForegroundWindow(Handle); tree.Focus();
-        var entries = await LaunchEntries.Read(owner);
-        if (IsDisposed || !Visible || version != revision) return;
+    }
+    void Populate()
+    {
+        if (IsDisposed) return;
+        string? selected = (tree.SelectedNode?.Tag as LaunchEntry)?.Id;
+        var expanded = tree.Nodes.Cast<TreeNode>().SelectMany(root => root.Nodes.Cast<TreeNode>())
+            .Where(node => node.IsExpanded).Select(node => node.Text).ToHashSet();
         tree.BeginUpdate();
         try
         {
             tree.Nodes.Clear();
-            foreach (bool apps in new[] { false, true })
+            images.Images.Clear();
+            _ = images.Handle;
+            int IconFor(LaunchEntry entry)
             {
-                var root = tree.Nodes.Add(apps ? "Windows アプリ" : "Win Tools");
-                foreach (var category in entries.Where(e => e.WindowsApp == apps).GroupBy(e => e.Category)
-                    .OrderBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase))
-                {
-                    var group = root.Nodes.Add(category.Key);
-                    foreach (var entry in category.OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase))
-                        group.Nodes.Add(new TreeNode(entry.Name) { Tag = entry });
-                }
-                if (root.Nodes.Count == 0) root.Nodes.Add("項目なし");
-                root.Expand();
+                using var image = new Bitmap(images.ImageSize.Width, images.ImageSize.Height);
+                using var graphics = Graphics.FromImage(image);
+                renderer.DrawEntry(graphics, new Rectangle(Point.Empty, image.Size), entry, tree.ForeColor);
+                images.Images.Add(image);
+                return images.Images.Count - 1;
             }
-            tree.SelectedNode = tree.Nodes[0];
+            int groupIcon = IconFor(new LaunchEntry("", "", "", "", null, "folder", null, () => Task.CompletedTask));
+            var root = new TreeNode("Win Tools", groupIcon, groupIcon);
+            TreeNode? selectedNode = null;
+            tree.Nodes.Add(root);
+            foreach (var category in catalog.Local.GroupBy(e => e.Category).OrderBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase))
+            {
+                var group = new TreeNode(category.Key, groupIcon, groupIcon);
+                root.Nodes.Add(group);
+                foreach (var entry in category.OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase))
+                {
+                    int index = IconFor(entry);
+                    var node = new TreeNode(entry.Name, index, index) { Tag = entry };
+                    group.Nodes.Add(node);
+                    if (entry.Id == selected) selectedNode = node;
+                }
+                if (expanded.Contains(group.Text)) group.Expand();
+            }
+            root.Expand();
+            tree.SelectedNode = selectedNode ?? root;
         }
         finally { tree.EndUpdate(); }
     }

@@ -1,6 +1,6 @@
 # 開発・検証・リリース
 
-Windows x64 / .NET 10 SDK でリポジトリ直下の `Build-WinTools.bat` を実行します。`bin/` にランチャー・検索エンジン・分割エクスプローラ・ワークスペース・CLI・MCP Serverを発行し、ランチャーの `--self-test` を実行します。続けて PowerShell で検索テストを実行します。
+Windows x64 / .NET 10 SDK / Rust stable (MSVC) / Visual Studio C++ ビルドツールでリポジトリ直下の `Build-WinTools.bat` を実行します。`bin/` にランチャー・検索エンジン・分割エクスプローラ・ワークスペース・CLI・MCP Server・GlazeWM 補助ツールと設定を発行し、Rust テストとランチャーの `--self-test` を実行します。続けて PowerShell で検索テストを実行します。
 
 ## ソース構成
 
@@ -13,6 +13,7 @@ Windows x64 / .NET 10 SDK でリポジトリ直下の `Build-WinTools.bat` を�
 - `tools/explorer/native/`: 分割エクスプローラの独立 EXE。Shell ビュー、配置保存、テーマの実装はランチャーと共有します。
 - `tools/cli/native/`, `tools/mcp/native/`: Coreを `ProjectReference` するコンソールEXE。ランチャーの全ソースをリンクしません。
 - `tools/logs/lib/`: NTFS USN Journal の読み取りライブラリ。
+- `tools/glazewm/`: GlazeWM 設定、Rust 補助ツール、IPC とマウス・キーボード操作。
 
 - `tools/core/WinTools.Core.csproj`: Windows向けの独立クラスライブラリ（WinForms非依存）。GUI・CLI・MCP・Workspace・Explorerが参照。
 - `tools/core/CommandRegistry.cs`: CLI/MCP/共通パレットのID、説明、引数個数、オプション、公開可否、処理ハンドラー。
@@ -52,7 +53,7 @@ Windows Shell ビューの実機試験は `WinTools.Launcher.exe --self-test-exp
 
 ## リリース
 
-Core / Launcher / Search / Explorer / Workspace / CLI / MCP の各 `.csproj` の Version、変更履歴、タグを一致させます。テスト後、変更をコミットし、対象ブランチと注釈付きタグを push します。
+Core / Launcher / Search / Explorer / Workspace / CLI / MCP の各 `.csproj` の Version、Rust の `Cargo.toml` と `Cargo.lock`、変更履歴、タグを一致させます。テスト後、変更をコミットし、対象ブランチと注釈付きタグを push します。
 
 ```powershell
 git push origin main

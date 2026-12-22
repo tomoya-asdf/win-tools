@@ -3,47 +3,147 @@ using System.Runtime.InteropServices;
 
 namespace WinTools;
 
-// Both interactive surfaces use the same discovery and execution paths.
-// This catalog is intentionally not exposed to CLI/MCP.
-sealed record LaunchEntry(string Name, string Category, string Search, bool WindowsApp, Func<Task> Run)
+sealed record LaunchEntry(string Id, string Name, string Category, string Search, string? IconId,
+    string FallbackIcon, Bitmap? AppIcon, Func<Task> Run)
 {
     public override string ToString() => Name + "  [" + Category + "]";
 }
 
-static class LaunchEntries
+// The resident keeps the catalog warm. Opening either popup never waits for
+// shell enumeration, filesystem access or icon extraction.
+sealed class LaunchEntries : IDisposable
 {
-    internal static async Task<List<LaunchEntry>> Read(Launcher owner)
+    readonly Launcher owner;
+    readonly System.Windows.Forms.Timer refresh = new() { Interval = 5000 };
+    List<Tool> tools = [];
+    List<InstalledApps.App> apps = [];
+    List<LaunchEntry> windows = [];
+    bool refreshing, refreshAgain, disposed;
+    DateTime nextAppScan;
+    internal List<LaunchEntry> Local { get; private set; }
+    internal IEnumerable<LaunchEntry> All => Local.Concat(windows);
+    internal event Action? LocalChanged, AppsChanged;
+
+    internal LaunchEntries(Launcher owner)
     {
-        var toolTask = Task.Run(() => Catalog.Read(null));
-        var appTask = InstalledApps.ReadAsync();
-        var tools = await toolTask;
+        this.owner = owner;
+        tools = Catalog.Builtins().ToList();
+        Local = BuildLocal(tools);
+        refresh.Tick += (_, _) => { Refresh(); RefreshApps(); };
+        owner.CatalogChanged += Refresh;
+    }
+
+    internal void Start() { refresh.Start(); Refresh(); RefreshApps(); }
+    internal static string ToolId(Tool tool) => Guid.TryParse(tool.Id, out var id)
+        ? "tool:" + tool.Kind + ":" + id.ToString("D")
+        : "tool:" + tool.Kind + ":" + tool.Path;
+
+    List<LaunchEntry> BuildLocal(List<Tool> source)
+    {
         var result = new List<LaunchEntry>();
         foreach (var spec in CommandRegistry.Gui.Where(g => g.Route is "refresh" or "custom-manage" or "workspace-manage"))
-            result.Add(new(spec.Name, "管理", spec.Keywords ?? "", false, async () =>
+            result.Add(new("manage:" + spec.Route, spec.Name, "管理", spec.Keywords ?? "", null,
+                spec.Icon ?? "mono-settings", null, async () =>
             {
                 switch (spec.Route)
                 {
                     case "refresh": NativeSettings.RequestSearchRefresh(); break;
-                    case "custom-manage": owner.OpenTab(0); owner.ManageCustomTools(); break;
-                    case "workspace-manage": owner.OpenTab(0); await Workspaces.Manage(owner); break;
+                    case "custom-manage":
+                    case "workspace-manage":
+                        bool wasVisible = owner.Visible;
+                        try
+                        {
+                            if (spec.Route == "custom-manage") owner.ManageCustomTools();
+                            else await Workspaces.Manage(owner);
+                        }
+                        finally { if (!wasVisible && owner.Visible) owner.HideToTray(); }
+                        break;
                 }
             }));
-        foreach (var tool in tools)
-            result.Add(new(tool.Name, tool.Category, $"{tool.Name} {tool.Keywords} {tool.Kind} {tool.Path} {CommandRegistry.Aliases(tool)}", false, async () =>
-            {
-                if (tool.Kind is "TemporaryCopy" or "TemporaryClear" or "Workspace" or "CaptureWorkspace") owner.OpenTab(0);
-                await owner.ExecuteTool(tool, fromPalette: true);
-            }));
-        foreach (var app in await appTask)
-            result.Add(new(app.Name, app.Category, $"{app.Name} {app.Category} {app.Target}", true, () =>
-            {
-                app.Open();
-                return Task.CompletedTask;
-            }));
+        foreach (var tool in source)
+        {
+            string fallback = ToolIcons.Default(tool);
+            Bitmap? icon = ToolIcons.StoredBitmap(tool.IconId);
+            if (tool.IconId == null && tool.Kind is "CustomTool" or "UserApp" or "AppFolder" or "ExcelMacro")
+                icon = ToolIcons.ShellBitmap(tool.Path);
+            result.Add(new(ToolId(tool), tool.Name, tool.Category,
+                $"{tool.Name} {tool.Keywords} {tool.Kind} {tool.Path} {CommandRegistry.Aliases(tool)}",
+                tool.IconId, fallback, icon, () => owner.ExecuteTool(tool, fromPalette: true)));
+        }
         return result;
     }
-}
 
+    internal async void Refresh()
+    {
+        if (disposed) return;
+        if (refreshing) { refreshAgain = true; return; }
+        refreshing = true;
+        try
+        {
+            do
+            {
+                refreshAgain = false;
+                var previous = tools;
+                var snapshot = await InstalledApps.OnSta(() =>
+                {
+                    var current = Catalog.Read(null);
+                    return (current, entries: previous.SequenceEqual(current) ? null : BuildLocal(current));
+                });
+                if (disposed) { DisposeIcons(snapshot.entries); return; }
+                if (snapshot.entries != null)
+                {
+                    var old = Local;
+                    tools = snapshot.current; Local = snapshot.entries;
+                    LocalChanged?.Invoke();
+                    DisposeIcons(old);
+                }
+            } while (refreshAgain && !disposed);
+        }
+        catch (Exception e) { Trace.WriteLine(e.Message); }
+        finally { refreshing = false; }
+    }
+
+    async void RefreshApps()
+    {
+        if (!disposed && DateTime.UtcNow >= nextAppScan)
+        {
+            nextAppScan = DateTime.UtcNow.AddMinutes(2);
+            try
+            {
+                var previous = apps;
+                var snapshot = await InstalledApps.OnSta(() =>
+                {
+                    var current = InstalledApps.Read();
+                    var entries = previous.SequenceEqual(current) ? null : current.Select(app =>
+                        new LaunchEntry("app:" + app.Target, app.Name, app.Category,
+                            $"{app.Name} {app.Category} {app.Target}", null, "app",
+                            ToolIcons.ShellBitmap(app.Target, app.ShellApp),
+                            () => { app.Open(); return Task.CompletedTask; })).ToList();
+                    return (current, entries);
+                });
+                if (disposed) { DisposeIcons(snapshot.entries); return; }
+                if (snapshot.entries != null)
+                {
+                    var old = windows;
+                    apps = snapshot.current; windows = snapshot.entries;
+                    AppsChanged?.Invoke();
+                    DisposeIcons(old);
+                }
+            }
+            catch (Exception e) { Trace.WriteLine(e.Message); }
+        }
+    }
+
+    static void DisposeIcons(IEnumerable<LaunchEntry>? entries)
+    {
+        if (entries != null) foreach (var entry in entries) entry.AppIcon?.Dispose();
+    }
+    public void Dispose()
+    {
+        disposed = true; refresh.Dispose(); owner.CatalogChanged -= Refresh;
+        DisposeIcons(Local); DisposeIcons(windows);
+    }
+}
 static class InstalledApps
 {
     internal sealed record App(string Name, string Category, string Target, bool ShellApp)
@@ -63,29 +163,20 @@ static class InstalledApps
         }
     }
 
-    // Shell automation requires STA. Keep enumeration off the GUI/hook message loop.
-    // Share an in-flight scan between the two surfaces, but refresh on the next opening.
-    static readonly object Gate = new();
-    static Task<List<App>>? pending;
-    internal static Task<List<App>> ReadAsync()
+    // Shell automation and icon extraction run on an STA worker.
+    internal static Task<T> OnSta<T>(Func<T> read)
     {
-        lock (Gate)
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var worker = new Thread(() =>
         {
-            if (pending is { IsCompleted: false }) return pending;
-            var completion = new TaskCompletionSource<List<App>>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var worker = new Thread(() =>
-            {
-                try { completion.TrySetResult(Read()); }
-                catch (Exception e) { completion.TrySetException(e); }
-            }) { IsBackground = true, Name = "WinTools app catalog" };
-            worker.SetApartmentState(ApartmentState.STA);
-            pending = completion.Task;
-            worker.Start();
-            return pending;
-        }
+            try { completion.TrySetResult(read()); }
+            catch (Exception e) { completion.TrySetException(e); }
+        }) { IsBackground = true, Name = "WinTools app catalog" };
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
+        return completion.Task;
     }
-
-    static List<App> Read()
+    internal static List<App> Read()
     {
         var apps = new List<App>();
         var names = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);

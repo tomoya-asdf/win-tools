@@ -6,49 +6,71 @@ namespace WinTools;
 // Separate keyboard-first window; the existing launcher owns tool execution and history.
 sealed class CommandPalette : Form
 {
-    sealed record Entry(string Name,string Search,Func<Task> Run) { public override string ToString()=>Name; }
+    sealed record Entry(string Name,string Search,Func<Task> Run, LaunchEntry? Launch = null) { public override string ToString()=>Name; }
     readonly Launcher owner;
+    readonly LaunchEntries catalog;
+    readonly ToolIcons.Renderer renderer = new();
     readonly TextBox input=new(){Dock=DockStyle.Fill,PlaceholderText="ツール名・アプリ名・コマンド（例：notepad, wt: search 報告書）"};
-    readonly ListBox matches=new(){Dock=DockStyle.Fill,IntegralHeight=false};
+    readonly ListBox matches=new(){Dock=DockStyle.Fill,IntegralHeight=false,DrawMode=DrawMode.OwnerDrawFixed};
     readonly Label hint=NativeUi.Description("↑↓ 選択 / Enter 実行 / Esc 閉じる / cmd: 直接 / terminal: コンソール保持 / wt: 共通コマンド");
     List<Entry> entries=[];
-    bool opening,executing;
-    int revision;
+    bool executing;
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
-    internal CommandPalette(Launcher owner)
+    internal CommandPalette(Launcher owner, LaunchEntries catalog)
     {
-        this.owner=owner;Text="Win Tools | コマンドパレット";Icon=Program.AppIcon.Value;AutoScaleMode=AutoScaleMode.Font;
+        this.owner=owner;this.catalog=catalog;Text="Win Tools | コマンドパレット";Icon=Program.AppIcon.Value;AutoScaleMode=AutoScaleMode.Font;
         ShowInTaskbar=false;TopMost=true;FormBorderStyle=FormBorderStyle.None;ControlBox=false;StartPosition=FormStartPosition.Manual;
         ClientSize=new Size(680,290);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=3};
         layout.RowStyles.Add(new(SizeType.AutoSize));layout.RowStyles.Add(new(SizeType.Percent,100));layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.Controls.Add(input,0,0);layout.Controls.Add(matches,0,1);layout.Controls.Add(hint,0,2);Controls.Add(layout);
         input.TextChanged+=(_,_)=>Filter();matches.DoubleClick+=(_,_)=>_=Execute();
+        Deactivate+=(_,_)=>Dismiss();
         FormClosing+=(_,e)=>{if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
         owner.StyleCommandPalette(this);
-    }
-    internal void Dismiss() { revision++; Hide(); }
-    internal async Task Reveal()
-    {
-        if(opening||executing||IsDisposed)return;
-        if(Visible){Hide();return;}
-        opening=true;
-        int version = ++revision;
-        try
+        void Metrics() => matches.ItemHeight=Math.Max(matches.Font.Height+6,24*matches.DeviceDpi/96);
+        matches.HandleCreated+=(_,_)=>Metrics();matches.DpiChangedAfterParent+=(_,_)=>Metrics();Metrics();
+        matches.DrawItem+=(_,e)=>
         {
-            var launchEntries = await LaunchEntries.Read(owner);
-            if(IsDisposed||version != revision||!owner.CanOpenPalette)return;
-            entries=launchEntries.Select(t=>new Entry(t.ToString(),t.Search,t.Run)).ToList();
-            input.Clear();Filter();
-            var area=Screen.FromPoint(Cursor.Position).WorkingArea;
-            NativeUi.FitToArea(this,area);Location=new Point(area.Left+(area.Width-Width)/2,area.Top+Math.Max(0,(area.Height-Height)/3));
-            Show();
-            // Reused hidden forms can retain the previous virtual desktop. Move only our own window.
-            try { if(!WorkspaceDesktop.IsCurrent(Handle))WorkspaceDesktop.MoveOwnWindow(Handle,WorkspaceDesktop.Current()); }
-            catch(Exception e) when(e is InvalidOperationException or System.Runtime.InteropServices.COMException or InvalidCastException){Trace.WriteLine(e.Message);}
-            Activate();SetForegroundWindow(Handle);input.Focus();
+            if(e.Index<0||matches.Items[e.Index] is not Entry entry)return;
+            e.DrawBackground();
+            int side=e.Bounds.Height-4;
+            var iconBox=new Rectangle(e.Bounds.X+4,e.Bounds.Y+2,side,side);
+            if(entry.Launch is { } launch)renderer.DrawEntry(e.Graphics,iconBox,launch,e.ForeColor);
+            else renderer.Draw(e.Graphics,iconBox,null,"terminal",e.ForeColor);
+            var label=new Rectangle(e.Bounds.X+side+10,e.Bounds.Y,Math.Max(1,e.Bounds.Width-side-10),e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics,entry.Name,matches.Font,label,e.ForeColor,
+                TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+            e.DrawFocusRectangle();
+        };
+        catalog.LocalChanged+=Reload;catalog.AppsChanged+=Reload;
+        Disposed+=(_,_)=>{catalog.LocalChanged-=Reload;catalog.AppsChanged-=Reload;renderer.Dispose();};
+        Reload();
+    }
+    void Reload()
+    {
+        string? selected=(matches.SelectedItem as Entry)?.Launch?.Id;
+        entries=catalog.All.Select(t=>new Entry(t.ToString(),t.Search,t.Run,t)).ToList();
+        Filter();
+        if(selected!=null)
+        {
+            for(int i=0;i<matches.Items.Count;i++)
+                if(matches.Items[i] is Entry { Launch: { } launch } && launch.Id==selected){matches.SelectedIndex=i;break;}
         }
-        finally{opening=false;}
+    }
+    internal void Dismiss() { Hide(); input.Clear(); }
+    internal void Reveal()
+    {
+        if(executing||IsDisposed||!owner.CanOpenPalette)return;
+        if(Visible){Dismiss();return;}
+        if(input.Text.Length>0)input.Clear();
+        var area=Screen.FromPoint(Cursor.Position).WorkingArea;
+        NativeUi.FitToArea(this,area);Location=new Point(area.Left+(area.Width-Width)/2,area.Top+Math.Max(0,(area.Height-Height)/3));
+        // Reused hidden forms can retain the previous virtual desktop. Move only our own window.
+        try { if(!WorkspaceDesktop.IsCurrent(Handle))WorkspaceDesktop.MoveOwnWindow(Handle,WorkspaceDesktop.Current()); }
+        catch(Exception e) when(e is InvalidOperationException or System.Runtime.InteropServices.COMException or InvalidCastException){Trace.WriteLine(e.Message);}
+        Show();
+        Activate();SetForegroundWindow(Handle);input.Focus();
     }
     void Filter()
     {
@@ -62,7 +84,7 @@ sealed class CommandPalette : Form
         try
         {
             matches.Items.Clear();
-            if(!explicitCommand)foreach(var entry in entries.Where(x=>words.All(w=>(x.Name+" "+x.Search).Contains(w,StringComparison.OrdinalIgnoreCase))))matches.Items.Add(entry);
+            if(!explicitCommand)matches.Items.AddRange(entries.Where(x=>words.All(w=>x.Search.Contains(w,StringComparison.OrdinalIgnoreCase)||x.Name.Contains(w,StringComparison.OrdinalIgnoreCase))).ToArray());
             if(text.Length>0)
             {
                 string body=terminal?text[9..].Trim():explicitCommand?WorkspaceTargets.CommandBody(text):text;
@@ -129,7 +151,7 @@ sealed class CommandPalette : Form
     }
     protected override bool ProcessCmdKey(ref Message msg,Keys keyData)
     {
-        if(keyData==Keys.Escape){Hide();return true;}
+        if(keyData==Keys.Escape){Dismiss();return true;}
         if(keyData==Keys.Enter){_=Execute();return true;}
         if((keyData is Keys.Up or Keys.Down) && matches.Items.Count>0){matches.SelectedIndex=Math.Clamp(matches.SelectedIndex+(keyData==Keys.Down?1:-1),0,matches.Items.Count-1);return true;}
         return base.ProcessCmdKey(ref msg,keyData);
@@ -137,7 +159,7 @@ sealed class CommandPalette : Form
     async Task Execute()
     {
         if(executing||!owner.CanOpenPalette||matches.SelectedItem is not Entry entry)return;
-        executing=true;Hide();
+        executing=true;Dismiss();
         try{await entry.Run();}
         catch(Exception e){MessageBox.Show(e.Message,"Win Tools | コマンドパレット");}
         finally{executing=false;}

@@ -4,7 +4,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
   pull_request:
-    paths: ['tools/search/**', 'tools/explorer/**', 'tools/workspace/**', 'tools/core/**', 'tools/cli/**', 'tools/mcp/**', 'tests/core/**', 'tests/integration/**', '.github/workflows/search-release.yml', 'tests/search/**', 'tools/launcher/**', 'tests/launcher/**', 'Build-WinTools.bat', 'WinToolsPalette.json']
+    paths: ['tools/search/**', 'tools/explorer/**', 'tools/workspace/**', 'tools/core/**', 'tools/cli/**', 'tools/mcp/**', 'tools/glazewm/**', 'tests/core/**', 'tests/integration/**', '.github/workflows/search-release.yml', 'tests/search/**', 'tools/launcher/**', 'tests/launcher/**', 'Build-WinTools.bat', 'WinToolsPalette.json']
 permissions:
   contents: read
 jobs:
@@ -19,6 +19,15 @@ jobs:
         shell: pwsh
         run: |
           dotnet run --project tests/core/WinTools.Core.Tests.csproj -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build and test GlazeWM helper
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +stable test --locked --manifest-path tools/glazewm/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +stable build --release --locked --manifest-path tools/glazewm/Cargo.toml
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Publish self-contained search engine
         shell: pwsh
@@ -72,6 +81,8 @@ jobs:
           Copy-Item "$env:RUNNER_TEMP/launcher-bin/WinTools.Launcher.exe" "$env:RUNNER_TEMP/dist"
           Copy-Item "$env:RUNNER_TEMP/integration-bin/wintools-cli.exe" "$env:RUNNER_TEMP/dist/bin"
           Copy-Item "$env:RUNNER_TEMP/integration-bin/wintools-mcp.exe" "$env:RUNNER_TEMP/dist/bin"
+          Copy-Item tools/glazewm/target/release/wintools-glazewm.exe "$env:RUNNER_TEMP/dist/bin"
+          Copy-Item tools/glazewm/config.yaml "$env:RUNNER_TEMP/dist/bin/WinTools.GlazeWM.yaml"
           # The v2.4.x updater only reads bin/WinTools.Launcher.exe.
           if ($env:GITHUB_REF_NAME -eq 'v2.5.0') {
             Copy-Item "$env:RUNNER_TEMP/dist/WinTools.Launcher.exe" "$env:RUNNER_TEMP/dist/bin"

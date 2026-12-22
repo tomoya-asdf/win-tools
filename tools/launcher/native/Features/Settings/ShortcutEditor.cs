@@ -41,6 +41,24 @@ static class ShortcutEditor
             fields.Controls.Add(Launcher.Button("キー登録", () => Capture(owner, dialog, binding, input)), 2, row);
             fields.Controls.Add(Launcher.Button("解除", () => input.Clear()), 3, row++);
         }
+        Heading("ツール・ワークスペース（グローバル）");
+        var targetInputs = new Dictionary<string, TextBox>(StringComparer.OrdinalIgnoreCase);
+        var choices = Catalog.Read(null).Select(t => (Id: LaunchEntries.ToolId(t), Label: $"{t.Category} / {t.Name}"))
+            .Concat(CommandRegistry.Gui.Where(g => g.Route is "refresh" or "custom-manage" or "workspace-manage")
+                .Select(g => (Id: "manage:" + g.Route, Label: "管理 / " + g.Name)))
+            .DistinctBy(t => t.Id, StringComparer.OrdinalIgnoreCase).OrderBy(t => t.Label).ToList();
+        foreach (var id in owner.Shortcuts.TargetKeys.Keys.Where(id => !choices.Any(t => t.Id.Equals(id, StringComparison.OrdinalIgnoreCase))))
+            choices.Add((id, "登録先なし / " + id));
+        foreach (var choice in choices)
+        {
+            var binding = new ShortcutSettings.Binding(Id.Launch, choice.Label, "", true);
+            var label = new Label { Text = choice.Label, AutoSize = true, MaximumSize = new Size(340, 0), Anchor = AnchorStyles.Left };
+            var input = new TextBox { Text = ShortcutSettings.Format(owner.Shortcuts.TargetKeys.GetValueOrDefault(choice.Id)), Anchor = AnchorStyles.Left | AnchorStyles.Right };
+            targetInputs.Add(choice.Id, input);
+            fields.Controls.Add(label, 0, row); fields.Controls.Add(input, 1, row);
+            fields.Controls.Add(Launcher.Button("キー登録", () => Capture(owner, dialog, binding, input)), 2, row);
+            fields.Controls.Add(Launcher.Button("解除", () => input.Clear()), 3, row++);
+        }
         void RegistrationStatus()
         {
             foreach (var binding in ShortcutSettings.Bindings.Where(b => b.Global))
@@ -53,11 +71,17 @@ static class ShortcutEditor
         {
             try
             {
-                var next = ShortcutSettings.Create(inputs.ToDictionary(x => x.Key, x => x.Value.Text));
+                var next = ShortcutSettings.Create(inputs.ToDictionary(x => x.Key, x => x.Value.Text),
+                    targetInputs.ToDictionary(x => x.Key, x => x.Value.Text, StringComparer.OrdinalIgnoreCase));
                 if (owner.ChangeShortcuts is not { } change) throw new InvalidOperationException("常駐ランチャーから設定してください。");
                 if (ShortcutSettings.Bindings.Any(b => b.Global && next[b.Id] != Keys.None && next[b.Id] != owner.Shortcuts[b.Id] &&
-                    (next[b.Id] & ~Keys.KeyCode) == Keys.None) &&
+                    (next[b.Id] & ~Keys.KeyCode) == Keys.None) ||
+                    next.TargetKeys.Any(pair => pair.Value != owner.Shortcuts.TargetKeys.GetValueOrDefault(pair.Key) &&
+                        (pair.Value & ~Keys.KeyCode) == Keys.None))
+                {
+                    if (
                     MessageBox.Show(dialog, "修飾キーのないグローバルキーは通常の文字入力や操作を無効にします。保存しますか？", "確認", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                }
                 change(next);
                 dialog.Close();
             }
@@ -67,6 +91,7 @@ static class ShortcutEditor
         {
             var defaults = ShortcutSettings.Defaults();
             foreach (var (id, input) in inputs) input.Text = defaults.Text(id);
+            foreach (var input in targetInputs.Values) input.Clear();
         }));
         footer.Controls.Add(Launcher.Button("キャンセル", dialog.Close));
         owner.Theme(dialog);

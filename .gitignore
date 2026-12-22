@@ -114,6 +114,8 @@ coverage*.xml
 *.trx
 *.nupkg
 *.snupkg
+/tools/glazewm/target/
+/参考/
 # Inventory staging and local launcher settings
 .wintools-*.tmp
 /WinToolsPalette.psd1

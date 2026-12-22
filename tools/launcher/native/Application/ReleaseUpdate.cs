@@ -17,7 +17,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
     const string LauncherName = "WinTools.Launcher.exe";
     static readonly Version Current = Assembly.GetExecutingAssembly().GetName().Version!;
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(5) };
-    static readonly string[] Files = [LauncherName, "WinTools.Search.exe", "WinTools.Explorer.exe", "WinTools.Workspace.exe", "wintools-cli.exe", "wintools-mcp.exe", "WinTools.Builtins.json"];
+    static readonly string[] Files = [LauncherName, "WinTools.Search.exe", "WinTools.Explorer.exe", "WinTools.Workspace.exe", "wintools-cli.exe", "wintools-mcp.exe", "WinTools.Builtins.json", GlazeIntegration.HelperName, GlazeIntegration.ConfigName];
     internal static IReadOnlyList<string> RequiredFiles => Array.AsReadOnly(Files);
     static readonly string[] OptionalFiles = ["Everything64.dll","LICENSE-Everything.txt"];
     const string StagingPrefix = ".wintools-update-";
@@ -51,7 +51,7 @@ sealed class ReleaseUpdate(Launcher owner, NotifyIcon tray, Action exit) : IDisp
             var root = json.RootElement;
             var tag = root.GetProperty("tag_name").GetString() ?? "";
             available = null;
-            bool repair = !File.Exists(Path.Combine(Program.SupportDir,"WinTools.Explorer.exe")) || !File.Exists(Path.Combine(Program.SupportDir,"WinTools.Workspace.exe")) || !File.Exists(Path.Combine(Program.SupportDir,"wintools-cli.exe")) || !File.Exists(Path.Combine(Program.SupportDir,"wintools-mcp.exe"));
+            bool repair = Files.Where(name => name != LauncherName).Any(name => !File.Exists(Path.Combine(Program.SupportDir, name)));
             if (tag.StartsWith('v') && Version.TryParse(tag[1..], out var version) &&
                 (new Version(version.Major, version.Minor, Math.Max(0, version.Build), Math.Max(0, version.Revision)) > Current ||
                  repair && version.ToString(3) == Current.ToString(3)))

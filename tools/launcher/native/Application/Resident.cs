@@ -68,6 +68,8 @@ static class Resident
         using var context = new ApplicationContext();
         using var menu = new ContextMenuStrip();
         using var clipboard = new ClipboardHistory(form, form.ClipboardPage);
+        using var glaze = new GlazeIntegration();
+        form.Glaze = glaze;
         using var tray = new NotifyIcon { Icon = Program.AppIcon.Value, Text = "Win Tools", ContextMenuStrip = menu };
         using var stop = new CancellationTokenSource();
         _ = form.Handle;
@@ -80,8 +82,11 @@ static class Resident
             var active = form.OwnedForms.LastOrDefault(f => f.Visible) ?? form;
             if (!SetForegroundWindow(active.Handle)) FlashWindow(active.Handle, true);
         }
-        using var commandPalette = new CommandPalette(form);
-        using var appLauncher = new AppLauncher(form);
+        using var launchEntries = new LaunchEntries(form);
+        using var commandPalette = new CommandPalette(form, launchEntries);
+        using var appLauncher = new AppLauncher(form, launchEntries);
+        _ = commandPalette.Handle; _ = appLauncher.Handle;
+        launchEntries.Start();
         bool followVirtualDesktop = new Palette().Bool("FollowVirtualDesktop", true);
         Guid? wallpaperDesktop = null;
         using var desktopFollowTimer = new System.Windows.Forms.Timer { Interval = 500 };
@@ -113,20 +118,29 @@ static class Resident
             { Trace.WriteLine("仮想デスクトップ追従: " + e.Message); }
         };
         desktopFollowTimer.Start();
-        async void ShowPalette()
+        void ShowPalette()
         {
             if(!form.CanOpenPalette)return;
-            try { appLauncher.Hide(); await commandPalette.Reveal(); }
+            try { appLauncher.Hide(); commandPalette.Reveal(); }
             catch(Exception e){tray.ShowBalloonTip(5000,"Win Tools",e.Message,ToolTipIcon.Warning);}
         }
-        async void ShowApps()
+        void ShowApps()
         {
             if (!form.CanOpenPalette) return;
-            try { commandPalette.Dismiss(); await appLauncher.Reveal(); }
+            try { commandPalette.Dismiss(); appLauncher.Reveal(); }
             catch (Exception e) { appLauncher.Hide(); tray.ShowBalloonTip(5000, "Win Tools", e.Message, ToolTipIcon.Warning); }
         }
         form.ShowCommandPalette=ShowPalette;
-        using var hotkey = new LaunchHotkey(Reveal, ShowPalette, ShowApps);
+        async void RunTarget(string id)
+        {
+            if (!form.CanOpenPalette) return;
+            var target = launchEntries.Local.FirstOrDefault(entry => entry.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+            if (target == null) return;
+            commandPalette.Dismiss(); appLauncher.Hide();
+            try { await target.Run(); }
+            catch (Exception e) { tray.ShowBalloonTip(5000, "Win Tools", e.Message, ToolTipIcon.Warning); }
+        }
+        using var hotkey = new LaunchHotkey(Reveal, ShowPalette, ShowApps, RunTarget);
         form.GlobalHotkeys = hotkey;
         string? hotkeyError = null;
         try { form.Shortcuts = ShortcutSettings.Load(); }
@@ -197,6 +211,7 @@ static class Resident
         tray.DoubleClick += (_, _) => Reveal();
         form.FormClosed += (_, _) => context.ExitThread();
         tray.Visible = true;
+        glaze.Restore();
         updateTimer.Start();
         expiryTimer.Start();
         ExpireCopies();

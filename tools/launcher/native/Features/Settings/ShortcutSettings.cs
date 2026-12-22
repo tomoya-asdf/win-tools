@@ -24,7 +24,13 @@ sealed class ShortcutSettings
     internal static readonly Id[] Tabs = [Id.Tools, Id.Files, Id.Grep, Id.Clipboard, Id.History, Id.Settings];
     internal static string PathName => Path.Combine(Program.UserDir, "KeyboardShortcuts.json");
     readonly Dictionary<Id, Keys> keys;
-    ShortcutSettings(Dictionary<Id, Keys> keys) => this.keys = keys;
+    internal IReadOnlyDictionary<string, Keys> TargetKeys { get; }
+    const string TargetPrefix = "Target:";
+    ShortcutSettings(Dictionary<Id, Keys> keys, Dictionary<string, Keys> targets)
+    {
+        this.keys = keys;
+        TargetKeys = targets;
+    }
     internal Keys this[Id id] => keys[id];
     internal bool Matches(Id id, Keys key) => keys[id] != Keys.None && keys[id] == key;
     internal string Text(Id id) => Format(keys[id]);
@@ -58,12 +64,16 @@ sealed class ShortcutSettings
             if (Bindings.Any(b => b.Id != Id.AppLauncherGlobal && Parse(values[b.Id], b.Global, b.Id) == proposed))
                 values[Id.AppLauncherGlobal] = "";
         }
-        return Create(values);
+        var targets = data.Where(pair => pair.Key.StartsWith(TargetPrefix, StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(pair => pair.Key[TargetPrefix.Length..], pair => pair.Value as string
+                ?? throw new InvalidDataException("ツールのショートカット設定値が不正です。"), StringComparer.OrdinalIgnoreCase);
+        return Create(values, targets);
     }
     // The smoke test uses the same serialization path as Save().
     internal string Serialize()
     {
         var data = Bindings.ToDictionary(b => b.Id.ToString(), b => (object)Text(b.Id));
+        foreach (var (id, key) in TargetKeys) data[TargetPrefix + id] = Format(key);
         data["SchemaVersion"] = 1;
         return Palette.Serialize(data);
     }
@@ -77,10 +87,10 @@ sealed class ShortcutSettings
         }
         NativeSettings.Atomic(PathName, Serialize());
     }
-    internal static ShortcutSettings Create(IReadOnlyDictionary<Id, string> values)
+    internal static ShortcutSettings Create(IReadOnlyDictionary<Id, string> values, IReadOnlyDictionary<string, string>? targets = null)
     {
         var result = new Dictionary<Id, Keys>();
-        var used = new Dictionary<Keys, Binding>();
+        var used = new Dictionary<Keys, string>();
         foreach (var b in Bindings)
         {
             Keys key;
@@ -89,12 +99,23 @@ sealed class ShortcutSettings
             if (key != Keys.None)
             {
                 if (used.TryGetValue(key, out var other))
-                    throw new ArgumentException($"{Format(key)} が重複しています: {Scope(other)} {other.Label} / {Scope(b)} {b.Label}");
-                used.Add(key, b);
+                    throw new ArgumentException($"{Format(key)} が重複しています: {other} / {Scope(b)} {b.Label}");
+                used.Add(key, $"{Scope(b)} {b.Label}");
             }
             result.Add(b.Id, key);
         }
-        return new(result);
+        var targetKeys = new Dictionary<string, Keys>(StringComparer.OrdinalIgnoreCase);
+        if (targets != null)
+            foreach (var (id, text) in targets)
+            {
+                var key = Parse(text, true, Id.Launch);
+                if (key == Keys.None) continue;
+                if (used.TryGetValue(key, out var other))
+                    throw new ArgumentException($"{Format(key)} が重複しています: {other} / {id}");
+                used.Add(key, id);
+                targetKeys.Add(id, key);
+            }
+        return new(result, targetKeys);
     }
     internal static string Scope(Binding b) => b.Global ? "[グローバル]" : "[ランチャー内]";
     internal static Keys Parse(string text, bool global, Id id)

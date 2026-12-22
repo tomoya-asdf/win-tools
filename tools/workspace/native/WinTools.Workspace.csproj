@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ApplicationIcon>../../launcher/native/WinTools.ico</ApplicationIcon>
-    <Version>2.12.2</Version>
+    <Version>2.13.3</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <AssemblyName>WinTools.Workspace</AssemblyName>
   </PropertyGroup>

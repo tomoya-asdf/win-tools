@@ -9,7 +9,9 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
 {
     const int Dispatch = 0x8001, Captured = 0x8002;
     readonly Action reveal, openPalette, openApps;
+    readonly Action<string> runTarget;
     readonly Dictionary<Id, Keys> registered = new();
+    readonly Dictionary<Keys, string> targets = new();
     readonly HashSet<int> held = new(), suppressed = new();
     static readonly Id[] Globals = [Id.Launch, Id.PaletteGlobal, Id.AppLauncherGlobal];
     readonly HookProc callback;
@@ -51,9 +53,9 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
     }
 
 
-    internal LaunchHotkey(Action reveal, Action openPalette, Action openApps)
+    internal LaunchHotkey(Action reveal, Action openPalette, Action openApps, Action<string> runTarget)
     {
-        this.reveal = reveal; this.openPalette = openPalette; this.openApps = openApps;
+        this.reveal = reveal; this.openPalette = openPalette; this.openApps = openApps; this.runTarget = runTarget;
         callback = OnKey;
         CreateHandle(new CreateParams { Parent = new IntPtr(-3) });
         dispatchWindow = Handle;
@@ -109,8 +111,10 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
         {
             generation++;
             registered.Clear();
+            targets.Clear();
             foreach (var id in Globals)
                 if (settings[id] != Keys.None) registered.Add(id, settings[id]);
+            foreach (var (id, key) in settings.TargetKeys) targets.Add(key, id);
         }
     }
     internal bool IsRegistered(Id id) { lock (gate) return hookInstalled && registered.ContainsKey(id); }
@@ -179,7 +183,7 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
                             if (PostMessage(dispatchWindow, Captured, (IntPtr)captureGeneration, (IntPtr)(int)chord))
                             { capturePending = true; suppressed.Add(vk); return (IntPtr)1; }
                         }
-                        else if (!paused && capture == null && registered.ContainsValue(chord))
+                        else if (!paused && capture == null && (registered.ContainsValue(chord) || targets.ContainsKey(chord)))
                         {
                             if (PostMessage(dispatchWindow, Dispatch, (IntPtr)generation, (IntPtr)(int)chord))
                             { suppressed.Add(vk); return (IntPtr)1; }
@@ -213,6 +217,8 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
                             action = id == Id.Launch ? reveal : id == Id.PaletteGlobal ? openPalette : openApps;
                             break;
                         }
+                    if (action == null && targets.TryGetValue(chord, out var target))
+                        action = () => runTarget(target);
                 }
             }
             action?.Invoke();
@@ -229,7 +235,7 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
             PostThreadMessage(hookThreadId, 0x0012, IntPtr.Zero, IntPtr.Zero); // WM_QUIT
             hookThread.Join();
         }
-        lock (gate) registered.Clear();
+        lock (gate) { registered.Clear(); targets.Clear(); }
         DestroyHandle();
     }
 }

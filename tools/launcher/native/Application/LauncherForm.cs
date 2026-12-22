@@ -30,6 +30,8 @@ sealed class Launcher : Form, IMessageFilter
     internal Func<ShortcutSettings.Id, bool>? IsGlobalShortcutRegistered;
     internal event Action? ExitRequested;
     internal Func<Task>? CheckForUpdates;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal GlazeIntegration? Glaze { get; set; }
     internal Action? RefreshTemporaryCopies;
     internal void RequestExit() => ExitRequested?.Invoke();
     internal void RequestRestart() => RestartRequested?.Invoke();
@@ -394,6 +396,7 @@ sealed class Launcher : Form, IMessageFilter
         if(t.Kind=="AppFolder"&&!fromPalette){OpenTab(0);folder=t.Path;items=[];input.Clear();_=LoadTools();return;}
         busy=true;var started=DateTimeOffset.Now;string outcome="Failed";string? error=null;
         bool wasTopMost=TopMost;
+        bool wasVisible=Visible;
         try{
             if(wasTopMost)TopMost=false;
             if(ToolTabs.CanHost(t.Kind)){toolTabs.Open(t.Kind,true);outcome="Launched";}
@@ -406,6 +409,7 @@ sealed class Launcher : Form, IMessageFilter
         finally
         {
             if(wasTopMost)TopMost=true;
+            if(fromPalette&&!wasVisible&&Visible)HideToTray();
             try
             {
                 ExecutionHistory.Record(t, started, outcome, error);
@@ -428,7 +432,8 @@ sealed class Launcher : Form, IMessageFilter
         WorkspaceAvailabilityChanged?.Invoke();
         _ = RefreshWorkspaceIndicators();
     }
-    internal void ReloadCatalog()=>_ = LoadTools();
+    internal event Action? CatalogChanged;
+    internal void ReloadCatalog(){CatalogChanged?.Invoke();_ = LoadTools();}
     internal void ManageCustomTools()
     {
         if(busy)return;
