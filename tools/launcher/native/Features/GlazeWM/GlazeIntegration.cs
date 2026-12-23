@@ -19,7 +19,14 @@ sealed class GlazeIntegration : IDisposable
     readonly SemaphoreSlim gate = new(1);
     readonly GlazeLayouts layouts = new();
     Process? helper;
-    bool disposed, activeConfigRunning, syncConfigured, applyTitleBars;
+    readonly Launcher owner;
+    bool disposed, activeConfigRunning, syncConfigured, reloadPending;
+    volatile bool shortcutsReady;
+    volatile HashSet<nint> managedWindows = [];
+    volatile Dictionary<Keys, string[]> shortcuts = new();
+    GlazeProfile.Binding[] bindings = [];
+    readonly Dictionary<string, int> titleAttempts = new();
+    DateTime nextTitleCheck, nextArrange;
     volatile bool syncReady;
     DateTime nextHelperAttempt, nextDesktopRead, nextCapture, nextConnect, lastTopologyRestart;
     DesktopSnapshot? desktops;
@@ -43,8 +50,9 @@ sealed class GlazeIntegration : IDisposable
         public override string ToString() => Caption + "  [" + Saved + "]";
     }
 
-    internal GlazeIntegration()
+    internal GlazeIntegration(Launcher owner)
     {
+        this.owner = owner;
         try
         {
             Options = File.Exists(OptionsPath)
@@ -90,27 +98,48 @@ sealed class GlazeIntegration : IDisposable
         throw new FileNotFoundException("GlazeWM 3.10.x をインストールしてください。winget install GlazeWM");
     }
 
-    static bool GlazeRunning()
+    static string? GlazeInstance()
     {
         using var current = Process.GetCurrentProcess();
-        bool running = false;
+        string? instance = null;
         foreach (var process in Process.GetProcessesByName("glazewm"))
             using (process)
-                try { running |= !process.HasExited && process.SessionId == current.SessionId; }
+                try
+                {
+                    if (!process.HasExited && process.SessionId == current.SessionId)
+                    {
+                        instance = "enabled";
+                        try { instance = $"{process.Id}-{process.StartTime.ToFileTimeUtc()}"; }
+                        catch (System.ComponentModel.Win32Exception) { }
+                    }
+                }
                 catch (InvalidOperationException) { }
-        return running;
+        return instance;
     }
+    static bool GlazeRunning() => GlazeInstance() != null;
 
     static GlazeProfile.Monitor[] ScreenMonitors() => Screen.AllScreens.OrderBy(s => s.Bounds.X).ThenBy(s => s.Bounds.Y)
         .Select((screen, index) => new GlazeProfile.Monitor(screen.DeviceName, index)).ToArray();
     static GlazeProfile.Monitor[] CurrentMonitors(GlazeSnapshot snapshot) => snapshot.Monitors
         .OrderBy(m => m.X).ThenBy(m => m.Y).Select((m, index) => new GlazeProfile.Monitor(m.MonitorDevice, index)).ToArray();
 
+    internal static string ReadProfile() => File.ReadAllText(PrepareConfig());
+    internal static void SaveProfile(string original, string yaml)
+    {
+        if (ReadProfile() != original) throw new IOException("編集中に YAML が変更されました。開き直してください。");
+        _ = new GlazeProfile.Editor(yaml);
+        AtomicFile.Write(UserConfig + ".bak", original);
+        AtomicFile.Write(UserConfig, yaml);
+    }
+
     void WriteConfig(GlazeProfile.Options options, GlazeProfile.Workspace[]? workspaces)
     {
-        string yaml = GlazeProfile.Render(File.ReadAllText(PrepareConfig()), options, workspaces);
+        string source = ReadProfile();
+        string yaml = GlazeProfile.Render(source, options, workspaces);
         if (!File.Exists(ActiveConfig) || File.ReadAllText(ActiveConfig) != yaml)
             AtomicFile.Write(ActiveConfig, yaml);
+        bindings = new GlazeProfile.Editor(source).Bindings;
+        shortcuts = GlazeShortcuts.Map(bindings, workspaces is { Length: > 0 }, options.PrioritizeShortcuts);
     }
 
     internal void OpenConfig() => Program.Open(PrepareConfig());
@@ -126,29 +155,39 @@ sealed class GlazeIntegration : IDisposable
             bool synchronize = options.SyncDesktops && await VirtualDesktopControl.EnsureAsync() && VirtualDesktopControl.WritesAllowed;
             if (options.SyncDesktops && !synchronize && explicitApply)
                 throw new InvalidOperationException("仮想デスクトップの変更操作が利用できません。互換性確認・試験操作の許可を行うか、同期を解除してください。");
-            syncReady = false;
             var previousMapping = mapping;
             monitors = ScreenMonitors();
             desktops = synchronize ? await VirtualDesktopControl.SnapshotAsync() : null;
             var workspaces = desktops != null ? GlazeProfile.Workspaces(desktops.Desktops, monitors) : null;
             var nextMapping = workspaces?.ToDictionary(w => w.Name, StringComparer.Ordinal) ?? new(StringComparer.Ordinal);
-            WriteConfig(options, workspaces);
-
             // When an older profile or independent GlazeWM is running,
             // explicitly applying the dedicated settings restarts it using
             // the generated path. Ordinary title-bar edits can reload in place.
-            bool running = GlazeRunning();
+            var instance = GlazeInstance();
+            bool running = instance != null;
             bool recognized = false;
             if (running)
             {
                 using var client = await GlazeClient.Connect();
                 var snapshot = await client.Snapshot();
                 bool alreadyMapped = synchronize && snapshot.Workspaces.Any(w => nextMapping.ContainsKey(w.Name));
-                recognized = activeConfigRunning && syncConfigured == synchronize || alreadyMapped;
+                // A launcher update can leave our independent GlazeWM process
+                // running. Never assume another instance uses our YAML.
+                bool ours = !synchronize && instance != "enabled" && Enabled && File.ReadAllText(EnabledPath) == instance;
+                recognized = activeConfigRunning && syncConfigured == synchronize || alreadyMapped || ours;
+                bool paused = await client.Paused();
+                if (!recognized && explicitApply && paused)
+                    throw new InvalidOperationException("GlazeWM の一時停止を解除してから専用設定に切り替えてください。");
                 if (recognized)
-                    await client.Command("wm-reload-config");
+                {
+                    // Paused GlazeWM acknowledges commands without executing them.
+                    WriteConfig(options, workspaces);
+                    reloadPending = paused;
+                    if (!reloadPending) await client.Command("wm-reload-config");
+                }
                 else if (explicitApply)
                 {
+                    WriteConfig(options, workspaces);
                     var ids = await NativeIds(snapshot);
                     layouts.Capture(snapshot.Displayed, previousMapping, ids, automatic: true);
                     if (synchronize && nextMapping.Count > 0)
@@ -175,20 +214,22 @@ sealed class GlazeIntegration : IDisposable
             }
             if (!running)
             {
+                if (instance == null) WriteConfig(options, workspaces);
+                reloadPending = false;
                 StartGlaze(executable);
                 recognized = true;
             }
+            syncReady = shortcutsReady = false;
             activeConfigRunning = recognized;
             syncConfigured = synchronize && recognized;
             mapping = syncConfigured ? nextMapping : new(StringComparer.Ordinal);
-            applyTitleBars = explicitApply && Options.HideTitleBars != options.HideTitleBars;
             Options = options;
             NativeSettings.Atomic(OptionsPath, JsonSerializer.Serialize(Options, new JsonSerializerOptions { WriteIndented = true }));
-            NativeSettings.Atomic(EnabledPath, "enabled");
+            NativeSettings.Atomic(EnabledPath, recognized && !synchronize ? GlazeInstance() ?? "enabled" : "enabled");
             StartHelper();
             ResetObservation(keepRestored: running && recognized);
             Status = syncConfigured ? "仮想デスクトップ同期の初期化中…" :
-                synchronize ? "GlazeWM が別の設定で起動中です。専用設定で「適用・起動」を選択してください。" :
+                !recognized ? "GlazeWM が別の設定で起動中です。専用設定で「適用・起動」を選択してください。" :
                 options.SyncDesktops ? "補助ツール有効。仮想デスクトップの互換性確認・試験操作の許可が必要です。" : "補助ツール有効";
             timer.Start();
         }
@@ -219,6 +260,9 @@ sealed class GlazeIntegration : IDisposable
 
     void ResetObservation(bool keepRestored = false)
     {
+        shortcutsReady = false;
+        titleAttempts.Clear();
+        nextTitleCheck = nextArrange = DateTime.MinValue;
         observed.Clear(); if (!keepRestored) restored.Clear(); synchronizedDesktop = Guid.Empty;
         lastFocused = null; latest = null; nextDesktopRead = DateTime.MinValue;
         nextCapture = DateTime.UtcNow.AddSeconds(2);
@@ -390,6 +434,40 @@ sealed class GlazeIntegration : IDisposable
         return final;
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    static extern int WindowStyle(nint hwnd, int index);
+
+    internal static bool NeedsFrameUpdate(int style, bool hide)
+    {
+        const int Border = 0x800000, DialogFrame = 0x400000, SystemMenu = 0x80000;
+        if ((style & Border) == 0) return false;
+        return hide ? (style & DialogFrame) != 0 : (style & DialogFrame) == 0 && (style & SystemMenu) != 0;
+    }
+    async Task UpdateTitleBars(GlazeClient client, GlazeSnapshot snapshot)
+    {
+        if (!activeConfigRunning || DateTime.UtcNow < nextTitleCheck) return;
+        nextTitleCheck = DateTime.UtcNow.AddSeconds(1);
+        var windows = snapshot.Workspaces.SelectMany(w => w.Windows).ToDictionary(w => w.Id);
+        foreach (var id in titleAttempts.Keys.Where(id => !windows.ContainsKey(id)).ToArray()) titleAttempts.Remove(id);
+        foreach (var window in windows.Values)
+        {
+            if (window.State?.Type is "fullscreen" or "minimized" || window.Handle == 0) continue;
+            // GlazeWM 3.10 toggles WS_DLGFRAME and refreshes the non-client
+            // area. Disabling both YAML effects alone never restores this bit.
+            int style = WindowStyle((nint)window.Handle, -16);
+            if (!NeedsFrameUpdate(style, Options.HideTitleBars))
+            {
+                titleAttempts.Remove(window.Id);
+                continue;
+            }
+            int attempts = titleAttempts.GetValueOrDefault(window.Id);
+            if (attempts >= 3) continue;
+            titleAttempts[window.Id] = attempts + 1;
+            try { await client.Command("set-title-bar-visibility " + (Options.HideTitleBars ? "hidden" : "shown"), window.Id); }
+            catch (InvalidOperationException e) { Trace.WriteLine(e.Message); }
+        }
+    }
+
     async Task UpdateLayouts(GlazeClient client, GlazeSnapshot snapshot)
     {
         var windows = snapshot.Displayed.SelectMany(w => w.Windows).ToArray();
@@ -397,13 +475,28 @@ sealed class GlazeIntegration : IDisposable
         var fresh = windows.Select(w => w.Id).Where(id => !restored.Contains(id)).ToHashSet(StringComparer.Ordinal);
         if (Options.RestoreLayouts && fresh.Count > 0)
         {
+            int count = 0;
             foreach (var workspace in snapshot.Displayed)
-                await layouts.Restore(client, workspace, mapping, ids, fresh);
+                count += await layouts.Restore(client, workspace, mapping, ids, fresh);
+            if (count > 0) snapshot = await client.Snapshot();
             nextCapture = DateTime.UtcNow.AddSeconds(2);
         }
         foreach (var window in windows) restored.Add(window.Id);
         var currentIds = snapshot.Workspaces.SelectMany(w => w.Windows).Select(w => w.Id).ToHashSet(StringComparer.Ordinal);
         restored.IntersectWith(currentIds);
+        if (activeConfigRunning && DateTime.UtcNow >= nextArrange)
+        {
+            foreach (var workspace in snapshot.Displayed)
+            {
+                var style = layouts.Find(workspace, mapping)?.Style;
+                if (style == null || !GlazeTiling.Master(style) || GlazeTiling.Plan(workspace.Container, style) == null) continue;
+                nextArrange = DateTime.UtcNow.AddSeconds(3);
+                await GlazeTiling.Arrange(client, workspace, style);
+                snapshot = await client.Snapshot();
+                nextArrange = DateTime.UtcNow.AddMilliseconds(500);
+            }
+        }
+        latest = snapshot;
         if (Options.AutoSaveLayouts && DateTime.UtcNow >= nextCapture)
         {
             layouts.Capture(snapshot.Displayed, mapping, ids, automatic: true);
@@ -423,20 +516,28 @@ sealed class GlazeIntegration : IDisposable
             }
             if (!await Task.Run(GlazeRunning))
             {
-                syncReady = false; activeConfigRunning = false; latest = null;
+                shortcutsReady = syncReady = false; activeConfigRunning = false; latest = null;
                 Status = "GlazeWM は停止中です。"; nextConnect = DateTime.UtcNow.AddSeconds(2); return;
             }
             using var client = await GlazeClient.Connect();
-            if (await client.Paused()) { syncReady = false; Status = "GlazeWM 一時停止中"; return; }
-            var snapshot = await client.Snapshot();
-            if (applyTitleBars)
+            if (await client.Paused())
             {
-                applyTitleBars = false;
-                string visibility = Options.HideTitleBars ? "hidden" : "shown";
-                foreach (var window in snapshot.Workspaces.SelectMany(w => w.Windows))
-                    try { await client.Command("set-title-bar-visibility " + visibility, window.Id); }
-                    catch (InvalidOperationException e) { Trace.WriteLine(e.Message); }
+                shortcutsReady = syncReady = false;
+                Status = reloadPending ? "一時停止中。再開時に設定を反映します。" : "GlazeWM 一時停止中";
+                return;
             }
+            if (reloadPending)
+            {
+                await client.Command("wm-reload-config");
+                reloadPending = false;
+            }
+            var snapshot = await client.Snapshot();
+            managedWindows = snapshot.Displayed.SelectMany(w => w.Windows).Where(w => w.State?.Type != "minimized")
+                .Select(w => (nint)w.Handle).ToHashSet();
+            bool ready = activeConfigRunning && !await client.InBindingMode();
+            if (ready && !shortcutsReady && Options.PrioritizeShortcuts) owner.GlobalHotkeys?.RefreshPriority();
+            shortcutsReady = ready;
+            await UpdateTitleBars(client, snapshot);
             if (syncConfigured)
             {
                 if (!VirtualDesktopControl.WritesAllowed) { syncReady = false; Status = "仮想デスクトップの変更操作が利用できません。"; return; }
@@ -473,13 +574,13 @@ sealed class GlazeIntegration : IDisposable
             }
             else syncReady = false;
             latest = snapshot;
+            if (activeConfigRunning && !syncConfigured && !Options.SyncDesktops) Status = "補助ツール有効";
             try { await UpdateLayouts(client, snapshot); }
             catch (Exception e) { Status += " / 配置: " + e.Message; Trace.WriteLine(e.Message); }
-            if (!syncConfigured && !Options.SyncDesktops) Status = "補助ツール有効";
         }
         catch (Exception e)
         {
-            syncReady = false; Status = e.Message; Trace.WriteLine(e.Message);
+            shortcutsReady = syncReady = false; Status = e.Message; Trace.WriteLine(e.Message);
             nextConnect = DateTime.UtcNow.AddSeconds(1);
             // Refresh native/Glaze observations before attempting further mutations.
             observed.Clear(); synchronizedDesktop = Guid.Empty; lastFocused = null;
@@ -490,80 +591,120 @@ sealed class GlazeIntegration : IDisposable
 
     internal bool IsShortcut(Keys chord)
     {
-        if (!syncReady) return false;
-        Keys key = chord & Keys.KeyCode, modifiers = chord & ~Keys.KeyCode;
-        return key is >= Keys.D1 and <= Keys.D9 && (modifiers == Keys.Alt || modifiers == (Keys.Alt | Keys.Shift)) ||
-            key is Keys.Left or Keys.Right && (modifiers == Keys.Alt || modifiers == ShortcutSettings.WinModifier) ||
-            key == Keys.Escape && modifiers == Keys.Alt;
+        if (!shortcutsReady) return false;
+        if (chord == GlazeShortcuts.Help) return true;
+        if (chord is GlazeShortcuts.Next or GlazeShortcuts.Previous or GlazeShortcuts.Reset)
+            return managedWindows.Contains(WorkspaceDesktop.Foreground);
+        return shortcuts.TryGetValue(chord, out var commands) &&
+            (!syncConfigured || syncReady || !commands.Any(GlazeProfile.IsWorkspaceCommand));
     }
+
+    internal void ShowHelp() => GlazeEditor.ToggleHelp(owner,
+        bindings.Length == 0 ? new GlazeProfile.Editor(ReadProfile()).Bindings : bindings, CurrentStyle);
 
     internal async void HandleShortcut(Keys chord)
     {
         await gate.WaitAsync();
         try
         {
-            if (disposed || !syncConfigured || !VirtualDesktopControl.WritesAllowed) return;
+            if (disposed || !IsShortcut(chord)) return;
+            if (chord == GlazeShortcuts.Help) { ShowHelp(); return; }
             using var client = await GlazeClient.Connect();
-            if (await client.Paused()) return;
-            var native = await ReadDesktops(true);
-            var snapshot = await client.Snapshot();
-            int index = Array.IndexOf(native.Desktops, native.Current);
-            Keys key = chord & Keys.KeyCode, modifiers = chord & ~Keys.KeyCode;
-            Guid target;
-            if (key is >= Keys.D1 and <= Keys.D9)
+            if (await client.Paused() || await client.InBindingMode()) return;
+            if (chord is GlazeShortcuts.Next or GlazeShortcuts.Previous or GlazeShortcuts.Reset)
             {
-                int wanted = (int)key - (int)Keys.D1;
-                if (wanted >= native.Desktops.Length)
+                var snapshot = await client.Snapshot();
+                if (snapshot.Focused is not { } workspace ||
+                    !workspace.Windows.Any(w => (nint)w.Handle == WorkspaceDesktop.Foreground)) return;
+                string next = chord == GlazeShortcuts.Reset ? "left" :
+                    GlazeTiling.Next(Style(workspace), chord == GlazeShortcuts.Next ? 1 : -1);
+                await ChangeLayout(client, snapshot, workspace.Container.Id, next, chord != GlazeShortcuts.Reset);
+                return;
+            }
+            if (!shortcuts.TryGetValue(chord, out var commands)) return;
+            string? subject = null;
+            foreach (string command in commands)
+            {
+                if (syncConfigured && GlazeProfile.IsWorkspaceCommand(command))
                 {
-                    // Numbered workspaces create corresponding Windows desktops
-                    // on demand. Never remove a native desktop automatically.
-                    for (int i = native.Desktops.Length; i <= wanted; i++) await VirtualDesktopControl.CreateAsync();
-                    native = await ReadDesktops(true);
-                    await UpdateConfig(client, native, CurrentMonitors(snapshot));
+                    if (syncReady && VirtualDesktopControl.WritesAllowed) await DesktopCommand(client, command);
                 }
-                target = native.Desktops[wanted];
+                else
+                {
+                    subject = await client.Command(command, subject);
+                    if (command.StartsWith("wm-enable-binding-mode ", StringComparison.Ordinal)) shortcutsReady = false;
+                }
             }
-            else if (key == Keys.Escape) target = recentDesktop;
-            else
-            {
-                var choices = modifiers == ShortcutSettings.WinModifier
-                    ? native.Desktops.Where(d => d == native.Current || snapshot.Workspaces.Any(w =>
-                        mapping.TryGetValue(w.Name, out var mapped) && mapped.Desktop == d && w.Windows.Any())).ToArray()
-                    : native.Desktops;
-                index = Array.IndexOf(choices, native.Current);
-                target = choices[(index + (key == Keys.Right ? 1 : choices.Length - 1)) % choices.Length];
-            }
-            if (!native.Desktops.Contains(target) || target == native.Current) return;
-            if (modifiers == (Keys.Alt | Keys.Shift))
-            {
-                var workspace = snapshot.Focused;
-                var window = workspace?.Windows.FirstOrDefault(w => w.HasFocus);
-                if (workspace == null || window == null || (nint)window.Handle != WorkspaceDesktop.Foreground) return;
-                var identity = WorkspaceDesktop.Identity((nint)window.Handle);
-                var destination = Target(target, workspace.Monitor.MonitorDevice);
-                if (identity == null || destination == null || !WorkspaceDesktop.InDesktop(identity, native.Current)) return;
-                await VirtualDesktopControl.MoveAsync(identity, target);
-                await client.Command("move --workspace " + destination.Name, window.Id);
-            }
-            else
-            {
-                if (Options.AutoSaveLayouts)
-                    layouts.Capture(snapshot.Displayed, mapping, await NativeIds(snapshot), automatic: true);
-                await VirtualDesktopControl.SwitchAsync(target);
-                native = await ReadDesktops(true);
-            }
-            latest = await Synchronize(client, await client.Snapshot(), native);
         }
-        catch (Exception e)
-        {
-            syncReady = false; Status = e.Message; Trace.WriteLine(e.Message);
-            observed.Clear(); synchronizedDesktop = Guid.Empty; nextDesktopRead = DateTime.MinValue;
-        }
+        catch (Exception e) { Status = e.Message; Trace.WriteLine(e.Message); }
         finally { gate.Release(); }
     }
 
+    async Task DesktopCommand(GlazeClient client, string command)
+    {
+        var native = await ReadDesktops(true);
+        var snapshot = await client.Snapshot();
+        int index = Array.IndexOf(native.Desktops, native.Current);
+        var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length < 2) return;
+        Guid target;
+        if (words[1] == "--workspace")
+        {
+            if (words.Length < 3 || !int.TryParse(words[2].Trim('\'', '"'), out int number) || number is < 1 or > 9) return;
+            int wanted = number - 1;
+            if (wanted >= native.Desktops.Length)
+            {
+                // Numbered workspaces create corresponding Windows desktops
+                // on demand. Never remove a native desktop automatically.
+                for (int i = native.Desktops.Length; i <= wanted; i++) await VirtualDesktopControl.CreateAsync();
+                native = await ReadDesktops(true);
+                await UpdateConfig(client, native, CurrentMonitors(snapshot));
+            }
+            target = native.Desktops[wanted];
+        }
+        else if (words[1] == "--recent-workspace") target = recentDesktop;
+        else
+        {
+            if (!words[1].StartsWith("--next-") && !words[1].StartsWith("--prev-")) return;
+            var choices = words[1].Contains("active-workspace", StringComparison.Ordinal)
+                ? native.Desktops.Where(d => d == native.Current || snapshot.Workspaces.Any(w =>
+                    mapping.TryGetValue(w.Name, out var mapped) && mapped.Desktop == d && w.Windows.Any())).ToArray()
+                : native.Desktops;
+            index = Array.IndexOf(choices, native.Current);
+            target = choices[(index + (words[1].StartsWith("--next-", StringComparison.Ordinal) ? 1 : choices.Length - 1)) % choices.Length];
+        }
+        if (!native.Desktops.Contains(target) || target == native.Current) return;
+        if (words[0] == "move")
+        {
+            var workspace = snapshot.Focused;
+            var window = workspace?.Windows.FirstOrDefault(w => w.HasFocus);
+            if (workspace == null || window == null || (nint)window.Handle != WorkspaceDesktop.Foreground) return;
+            var identity = WorkspaceDesktop.Identity((nint)window.Handle);
+            var destination = Target(target, workspace.Monitor.MonitorDevice);
+            if (identity == null || destination == null || !WorkspaceDesktop.InDesktop(identity, native.Current)) return;
+            await VirtualDesktopControl.MoveAsync(identity, target);
+            await client.Command("move --workspace " + destination.Name, window.Id);
+        }
+        else
+        {
+            if (Options.AutoSaveLayouts)
+                layouts.Capture(snapshot.Displayed, mapping, await NativeIds(snapshot), automatic: true);
+            await VirtualDesktopControl.SwitchAsync(target);
+            native = await ReadDesktops(true);
+        }
+        latest = await Synchronize(client, await client.Snapshot(), native);
+    }
+
+    string Style(GlazeWorkspace workspace)
+    {
+        var style = layouts.Find(workspace, mapping)?.Style;
+        return style != null && GlazeTiling.Master(style) ? style : GlazeTiling.Actual(workspace);
+    }
+    internal string CurrentStyle => latest?.Focused is { } current ? GlazeTiling.Styles[Style(current)] : "未取得";
+    internal event Action<string>? LayoutChanged;
+
     internal Scope[] Scopes() => latest?.Displayed.Select(w => new Scope(w.Container.Id,
-        $"{w.Container.DisplayName ?? w.Name} — {w.Monitor.MonitorDevice}",
+        $"{w.Container.DisplayName ?? w.Name} — {w.Monitor.MonitorDevice}  /  {GlazeTiling.Styles[Style(w)]}",
         layouts.Find(w, mapping) is { } saved ? saved.SavedAt.ToString("MM/dd HH:mm:ss") : "未保存")).ToArray() ?? [];
 
     internal async Task SaveLayout(string? id, bool restore)
@@ -591,32 +732,49 @@ sealed class GlazeIntegration : IDisposable
 
     internal async Task SetLayout(string? id, string direction)
     {
-        if (direction is not ("horizontal" or "vertical" or "floating")) throw new ArgumentException(nameof(direction));
+        if (!GlazeTiling.Styles.ContainsKey(direction)) throw new ArgumentException(nameof(direction));
         await gate.WaitAsync();
         try
         {
             using var client = await GlazeClient.Connect();
-            var snapshot = await client.Snapshot();
-            var selected = snapshot.Displayed.Where(w => id == null || w.Container.Id == id).ToArray();
-            if (selected.Length == 0) throw new InvalidOperationException("表示中のワークスペースがありません。");
-            foreach (var workspace in selected)
-            {
-                foreach (var window in workspace.Windows.Where(w => w.State?.Type is "tiling" or "floating"))
-                {
-                    if (direction == "floating" && window.State?.Type == "tiling")
-                        await client.Command($"set-floating --centered=false --x-pos {window.X} --y-pos {window.Y} --width {window.Width}px --height {window.Height}px", window.Id);
-                    else if (direction != "floating" && window.State?.Type == "floating")
-                        await client.Command("set-tiling", window.Id);
-                }
-                if (direction != "floating") await client.Command("set-tiling-direction " + direction, workspace.Container.Id);
-            }
-            latest = await client.Snapshot();
-            var updated = latest.Displayed.Where(w => selected.Any(s => s.Container.Id == w.Container.Id));
-            var nativeIds = mapping.Count > 0 ? await NativeIds(latest) : new Dictionary<nint, Guid>();
-            layouts.Capture(updated, mapping, nativeIds, automatic: false);
-            nextCapture = DateTime.UtcNow.AddSeconds(3);
+            if (await client.Paused()) throw new InvalidOperationException("GlazeWM の一時停止を解除してください。");
+            await ChangeLayout(client, await client.Snapshot(), id, direction, false);
         }
         finally { gate.Release(); }
+    }
+
+    readonly HashSet<string> floatedByCycle = [];
+    async Task ChangeLayout(GlazeClient client, GlazeSnapshot snapshot, string? id, string direction, bool cycling)
+    {
+        var selected = snapshot.Displayed.Where(w => id == null || w.Container.Id == id).ToArray();
+        if (selected.Length == 0) throw new InvalidOperationException("表示中のワークスペースがありません。");
+        floatedByCycle.IntersectWith(snapshot.Workspaces.SelectMany(w => w.Windows).Select(w => w.Id));
+        foreach (var workspace in selected)
+        {
+            bool tileAll = !cycling || !workspace.Windows.Any(w => w.State?.Type == "tiling" || floatedByCycle.Contains(w.Id));
+            foreach (var window in workspace.Windows)
+            {
+                if (direction == "floating" && window.State?.Type == "tiling")
+                {
+                    await client.Command($"set-floating --centered=false --x-pos {window.X} --y-pos {window.Y} --width {window.Width}px --height {window.Height}px", window.Id);
+                    floatedByCycle.Add(window.Id);
+                }
+                else if (direction != "floating" && window.State?.Type == "floating" &&
+                    (tileAll || floatedByCycle.Contains(window.Id)))
+                {
+                    await client.Command("set-tiling", window.Id);
+                    floatedByCycle.Remove(window.Id);
+                }
+            }
+            if (direction != "floating" && (await client.Snapshot()).Displayed.FirstOrDefault(w => w.Container.Id == workspace.Container.Id) is { } current)
+                await GlazeTiling.Arrange(client, current, direction);
+        }
+        latest = await client.Snapshot();
+        var updated = latest.Displayed.Where(w => selected.Any(s => s.Container.Id == w.Container.Id));
+        var nativeIds = mapping.Count > 0 ? await NativeIds(latest) : new Dictionary<nint, Guid>();
+        layouts.Capture(updated, mapping, nativeIds, automatic: false, style: direction);
+        nextCapture = DateTime.UtcNow.AddSeconds(3);
+        LayoutChanged?.Invoke(GlazeTiling.Styles[direction]);
     }
 
     internal async Task Stop()
@@ -624,12 +782,14 @@ sealed class GlazeIntegration : IDisposable
         await gate.WaitAsync();
         try
         {
-            syncReady = false;
+            shortcutsReady = syncReady = false;
+            GlazeEditor.CloseHelp();
             // Restore the independent configuration before stopping the
             // sync coordinator. Native desktops and window membership stay.
             if (syncConfigured && GlazeRunning())
             {
                 using var client = await GlazeClient.Connect();
+                if (await client.Paused()) throw new InvalidOperationException("GlazeWM の一時停止を解除してから連携を停止してください。");
                 if (Options.AutoSaveLayouts)
                 {
                     var snapshot = await client.Snapshot();
@@ -641,7 +801,7 @@ sealed class GlazeIntegration : IDisposable
             }
             File.Delete(EnabledPath);
             StopHelper();
-            syncConfigured = false; mapping.Clear(); ResetObservation();
+            activeConfigRunning = syncConfigured = false; mapping.Clear(); ResetObservation();
             Status = "停止中";
         }
         finally { gate.Release(); }
@@ -660,7 +820,8 @@ sealed class GlazeIntegration : IDisposable
 
     public void Dispose()
     {
-        disposed = true; syncReady = false; timer.Dispose(); StopHelper();
+        disposed = true; shortcutsReady = syncReady = false; timer.Dispose(); StopHelper();
+        GlazeEditor.CloseHelp();
         GlazeSettings.Current?.Dispose();
     }
 }

@@ -100,7 +100,7 @@ static class ShortcutEditor
         try { dialog.ShowDialog(owner); }
         finally { if (hotkeys != null) hotkeys.Paused = false; }
     }
-    static void Capture(Launcher owner, Form parent, ShortcutSettings.Binding binding, TextBox input)
+    internal static void Capture(Launcher owner, Form parent, ShortcutSettings.Binding binding, TextBox input)
     {
         if (owner.GlobalHotkeys is not { } hotkeys)
         { MessageBox.Show(parent, "常駐ランチャーでキー登録を実行してください。"); return; }

@@ -7,7 +7,7 @@ namespace WinTools;
 // Only configured chords (or one explicit capture) are consumed; no input is recorded.
 sealed class LaunchHotkey : NativeWindow, IDisposable
 {
-    const int Dispatch = 0x8001, Captured = 0x8002;
+    const int Dispatch = 0x8001, Captured = 0x8002, RefreshHook = 0x8003;
     readonly Action reveal, openPalette, openApps;
     readonly Action<string> runTarget;
     readonly Action dismissPalette;
@@ -93,6 +93,14 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
             {
                 while (GetMessage(out var message, IntPtr.Zero, 0, 0) > 0)
                 {
+                    // GlazeWM and its helper also install low-level hooks. Put
+                    // capture and priority bindings first after they start.
+                    if (message.Window == IntPtr.Zero && message.Message == RefreshHook)
+                    {
+                        var next = SetWindowsHookEx(13, callback, GetModuleHandle(null), 0);
+                        if (next != IntPtr.Zero) { UnhookWindowsHookEx(handle); handle = next; }
+                        continue;
+                    }
                     TranslateMessage(ref message);
                     DispatchMessage(ref message);
                 }
@@ -133,9 +141,14 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
         next.Save();
         SetBindings(next);
     }
+    internal void RefreshPriority()
+    {
+        lock (gate) if (hookInstalled) PostThreadMessage(hookThreadId, RefreshHook, IntPtr.Zero, IntPtr.Zero);
+    }
     internal void BeginCapture(IntPtr window, Action<Keys> receive)
     {
         EnsureHook();
+        RefreshPriority();
         lock (gate)
         {
             captureGeneration++;

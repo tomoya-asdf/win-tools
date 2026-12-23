@@ -75,6 +75,40 @@ foreach(string state in new[]{"focused_window","other_windows"})
 }
 Check(firstWorkspace["bind_to_monitor"] is YamlDotNet.RepresentationModel.YamlScalarNode { Value:"0",Style:YamlDotNet.Core.ScalarStyle.Plain } &&
     firstWorkspace["keep_alive"] is YamlDotNet.RepresentationModel.YamlScalarNode { Value:"true",Style:YamlDotNet.Core.ScalarStyle.Plain },"Workspace configuration scalar types");
+var profile = new GlazeProfile.Editor("""
+keybindings:
+  - commands: ['focus --workspace 1']
+    bindings: ['alt+1']
+binding_modes:
+  - name: 'resize'
+    keybindings:
+      - commands: ['resize --width +2%']
+        bindings: ['l', 'right']
+window_rules:
+  - commands: ['ignore']
+    match:
+      - window_process: { equals: 'remove' }
+      - window_title: { equals: 'keep' }
+        window_class: { regex: 'x.*' }
+  - commands: ['set-floating']
+    match: [{window_process: {equals: untouched}}]
+""");
+Check(profile.Bindings.Length == 2 && profile.Bindings[1].Mode == "resize" &&
+      profile.IgnoreLabels.Length == 2, "GlazeWM editor reads modes and grouped ignores");
+profile.SetKeys(0, ["win+e", "alt+g"]);
+profile.SetKeys(1, []);
+profile.RemoveIgnore(0);
+profile.AddIgnore("window_process","equals","test: #example");
+var modified = new GlazeProfile.Editor(profile.Save());
+Check(modified.Bindings[0].Keys is ["win+e", "alt+g"] && modified.Bindings[1].Keys.Length == 0 &&
+      modified.IgnoreLabels is [var kept, var added] && kept.Contains("keep") && kept.Contains("x.*") &&
+      added.Contains("test: #example") && modified.Save().Contains("untouched"), "GlazeWM editor round trip");
+modified.RemoveIgnore(1);
+modified.RemoveIgnore(0);
+Check(!modified.Save().Contains("ignore") && modified.Save().Contains("set-floating"), "Remove last ignore match only");
+Check(!GlazeProfile.Defaults(GlazeProfile.Render(glazeYaml, new(), null)).HideTitleBars &&
+      JsonSerializer.Deserialize<GlazeProfile.Options>("{}") is { PrioritizeShortcuts:false, SyncDesktops:true },
+      "Restore title bars and migrate old GlazeWM options");
 var parsed=CommandLine.Parse(["folder","compare",@"C:\Old",@"C:\New","--hash","--json"]);
 Check(parsed.Spec.Id=="folder compare" && parsed.Args.Hash && parsed.Json,"CLI parser");
 Check(CommandLine.Split("search \"報告 書\"").SequenceEqual(new[]{"search","報告 書"}),"Palette quoting");

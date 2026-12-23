@@ -44,15 +44,17 @@ sealed class GlazeClient : IDisposable
         }
     }
     internal async Task<bool> Paused() => (await Request("query paused")).GetBoolean();
+    internal async Task<bool> InBindingMode() => (await Request("query binding-modes")).GetProperty("bindingModes").GetArrayLength() != 0;
     internal async Task<GlazeSnapshot> Snapshot()
     {
         var data = await Request("query monitors");
         return new(data.GetProperty("monitors").Deserialize<GlazeContainer[]>(Program.Json) ?? []);
     }
-    internal async Task Command(string command, string? id = null)
+    internal async Task<string?> Command(string command, string? id = null)
     {
         if (id != null && !Guid.TryParse(id, out _)) throw new ArgumentException("GlazeWM のコンテナ ID が不正です。");
-        await Request(id == null ? "command " + command : $"command --id {id} {command}");
+        var data = await Request(id == null ? "command " + command : $"command --id {id} {command}");
+        return data.ValueKind == JsonValueKind.Object && data.TryGetProperty("subjectContainerId", out var subject) ? subject.GetString() : null;
     }
     public void Dispose() => socket.Dispose();
 }
@@ -79,6 +81,7 @@ sealed class GlazeContainer
     public string ClassName { get; init; } = "";
     public string Title { get; init; } = "";
     public GlazeWindowState? State { get; init; }
+    public JsonElement? ActiveDrag { get; init; }
     public Rectangle Bounds => new(X, Y, Width, Height);
     public string MonitorDevice => DeviceName.TrimEnd('\0');
     public string MonitorKey => string.IsNullOrWhiteSpace(DevicePath) ? MonitorDevice : DevicePath.TrimEnd('\0');

@@ -8,7 +8,7 @@ internal static class GlazeProfile
 {
     internal sealed record Options(bool SyncDesktops = true, bool AutoSaveLayouts = true,
         bool RestoreLayouts = true, bool HideTitleBars = false, bool FocusFollowsCursor = true,
-        bool FocusBorder = true, int InnerGap = 6, int OuterGap = 6);
+        bool FocusBorder = true, int InnerGap = 6, int OuterGap = 6, bool PrioritizeShortcuts = false);
     internal sealed record Monitor(string Device, int Index);
     internal sealed record Workspace(Guid Desktop, string Monitor, int Index, string Name, string Caption);
 
@@ -58,6 +58,84 @@ internal static class GlazeProfile
             InnerGap: Gap(gaps, "inner_gap", 6), OuterGap: Gap(Mapping(gaps, "outer_gap"), "top", 6));
     }
 
+    static YamlSequenceNode? Sequence(YamlMappingNode node, string key) =>
+        node.Children.TryGetValue(new YamlScalarNode(key), out var value) ? value as YamlSequenceNode : null;
+
+    internal sealed record Binding(string Mode, string[] Commands, string[] Keys);
+
+    internal sealed class Editor
+    {
+        readonly YamlStream stream;
+        readonly YamlMappingNode root;
+        readonly List<(string Mode, YamlMappingNode Node)> bindings = [];
+        public Editor(string yaml)
+        {
+            stream = Parse(yaml);
+            root = (YamlMappingNode)stream.Documents[0].RootNode;
+            void Read(string mode, YamlMappingNode group)
+            {
+                if (Sequence(group, "keybindings") is not { } list) return;
+                foreach (var binding in list.Children.OfType<YamlMappingNode>())
+                    if (Sequence(binding, "commands") != null && Sequence(binding, "bindings") != null)
+                        bindings.Add((mode, binding));
+            }
+            Read("", root);
+            if (Sequence(root, "binding_modes") is { } modes)
+                foreach (var mode in modes.Children.OfType<YamlMappingNode>())
+                    Read(Scalar(mode, "name") ?? "?", mode);
+        }
+        static string[] Strings(YamlMappingNode node, string key) => Sequence(node, key)?.Children
+            .OfType<YamlScalarNode>().Select(s => s.Value ?? "").ToArray() ?? [];
+        public Binding[] Bindings => bindings.Select(b =>
+            new Binding(b.Mode, Strings(b.Node, "commands"), Strings(b.Node, "bindings"))).ToArray();
+        public void SetKeys(int index, string[] keys)
+        {
+            var values = Sequence(bindings[index].Node, "bindings")!;
+            values.Children.Clear();
+            foreach (string key in keys) values.Add(Quoted(key));
+        }
+        static YamlScalarNode Quoted(string value) => new(value) { Style = YamlDotNet.Core.ScalarStyle.SingleQuoted };
+
+        IEnumerable<(YamlMappingNode Rule, YamlSequenceNode Matches, YamlMappingNode Item)> Ignores()
+        {
+            if (Sequence(root, "window_rules") is not { } rules) yield break;
+            foreach (var rule in rules.Children.OfType<YamlMappingNode>())
+                if (Strings(rule, "commands") is ["ignore"] && Sequence(rule, "match") is { } matches)
+                    foreach (var item in matches.Children.OfType<YamlMappingNode>())
+                        yield return (rule, matches, item);
+        }
+        public string[] IgnoreLabels => Ignores().Select(row => string.Join("  /  ", row.Item.Children
+            .SelectMany(entry => entry.Value is YamlMappingNode conditions
+                ? conditions.Children.Select(c => $"{entry.Key} {c.Key} {c.Value}")
+                : [$"{entry.Key} {entry.Value}"]))).ToArray();
+
+        public void AddIgnore(string field, string comparison, string value)
+        {
+            if (field is not ("window_process" or "window_class" or "window_title") ||
+                comparison is not ("equals" or "includes" or "regex") || string.IsNullOrWhiteSpace(value))
+                throw new ArgumentException("除外条件を指定してください。");
+            if (Sequence(root, "window_rules") is not { } rules)
+            {
+                rules = new YamlSequenceNode();
+                root.Add("window_rules", rules);
+            }
+            var item = new YamlMappingNode { { field, new YamlMappingNode { { comparison, Quoted(value) } } } };
+            if (Ignores().Any(i => i.Item.Equals(item))) throw new ArgumentException("同じ除外条件が登録されています。");
+            rules.Add(new YamlMappingNode
+            {
+                { "commands", new YamlSequenceNode(Quoted("ignore")) },
+                { "match", new YamlSequenceNode(item) }
+            });
+        }
+        public void RemoveIgnore(int index)
+        {
+            var (rule, matches, item) = Ignores().ElementAt(index);
+            matches.Children.Remove(item);
+            if (matches.Children.Count == 0) Sequence(root, "window_rules")!.Children.Remove(rule);
+        }
+        public string Save() => Serialize(stream);
+    }
+
     internal static string Render(string yaml, Options options, IReadOnlyList<Workspace>? workspaces)
     {
         var stream = Parse(yaml);
@@ -89,7 +167,7 @@ internal static class GlazeProfile
             { "match", new YamlSequenceNode(new YamlMappingNode
                 {
                     { "window_process", new YamlMappingNode { { "equals", "WinTools.Launcher" } } },
-                    { "window_title", new YamlMappingNode { { "regex", @"^Win Tools(?: \| (?:アプリランチャー|コマンドパレット|GlazeWM))?$" } } }
+                    { "window_title", new YamlMappingNode { { "regex", @"^Win Tools(?: \| (?:アプリランチャー|コマンドパレット|GlazeWM.*))?$" } } }
                 }) }
         });
         if (workspaces is { Count: > 0 })
@@ -120,12 +198,17 @@ internal static class GlazeProfile
                 if (commands.Children.Count == 0) rules.Children.RemoveAt(i);
             }
         }
+        return Serialize(stream);
+    }
+
+    static string Serialize(YamlStream stream)
+    {
         using var writer = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
         stream.Save(writer, assignAnchors: false);
         return writer.ToString();
     }
 
-    static bool IsWorkspaceCommand(string? command)
+    internal static bool IsWorkspaceCommand(string? command)
     {
         if (command == null) return false;
         var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);

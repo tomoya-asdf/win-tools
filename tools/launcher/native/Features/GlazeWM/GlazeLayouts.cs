@@ -9,15 +9,16 @@ sealed class GlazeLayouts
     internal sealed record SavedWindow(string Id, string Process, string Class, string Title,
         int X, int Y, int Width, int Height, string State, bool OnTop, bool Maximized);
     internal sealed record SavedLayout(string Scope, string Monitor, string Caption, string Direction,
-        int Width, int Height, DateTimeOffset SavedAt, SavedWindow[] Windows);
-    static string PathName => Path.Combine(Program.UserDir, "GlazeWM.Layouts.json");
+        int Width, int Height, DateTimeOffset SavedAt, SavedWindow[] Windows, string? Style = null);
+    readonly string path;
     Dictionary<string, SavedLayout> saved;
-    internal GlazeLayouts()
+    internal GlazeLayouts(string? store = null)
     {
+        path = store ?? Path.Combine(Program.UserDir, "GlazeWM.Layouts.json");
         try
         {
-            saved = File.Exists(PathName) ? JsonSerializer.Deserialize<Dictionary<string, SavedLayout>>(
-                File.ReadAllText(PathName), Program.Json) ?? new() : new();
+            saved = File.Exists(path) ? JsonSerializer.Deserialize<Dictionary<string, SavedLayout>>(
+                File.ReadAllText(path), Program.Json) ?? new() : new();
         }
         catch (Exception e) { System.Diagnostics.Trace.WriteLine(e.Message); saved = new(); }
     }
@@ -34,7 +35,7 @@ sealed class GlazeLayouts
         saved.GetValueOrDefault(Key(workspace, mapping));
     internal int Count => saved.Count;
     internal void Capture(IEnumerable<GlazeWorkspace> workspaces, IReadOnlyDictionary<string, GlazeProfile.Workspace> mapping,
-        IReadOnlyDictionary<nint, Guid> nativeIds, bool automatic)
+        IReadOnlyDictionary<nint, Guid> nativeIds, bool automatic, string? style = null)
     {
         bool changed = false;
         var next = new Dictionary<string, SavedLayout>(saved);
@@ -47,7 +48,7 @@ sealed class GlazeLayouts
                     nativeIds.GetValueOrDefault((nint)w.Handle) == mapped.Desktop))
                 .Select(w => new SavedWindow(w.Id, w.ProcessName, w.ClassName, w.Title, w.X - monitor.X,
                     w.Y - monitor.Y, w.Width, w.Height, w.State!.Type, w.State.ShownOnTop, w.State.Maximized)).ToList();
-            if (windows.Count == 0) continue;
+            if (windows.Count == 0 && style == null) continue;
             string scope = Scope(workspace, mapping);
             string key = Key(scope, monitor.MonitorKey);
             var old = next.GetValueOrDefault(key);
@@ -55,14 +56,15 @@ sealed class GlazeLayouts
             if (automatic && old != null)
                 windows.AddRange(old.Windows.Where(previous => !windows.Any(current => SameIdentity(previous, current))));
             string direction = workspace.Container.TilingDirection == "vertical" ? "vertical" : "horizontal";
-            if (old != null && old.Direction == direction && old.Width == monitor.Width && old.Height == monitor.Height &&
+            string? selected = style ?? old?.Style;
+            if (old != null && old.Style == selected && old.Direction == direction && old.Width == monitor.Width && old.Height == monitor.Height &&
                 old.Windows.SequenceEqual(windows)) continue;
             next[key] = new(scope, monitor.MonitorKey, workspace.Container.DisplayName ?? workspace.Name,
-                direction, monitor.Width, monitor.Height, DateTimeOffset.Now, windows.ToArray());
+                direction, monitor.Width, monitor.Height, DateTimeOffset.Now, windows.ToArray(), selected);
             changed = true;
         }
         if (!changed) return;
-        AtomicFile.Write(PathName, JsonSerializer.Serialize(next, new JsonSerializerOptions { WriteIndented = true }));
+        AtomicFile.Write(path, JsonSerializer.Serialize(next, new JsonSerializerOptions { WriteIndented = true }));
         saved = next;
     }
 

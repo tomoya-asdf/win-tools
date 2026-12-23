@@ -67,9 +67,42 @@ static class NativeSmoke
             WorkspaceStatusDrawing.MarkerColor("stopped") == Color.FromArgb(234, 179, 8) &&
             WorkspaceStatusDrawing.MarkerColor("unknown") == Color.Gray && WorkspaceStatusDrawing.MarkerColor("") == null) || Fail();
     }
+    static bool GlazeSmoke()
+    {
+        GlazeProfile.Binding[] bindings = [
+            new("", ["focus --workspace 3"], ["win+e"]),
+            new("", ["focus --direction left"], ["alt+h"]),
+            new("resize", ["resize --height +5%"], ["j"]),
+            new("", ["wm-toggle-pause"], ["alt+p"])
+        ];
+        var mapped = GlazeShortcuts.Map(bindings, true, false);
+        if (mapped.Count != 1 || mapped[ShortcutSettings.WinModifier | Keys.E][0] != "focus --workspace 3" ||
+            GlazeShortcuts.Map(bindings, false, false).Count != 0 || GlazeShortcuts.Map(bindings, false, true).Count != 2 ||
+            GlazeShortcuts.Parse("alt+shift+/") != GlazeShortcuts.Help ||
+            GlazeShortcuts.TryParse("win+l") != Keys.None) return Fail();
+        foreach (var text in new[] { "win+e", "alt+shift+oem_question", "ctrl+page_up", "shift+1", "alt+enter", "win+numpad1" })
+            if (GlazeShortcuts.Format(GlazeShortcuts.Parse(text)) != text) return Fail();
+        GlazeContainer Tile(string id) => new() { Id = id, Type = "window", State = new("tiling") };
+        GlazeContainer Root(string axis, params GlazeContainer[] nodes) => new()
+            { Id = "root", Type = "workspace", TilingDirection = axis, Children = nodes };
+        var a = Tile("a"); var b = Tile("b"); var c = Tile("c");
+        var stack = new GlazeContainer { Type = "split", TilingDirection = "vertical", Children = [b, c] };
+        if (GlazeTiling.Plan(Root("horizontal", a, b, c), "left") != new GlazeTiling.Step("root", "set-tiling-direction vertical") ||
+            GlazeTiling.Plan(Root("vertical", a, b, c), "left") != new GlazeTiling.Step("a", "move --direction left") ||
+            GlazeTiling.Plan(Root("horizontal", a, stack), "left") != null ||
+            GlazeTiling.Plan(Root("horizontal", a, Tile("new"), stack), "left") != new GlazeTiling.Step("new", "move --direction right") ||
+            GlazeTiling.Plan(Root("horizontal", a), "left") != null ||
+            GlazeTiling.Plan(Root("horizontal", a, b), "left") != null ||
+            GlazeTiling.Plan(Root("horizontal", stack, a), "right") != null ||
+            GlazeTiling.Next("horizontal", 1) != "left" || GlazeTiling.Next("left", -1) != "floating") return Fail();
+        if (!GlazeIntegration.NeedsFrameUpdate(0xC80000, true) || !GlazeIntegration.NeedsFrameUpdate(0x880000, false) ||
+            GlazeIntegration.NeedsFrameUpdate(0xC80000, false) || GlazeIntegration.NeedsFrameUpdate(0x880000, true) ||
+            GlazeIntegration.NeedsFrameUpdate(0, false)) return Fail();
+        return true;
+    }
     internal static bool Run(List<Tool> tools)
     {
-        if (!ShortcutSmoke()) return Fail();
+        if (!ShortcutSmoke() || !GlazeSmoke()) return Fail();
         var savedWindow = new GlazeLayouts.SavedWindow("previous", "editor", "Editor", "notes", 0, 0, 800, 600, "tiling", false, false);
         var savedLayout = new GlazeLayouts.SavedLayout("desktop", "monitor", "desktop", "horizontal", 1920, 1080, DateTimeOffset.Now, [savedWindow]);
         var reopened = new GlazeContainer { Id = "new", ProcessName = "editor", ClassName = "Editor", Title = "notes" };
@@ -82,6 +115,7 @@ static class NativeSmoke
             {
                 using var client = await GlazeClient.Connect();
                 _ = await client.Paused();
+                _ = await client.InBindingMode();
                 return await client.Snapshot();
             }).GetAwaiter().GetResult();
             if (snapshot.Monitors.Length == 0 || snapshot.Workspaces.Any(w => !Guid.TryParse(w.Container.Id, out _))) return Fail();
@@ -223,6 +257,19 @@ static class NativeSmoke
         try{
             if (!CompatibilityCache(root)) return Fail();
             if (!Launcher.TabLayoutSmoke(Path.Combine(root,"tool-tabs.json"))) return Fail();
+            var layoutStore = Path.Combine(root, "glaze-layouts.json");
+            var glazeLayouts = new GlazeLayouts(layoutStore);
+            var monitor = new GlazeContainer { DeviceName = "test", Width = 1920, Height = 1080 };
+            var glazeWorkspace = new GlazeWorkspace(monitor, new GlazeContainer { Name = "1", Children = [
+                new GlazeContainer { Type = "window", Id = "1", State = new("tiling"), Width = 700, Height = 500 }
+            ] });
+            var noSync = new Dictionary<string, GlazeProfile.Workspace>();
+            var ids = new Dictionary<nint, Guid>();
+            glazeLayouts.Capture([glazeWorkspace], noSync, ids, automatic: false, style: "left");
+            glazeLayouts.Capture([glazeWorkspace], noSync, ids, automatic: true);
+            if (new GlazeLayouts(layoutStore).Find(glazeWorkspace, noSync)?.Style != "left") return Fail();
+            glazeLayouts.Capture([glazeWorkspace], noSync, ids, automatic: false, style: "horizontal");
+            if (new GlazeLayouts(layoutStore).Find(glazeWorkspace, noSync)?.Style != "horizontal") return Fail();
             string explorerStore=Path.Combine(root,"explorer.json");
             new ExplorerStore(layout,[new("six panes",layout)]).Save(explorerStore);
             var stored=ExplorerStore.Read(explorerStore);

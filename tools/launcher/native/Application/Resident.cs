@@ -68,7 +68,7 @@ static class Resident
         using var context = new ApplicationContext();
         using var menu = new ContextMenuStrip();
         using var clipboard = new ClipboardHistory(form, form.ClipboardPage);
-        using var glaze = new GlazeIntegration();
+        using var glaze = new GlazeIntegration(form);
         form.Glaze = glaze;
         using var tray = new NotifyIcon { Icon = Program.AppIcon.Value, Text = "Win Tools", ContextMenuStrip = menu };
         using var stop = new CancellationTokenSource();
@@ -158,6 +158,13 @@ static class Resident
         var launcherItem = menu.Items.Add("Win Tools を開く", null, (_, _) => Reveal());
         var paletteItem = menu.Items.Add("コマンドパレット", null, (_, _) => ShowPalette());
         var appsItem = menu.Items.Add("アプリランチャー", null, (_, _) => ShowApps());
+        var layoutItem = menu.Items.Add("GlazeWM", null, (_, _) => GlazeSettings.Show(form));
+        menu.Opening += (_, _) =>
+        {
+            layoutItem.Visible = glaze.Enabled;
+            layoutItem.Text = "GlazeWM  /  " + glaze.CurrentStyle;
+        };
+        glaze.LayoutChanged += style => tray.ShowBalloonTip(1600, "GlazeWM", style, ToolTipIcon.Info);
         void UpdateHotkeyLabels()
         {
             string Caption(string label, ShortcutSettings.Id id) => hotkey.IsRegistered(id) ? $"{label} ({form.Shortcuts.Text(id)})" : label;

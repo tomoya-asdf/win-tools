@@ -56,9 +56,17 @@ static class GlazeSettings
             parent.Controls.Add(button);
         }
 
+        Heading("ショートカット・除外ルール");
+        var priority = Check("Windows 標準より GlazeWM のショートカットを優先する", options.PrioritizeShortcuts);
+        panel.Controls.Add(NativeUi.Description("通常モードのキーを Win Tools で先に処理します。Windows の保護された操作は対象外です。"));
+        var edit = NativeUi.ActionRow(panel);
+        Button(edit, "キー設定", () => { GlazeEditor.Edit(owner, dialog, false); return Task.CompletedTask; });
+        Button(edit, "一覧（Alt+?）", () => { integration.ShowHelp(); return Task.CompletedTask; });
+        Button(edit, "除外ルール（ignore）", () => { GlazeEditor.Edit(owner, dialog, true); return Task.CompletedTask; });
+
         Heading("デスクトップの同期");
         var sync = Check("Windows の仮想デスクトップと GlazeWM を同期する", options.SyncDesktops);
-        panel.Controls.Add(NativeUi.Description("Windows の各デスクトップに対して、接続モニターごとに GlazeWM のワークスペースを割り当てます。Alt+1〜9 で切替、Alt+Shift+1〜9 で窓を移動します。"));
+        panel.Controls.Add(NativeUi.Description("Windows の各デスクトップに対して、接続モニターごとに GlazeWM のワークスペースを割り当てます。既定では Alt+1〜9 で切替、Alt+Shift+1〜9 で窓を移動します。"));
         var verifyRow = NativeUi.ActionRow(panel);
         Button(verifyRow, "互換性確認・試験操作の許可", async () =>
         {
@@ -79,7 +87,7 @@ static class GlazeSettings
         panel.Controls.Add(compatibility);
 
         Heading("ウィンドウの外観・操作");
-        var titles = Check("管理中のウィンドウのタイトルバーを非表示にする", options.HideTitleBars);
+        var titles = Check("管理中のウィンドウの標準タイトルバーを非表示にする（アプリ独自のバーは対象外）", options.HideTitleBars);
         var follows = Check("マウス位置にフォーカスを追従する", options.FocusFollowsCursor);
         var border = Check("フォーカス中のウィンドウにカラー枠を表示する", options.FocusBorder);
         var inner = Number("ウィンドウ間隔 (px)", options.InnerGap);
@@ -90,13 +98,14 @@ static class GlazeSettings
         var autoSave = Check("配置を自動保存する", options.AutoSaveLayouts);
         var autoRestore = Check("ウィンドウの再認識時に保存済み配置を復元する", options.RestoreLayouts);
         panel.Controls.Add(scopes);
-        var layoutSelector = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
-        layoutSelector.Items.AddRange(["水平タイル", "垂直タイル", "フロート"]);
+        panel.Controls.Add(NativeUi.Description("主窓の配置は窓が増減しても維持します。Ctrl+Space で次へ、Alt+Shift+Space で前へ。現在の配置は通知領域の Win Tools メニューでも確認できます。"));
+        var layoutSelector = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
+        layoutSelector.Items.AddRange(GlazeTiling.Styles.Values.ToArray());
         layoutSelector.SelectedIndex = 0;
         var layoutActions = NativeUi.ActionRow(panel);
         layoutActions.Controls.Add(layoutSelector);
         Button(layoutActions, "配置を設定・保存", () => integration.SetLayout((scopes.SelectedItem as GlazeIntegration.Scope)?.Id,
-            new[] { "horizontal", "vertical", "floating" }[layoutSelector.SelectedIndex]));
+            GlazeTiling.Styles.Keys.ElementAt(layoutSelector.SelectedIndex)));
         Button(layoutActions, "配置を保存", () => integration.SaveLayout((scopes.SelectedItem as GlazeIntegration.Scope)?.Id, false));
         Button(layoutActions, "配置を復元", () => integration.SaveLayout((scopes.SelectedItem as GlazeIntegration.Scope)?.Id, true));
 
@@ -105,7 +114,7 @@ static class GlazeSettings
         Button(actions, "適用・起動", async () =>
         {
             var next = new GlazeProfile.Options(sync.Checked, autoSave.Checked, autoRestore.Checked, titles.Checked,
-                follows.Checked, border.Checked, (int)inner.Value, (int)outer.Value);
+                follows.Checked, border.Checked, (int)inner.Value, (int)outer.Value, priority.Checked);
             await integration.Apply(next);
         });
         Button(actions, "連携を停止", integration.Stop);

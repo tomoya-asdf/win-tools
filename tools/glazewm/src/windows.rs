@@ -28,8 +28,6 @@ enum Action {
     CycleMonitor(i32),
     Restore,
     Topmost,
-    Layout(i32),
-    ResetLayout,
     MaximizeAxis(bool),
 }
 
@@ -110,9 +108,6 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                         (true, true, false, false, 0x4b) => Some(Action::CycleMonitor(-1)),
                         (true, false, true, false, 0x4e) => Some(Action::Restore),
                         (true, false, false, false, 0x54) => Some(Action::Topmost),
-                        (false, true, false, false, 0x20) => Some(Action::Layout(1)),
-                        (true, false, true, false, 0x20) => Some(Action::Layout(-1)),
-                        (true, true, true, false, 0x52) => Some(Action::ResetLayout),
                         (true, true, false, false, 0x4d) => Some(Action::MaximizeAxis(true)),
                         (true, false, true, false, 0x4d) => Some(Action::MaximizeAxis(false)),
                         _ => None,
@@ -214,52 +209,8 @@ fn workspace_with_window<'a>(workspaces: &'a Value, id: &str) -> Option<(&'a Val
 }
 
 #[derive(Default)]
-struct Layout {
-    mode: i32,
-    floating: Vec<String>,
-}
-
-// GlazeWM inverts a workspace's tiling direction when a direct tiling
-// child moves perpendicular to it, wrapping the other children in a split.
-// This gives us the master/stack shape without changing workspaces or
-// manually moving managed windows through Win32.
-fn master_layout(glaze: &mut Glaze, workspace_id: &str, mode: i32) -> Result<()> {
-    let (direction, root, perpendicular) = match mode {
-        1 => ("left", "horizontal", "vertical"),
-        2 => ("right", "horizontal", "vertical"),
-        3 => ("down", "vertical", "horizontal"),
-        _ => ("up", "vertical", "horizontal"),
-    };
-    let mut master_id: Option<String> = None;
-    for pass in 0..2 {
-        let workspaces = glaze.request("query workspaces")?;
-        let Some(workspace) = workspaces["workspaces"].as_array()
-            .and_then(|items| items.iter().find(|item| item["id"] == workspace_id)) else { return Ok(()) };
-        let Some(children) = workspace["children"].as_array() else { return Ok(()) };
-        let tiles: Vec<_> = children.iter().filter(|child|
-            child["type"] == "split" || child["state"]["type"] == "tiling").collect();
-        let Some(master) = tiles.iter().find(|child| child["state"]["type"] == "tiling"
-            && master_id.as_ref().is_none_or(|id| child["id"].as_str() == Some(id.as_str())))
-            .and_then(|child| child["id"].as_str()) else {
-            return glaze.command(workspace_id, &format!("set-tiling-direction {root}"));
-        };
-        master_id = Some(master.to_owned());
-        if tiles.len() < 2 {
-            return glaze.command(workspace_id, &format!("set-tiling-direction {root}"));
-        }
-        // If the prior stack was flattened by the axis change, repeat once
-        // to wrap the now-flat siblings in a perpendicular split.
-        if pass == 1 && tiles.len() <= 2 { break; }
-        glaze.command(workspace_id, &format!("set-tiling-direction {perpendicular}"))?;
-        glaze.command(master, &format!("move --direction {direction}"))?;
-    }
-    Ok(())
-}
-
-#[derive(Default)]
 struct State {
     drag: Option<Drag>,
-    layouts: HashMap<String, Layout>,
     minimized: Vec<String>,
     previous_states: HashMap<String, String>,
     axis_restore: HashMap<String, (Window, bool)>,
@@ -329,49 +280,15 @@ impl State {
                 }
             }
             Action::MaximizeAxis(vertical) => self.maximize_axis(glaze, &window, vertical)?,
-            Action::CycleFocus(_) | Action::Layout(_) | Action::ResetLayout => {
+            Action::CycleFocus(delta) => {
                 let workspaces = glaze.request("query workspaces")?;
-                let Some((workspace, windows)) = workspace_with_window(&workspaces, id) else { return Ok(()) };
-                let Some(workspace_id) = workspace["id"].as_str() else { return Ok(()) };
-                if let Action::CycleFocus(delta) = action {
-                    let active: Vec<_> = windows.iter().filter(|w| w["state"]["type"] != "minimized").collect();
-                    if let Some(index) = active.iter().position(|w| w["id"].as_str() == Some(id.as_str())) {
-                        let next = (index as i32 + delta).rem_euclid(active.len() as i32) as usize;
-                        if let Some(target) = active[next]["id"].as_str() {
-                            glaze.command(id, &format!("focus --container-id {target}"))?;
-                        }
+                let Some((_, windows)) = workspace_with_window(&workspaces, id) else { return Ok(()) };
+                let active: Vec<_> = windows.iter().filter(|w| w["state"]["type"] != "minimized").collect();
+                if let Some(index) = active.iter().position(|w| w["id"].as_str() == Some(id.as_str())) {
+                    let next = (index as i32 + delta).rem_euclid(active.len() as i32) as usize;
+                    if let Some(target) = active[next]["id"].as_str() {
+                        glaze.command(id, &format!("focus --container-id {target}"))?;
                     }
-                } else {
-                    let layout = self.layouts.entry(workspace_id.into()).or_insert_with(|| Layout {
-                        mode: if workspace["tilingDirection"] == "vertical" { 4 } else { 1 },
-                        floating: vec![]
-                    });
-                    let next = match action {
-                        Action::Layout(delta) => (layout.mode + delta).rem_euclid(5),
-                        _ => 1,
-                    };
-                    if next == 0 {
-                        for item in windows {
-                            if let Some(w) = Window::read(item).filter(|w| w.state == "tiling") {
-                                glaze.command(&w.id, &format!("set-floating --centered=false --x-pos {} --y-pos {} --width {}px --height {}px",
-                                    w.x, w.y, w.width, w.height))?;
-                                layout.floating.push(w.id);
-                            }
-                        }
-                    } else {
-                        for target in layout.floating.drain(..) {
-                            if windows.iter().any(|w| w["id"] == target) {
-                                glaze.command(&target, "set-tiling")?;
-                            }
-                        }
-                        if matches!(action, Action::ResetLayout) {
-                            for item in windows.iter().filter(|w| w["state"]["type"] == "floating") {
-                                if let Some(target) = item["id"].as_str() { glaze.command(target, "set-tiling")?; }
-                            }
-                        }
-                        master_layout(glaze, workspace_id, next)?;
-                    }
-                    layout.mode = next;
                 }
             }
         }
