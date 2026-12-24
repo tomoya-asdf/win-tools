@@ -15,13 +15,15 @@ static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value
 
 var token=CancellationToken.None;
 var commands=CommandRegistry.All;
-Check(commands.Count==12 && commands.Select(c=>c.Id).Distinct().Count()==commands.Count,"Command IDs");
+Check(commands.Count==14 && commands.Select(c=>c.Id).Distinct().Count()==commands.Count,"Command IDs");
 Check(commands.All(c=>c.GuiKind==null || CommandRegistry.FindGui(c.GuiKind)!=null),"GUI associations");
 Check(commands.All(c=>c.MinArgs>=0 && c.MaxArgs>=c.MinArgs),"Argument ranges");
 Check(commands.Where(c=>c.Mcp).Select(c=>c.Id).Order().SequenceEqual(new[]{
-    "file list","folder compare","grep","search","sheet list","temporary copy","tool list","tool run","workspace list"
+    "desktop snapshot","file list","folder compare","grep","search","sheet list","temporary copy","tool list","tool run","workspace list"
 }.Order()),"MCP exposure must not silently expand");
 Check(!typeof(CommandRegistry).Assembly.GetReferencedAssemblies().Any(a=>a.Name=="System.Windows.Forms" || a.Name=="WinTools.Launcher"),"Core UI dependency");
+Check(CommandLine.Parse(["desktop","snapshot"]).Spec.Mcp,"Desktop read");
+Check(!CommandLine.Parse(["desktop","switch","2"]).Spec.Mcp,"Desktop mutation must not be exposed");
 var gui=CommandRegistry.Gui;
 Check(gui.Select(g=>g.Kind).Distinct().Count()==gui.Count,"GUI IDs");
 Check(gui.Where(g=>g.Standalone!=null).Select(g=>g.Standalone).Distinct().Count()==gui.Count(g=>g.Standalone!=null),"Standalone flags");
@@ -111,7 +113,7 @@ Check(!GlazeProfile.Defaults(GlazeProfile.Render(glazeYaml, new(), null)).HideTi
       "Restore title bars and migrate old GlazeWM options");
 var parsed=CommandLine.Parse(["folder","compare",@"C:\Old",@"C:\New","--hash","--json"]);
 Check(parsed.Spec.Id=="folder compare" && parsed.Args.Hash && parsed.Json,"CLI parser");
-Check(CommandLine.Split("search \"報告 書\"").SequenceEqual(new[]{"search","報告 書"}),"Palette quoting");
+if (OperatingSystem.IsWindows()) Check(CommandLine.Split("search \"報告 書\"").SequenceEqual(new[]{"search","報告 書"}),"Palette quoting");
 await Reject<ArgumentException>(()=>CommandRegistry.Execute("file list",new([],Limit:1),false,token));
 await Reject<ArgumentException>(()=>CommandRegistry.Execute("file list",new(["x"],Regex:true),false,token));
 await Reject<ArgumentException>(()=>CommandRegistry.Execute("file list",new(["x"],Limit:0),false,token));
@@ -143,6 +145,11 @@ try
     var diff=Json(await CommandRegistry.Execute("folder compare",new([left,right],Hash:true),false,token));
     Check(diff.GetProperty("rows").GetArrayLength()==2,"Shared folder comparison");
     Check(NativeInventory.Smoke(root),"Inventory / OpenXML regression");
+    if (!OperatingSystem.IsWindows())
+    {
+        Console.WriteLine("Portable checks passed. Windows shell quoting and native temporary-copy checks skipped.");
+        return;
+    }
     var dest=Path.Combine(root,"temp");
     var copy=NativeTemporary.Copy(Path.Combine(left,"a.txt"),dest,Path.Combine(root,"copy.db"));
     Check(File.ReadAllText(copy)=="abc","Temporary copy");

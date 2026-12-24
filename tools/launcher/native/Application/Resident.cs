@@ -72,6 +72,7 @@ static class Resident
         form.Glaze = glaze;
         using var tray = new NotifyIcon { Icon = Program.AppIcon.Value, Text = "Win Tools", ContextMenuStrip = menu };
         using var stop = new CancellationTokenSource();
+        _ = Task.Run(() => DesktopBroker.Listen(stop.Token));
         _ = form.Handle;
         using var dispatcher = new Control();
         _ = dispatcher.Handle; // Keep pipe dispatch independent of the launcher window.
@@ -90,7 +91,7 @@ static class Resident
         bool followVirtualDesktop = new Palette().Bool("FollowVirtualDesktop", true);
         Guid? wallpaperDesktop = null;
         using var desktopFollowTimer = new System.Windows.Forms.Timer { Interval = 500 };
-        desktopFollowTimer.Tick += (_, _) =>
+        void FollowDesktop()
         {
             try
             {
@@ -116,8 +117,16 @@ static class Resident
             }
             catch (Exception e) when (e is InvalidOperationException or COMException or InvalidCastException or System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
             { Trace.WriteLine("仮想デスクトップ追従: " + e.Message); }
-        };
+        }
+        desktopFollowTimer.Tick += (_, _) => FollowDesktop();
         desktopFollowTimer.Start();
+        using var monitor = new DesktopMonitor(dispatcher, () =>
+        {
+            DesktopBroker.InvalidateWindows();
+            FollowDesktop();
+            glaze.DesktopChanged();
+            DesktopBroker.RefreshSubscribers();
+        }, available => desktopFollowTimer.Interval = available ? 2500 : 500);
         void ShowPalette()
         {
             if(!form.CanOpenPalette)return;

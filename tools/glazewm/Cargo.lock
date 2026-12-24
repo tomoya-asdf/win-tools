@@ -402,7 +402,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "wintools-glazewm"
-version = "2.13.6"
+version = "2.13.7"
 dependencies = [
  "serde_json",
  "tungstenite",

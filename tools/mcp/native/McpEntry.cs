@@ -23,6 +23,7 @@ static class MCPEntry
             if(policy.Exposes(CommandRegistry.Get("file list")))server.WithTools<FileListTool>();
             if(policy.Exposes(CommandRegistry.Get("sheet list")))server.WithTools<SheetListTool>();
             if(policy.Exposes(CommandRegistry.Get("temporary copy")))server.WithTools<TemporaryCopyTool>();
+            if(policy.Exposes(CommandRegistry.Get("desktop snapshot")))server.WithTools<DesktopSnapshotTool>();
             if(policy.Exposes(CommandRegistry.Get("workspace list")))server.WithTools<WorkspaceListTool>();
             if(policy.Exposes(CommandRegistry.Get("tool list")))server.WithTools<ToolListTool>();
             if(policy.Exposes(CommandRegistry.Get("tool run")))server.WithTools<ToolRunTool>();
@@ -100,6 +101,14 @@ public sealed class TemporaryCopyTool
     [McpServerTool(Name="temporary_copy"), Description("Create a managed temporary copy of one file in an allowed destination. This writes data.")]
     public static Task<string> Invoke([Description("Allowed source file")] string source, [Description("Existing allowed destination folder")] string destination, CancellationToken cancellationToken)
         => MCPEntry.Call("temporary copy",new([source],destination),cancellationToken);
+}
+
+[McpServerToolType]
+public sealed class DesktopSnapshotTool
+{
+    [McpServerTool(Name="desktop_snapshot"), Description("Read virtual desktop GUIDs from the running launcher.")]
+    public static Task<string> Invoke(CancellationToken cancellationToken)
+        => MCPEntry.Call("desktop snapshot",new([]),cancellationToken);
 }
 
 [McpServerToolType]

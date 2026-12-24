@@ -16,6 +16,58 @@ sealed class GlazeIntegration : IDisposable
     static string ActiveConfig => Path.Combine(Program.UserDir, "WinTools.GlazeWM.Active.yaml");
     static string HelperPath => Path.Combine(Program.SupportDir, HelperName);
     readonly System.Windows.Forms.Timer timer = new() { Interval = 350 };
+    GlazeClient? connection;
+    CancellationTokenSource? subscription;
+    Task? watcher;
+    bool dirty;
+    readonly System.Windows.Forms.Timer wake = new() { Interval = 16 };
+
+    // All command traffic owns gate. A failed request invalidates the socket.
+    async Task<GlazeClient> Client()
+    {
+        if (connection is { Connected: true }) return connection;
+        connection?.Dispose();
+        return connection = await GlazeClient.Connect();
+    }
+    void Disconnect()
+    {
+        subscription?.Cancel();
+        subscription?.Dispose();
+        subscription = null;
+        connection?.Dispose();
+        connection = null;
+    }
+    async Task Watch(CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                using var events = await GlazeClient.Connect();
+                await events.Watch(ready =>
+                {
+                    if (token.IsCancellationRequested) return;
+                    if (ready) { timer.Interval = 2000; }
+                    Invalidate();
+                }, token);
+            }
+            catch (Exception ex) { Trace.WriteLine(ex.Message); }
+            if (token.IsCancellationRequested) return;
+            timer.Interval = 350;
+            try { await Task.Delay(5000, token); } catch (OperationCanceledException) { return; }
+        }
+    }
+    void Invalidate()
+    {
+        if (disposed) return;
+        dirty = true;
+        if (!wake.Enabled) wake.Start();
+    }
+    internal void DesktopChanged()
+    {
+        nextDesktopRead = DateTime.MinValue;
+        Invalidate();
+    }
     readonly SemaphoreSlim gate = new(1);
     readonly GlazeLayouts layouts = new();
     Process? helper;
@@ -60,6 +112,11 @@ sealed class GlazeIntegration : IDisposable
                 : GlazeProfile.Defaults(File.ReadAllText(File.Exists(UserConfig) ? UserConfig : Path.Combine(Program.SupportDir, ConfigName)));
         }
         catch (Exception e) { Trace.WriteLine(e.Message); Options = new(); }
+        wake.Tick += async (_, _) =>
+        {
+            wake.Stop();
+            if (dirty) await Tick();
+        };
         timer.Tick += async (_, _) => await Tick();
     }
 
@@ -168,7 +225,7 @@ sealed class GlazeIntegration : IDisposable
             bool recognized = false;
             if (running)
             {
-                using var client = await GlazeClient.Connect();
+                var client = await Client();
                 var snapshot = await client.Snapshot();
                 bool alreadyMapped = synchronize && snapshot.Workspaces.Any(w => nextMapping.ContainsKey(w.Name));
                 // A launcher update can leave our independent GlazeWM process
@@ -207,6 +264,7 @@ sealed class GlazeIntegration : IDisposable
                         layouts.Capture(converted, nextMapping, ids, automatic: true);
                     }
                     await ExitGlaze(client);
+                    Disconnect(); timer.Interval = 350;
                     running = false;
                 }
                 // A running instance from another config can be left in
@@ -233,7 +291,7 @@ sealed class GlazeIntegration : IDisposable
                 options.SyncDesktops ? "補助ツール有効。仮想デスクトップの互換性確認・試験操作の許可が必要です。" : "補助ツール有効";
             timer.Start();
         }
-        finally { gate.Release(); }
+        finally { gate.Release(); if (dirty) Invalidate(); }
     }
 
     static void StartGlaze(string executable)
@@ -279,7 +337,7 @@ sealed class GlazeIntegration : IDisposable
     }
 
     static Task<Dictionary<nint, Guid>> NativeIds(GlazeSnapshot snapshot) =>
-        Task.Run(() => WorkspaceDesktop.DesktopIds(snapshot.Workspaces.SelectMany(w => w.Windows).Select(w => (nint)w.Handle).Distinct()));
+        Task.Run(() => DesktopBroker.WindowIds(snapshot.Workspaces.SelectMany(w => w.Windows).Select(w => (nint)w.Handle).Distinct()));
 
     async Task<DesktopSnapshot> ReadDesktops(bool force = false)
     {
@@ -506,9 +564,16 @@ sealed class GlazeIntegration : IDisposable
 
     async Task Tick()
     {
-        if (disposed || PopupVisible || !Enabled || DateTime.UtcNow < nextConnect || !gate.Wait(0)) return;
+        if (disposed || waiting != 0 || PopupVisible || !Enabled || DateTime.UtcNow < nextConnect || !gate.Wait(0)) return;
         try
         {
+            dirty = false;
+            if (watcher == null || watcher.IsCompleted)
+            {
+                subscription?.Dispose();
+                subscription = new();
+                watcher = Watch(subscription.Token);
+            }
             if (!Running && DateTime.UtcNow >= nextHelperAttempt)
             {
                 nextHelperAttempt = DateTime.UtcNow.AddSeconds(5);
@@ -516,10 +581,11 @@ sealed class GlazeIntegration : IDisposable
             }
             if (!await Task.Run(GlazeRunning))
             {
+                Disconnect(); timer.Interval = 350;
                 shortcutsReady = syncReady = false; activeConfigRunning = false; latest = null;
                 Status = "GlazeWM は停止中です。"; nextConnect = DateTime.UtcNow.AddSeconds(2); return;
             }
-            using var client = await GlazeClient.Connect();
+            var client = await Client();
             if (await client.Paused())
             {
                 shortcutsReady = syncReady = false;
@@ -537,6 +603,7 @@ sealed class GlazeIntegration : IDisposable
             bool ready = activeConfigRunning && !await client.InBindingMode();
             if (ready && !shortcutsReady && Options.PrioritizeShortcuts) owner.GlobalHotkeys?.RefreshPriority();
             shortcutsReady = ready;
+            if (waiting != 0) { dirty = true; return; }
             await UpdateTitleBars(client, snapshot);
             if (syncConfigured)
             {
@@ -556,6 +623,7 @@ sealed class GlazeIntegration : IDisposable
                     WriteConfig(Options, workspaces);
                     syncReady = false;
                     await ExitGlaze(client);
+                    Disconnect(); timer.Interval = 350;
                     StartGlaze(FindGlaze());
                     mapping = workspaces.ToDictionary(w => w.Name, StringComparer.Ordinal);
                     monitors = currentMonitors; desktops = native;
@@ -575,6 +643,7 @@ sealed class GlazeIntegration : IDisposable
             else syncReady = false;
             latest = snapshot;
             if (activeConfigRunning && !syncConfigured && !Options.SyncDesktops) Status = "補助ツール有効";
+            if (waiting != 0) { dirty = true; return; }
             try { await UpdateLayouts(client, snapshot); }
             catch (Exception e) { Status += " / 配置: " + e.Message; Trace.WriteLine(e.Message); }
         }
@@ -586,7 +655,7 @@ sealed class GlazeIntegration : IDisposable
             observed.Clear(); synchronizedDesktop = Guid.Empty; lastFocused = null;
             nextDesktopRead = DateTime.MinValue;
         }
-        finally { gate.Release(); }
+        finally { gate.Release(); if (dirty) Invalidate(); }
     }
 
     internal bool IsShortcut(Keys chord)
@@ -602,14 +671,27 @@ sealed class GlazeIntegration : IDisposable
     internal void ShowHelp() => GlazeEditor.ToggleHelp(owner,
         bindings.Length == 0 ? new GlazeProfile.Editor(ReadProfile()).Bindings : bindings, CurrentStyle);
 
+    sealed class FocusBatch { internal long Latest; }
+    FocusBatch? pendingFocus;
+    int waiting;
     internal async void HandleShortcut(Keys chord)
     {
+        // Only supersede consecutive pending absolute focus requests. A move,
+        // relative step or macro forms a barrier and retains its place in FIFO.
+        bool absolute = syncConfigured && shortcuts.TryGetValue(chord, out var binding) &&
+            binding is [var single] && single.StartsWith("focus --workspace ", StringComparison.Ordinal);
+        if (!absolute) pendingFocus = null;
+        var batch = absolute ? pendingFocus ??= new FocusBatch() : null;
+        long ticket = batch == null ? 0 : ++batch.Latest;
+        waiting++;
         await gate.WaitAsync();
+        waiting--;
         try
         {
+            if (batch != null && ticket != batch.Latest) return;
             if (disposed || !IsShortcut(chord)) return;
             if (chord == GlazeShortcuts.Help) { ShowHelp(); return; }
-            using var client = await GlazeClient.Connect();
+            var client = await Client();
             if (await client.Paused() || await client.InBindingMode()) return;
             if (chord is GlazeShortcuts.Next or GlazeShortcuts.Previous or GlazeShortcuts.Reset)
             {
@@ -637,7 +719,7 @@ sealed class GlazeIntegration : IDisposable
             }
         }
         catch (Exception e) { Status = e.Message; Trace.WriteLine(e.Message); }
-        finally { gate.Release(); }
+        finally { gate.Release(); if (dirty) Invalidate(); }
     }
 
     async Task DesktopCommand(GlazeClient client, string command)
@@ -712,7 +794,7 @@ sealed class GlazeIntegration : IDisposable
         await gate.WaitAsync();
         try
         {
-            using var client = await GlazeClient.Connect();
+            var client = await Client();
             var snapshot = await client.Snapshot();
             var selected = snapshot.Displayed.Where(w => id == null || w.Container.Id == id).ToArray();
             if (selected.Length == 0) throw new InvalidOperationException("表示中のワークスペースがありません。");
@@ -727,7 +809,7 @@ sealed class GlazeIntegration : IDisposable
             latest = await client.Snapshot();
             nextCapture = DateTime.UtcNow.AddSeconds(3);
         }
-        finally { gate.Release(); }
+        finally { gate.Release(); if (dirty) Invalidate(); }
     }
 
     internal async Task SetLayout(string? id, string direction)
@@ -736,11 +818,11 @@ sealed class GlazeIntegration : IDisposable
         await gate.WaitAsync();
         try
         {
-            using var client = await GlazeClient.Connect();
+            var client = await Client();
             if (await client.Paused()) throw new InvalidOperationException("GlazeWM の一時停止を解除してください。");
             await ChangeLayout(client, await client.Snapshot(), id, direction, false);
         }
-        finally { gate.Release(); }
+        finally { gate.Release(); if (dirty) Invalidate(); }
     }
 
     readonly HashSet<string> floatedByCycle = [];
@@ -788,7 +870,7 @@ sealed class GlazeIntegration : IDisposable
             // sync coordinator. Native desktops and window membership stay.
             if (syncConfigured && GlazeRunning())
             {
-                using var client = await GlazeClient.Connect();
+                var client = await Client();
                 if (await client.Paused()) throw new InvalidOperationException("GlazeWM の一時停止を解除してから連携を停止してください。");
                 if (Options.AutoSaveLayouts)
                 {
@@ -797,14 +879,16 @@ sealed class GlazeIntegration : IDisposable
                 }
                 WriteConfig(Options, null);
                 await ExitGlaze(client);
+                Disconnect(); timer.Interval = 350;
                 StartGlaze(FindGlaze());
             }
+            Disconnect(); timer.Interval = 350;
             File.Delete(EnabledPath);
             StopHelper();
             activeConfigRunning = syncConfigured = false; mapping.Clear(); ResetObservation();
             Status = "停止中";
         }
-        finally { gate.Release(); }
+        finally { gate.Release(); if (dirty) Invalidate(); }
     }
 
     void StopHelper()
@@ -820,7 +904,7 @@ sealed class GlazeIntegration : IDisposable
 
     public void Dispose()
     {
-        disposed = true; shortcutsReady = syncReady = false; timer.Dispose(); StopHelper();
+        disposed = true; wake.Dispose(); Disconnect(); layouts.Flush(); shortcutsReady = syncReady = false; timer.Dispose(); StopHelper();
         GlazeEditor.CloseHelp();
         GlazeSettings.Current?.Dispose();
     }

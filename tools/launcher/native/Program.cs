@@ -16,6 +16,7 @@ static class Program
     [STAThread] static int Main(string[] args)
     {
         if(args is ["--folder-logs-worker",_])return FolderLogSession.Run(args[1]);
+        if (args is ["--desktop-host"]) return DesktopHelper.Serve();
         if (args.Length > 0 && args[0] == "--desktop-helper")
         {
             try { return DesktopHelper.Run(args[1..]); }

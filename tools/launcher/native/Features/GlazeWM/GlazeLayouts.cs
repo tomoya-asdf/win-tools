@@ -11,6 +11,10 @@ sealed class GlazeLayouts
     internal sealed record SavedLayout(string Scope, string Monitor, string Caption, string Direction,
         int Width, int Height, DateTimeOffset SavedAt, SavedWindow[] Windows, string? Style = null);
     readonly string path;
+    Task pending = Task.CompletedTask;
+    internal void Flush() => pending.GetAwaiter().GetResult();
+    void Persist(Dictionary<string, SavedLayout> value) =>
+        AtomicFile.Write(path, JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true }));
     Dictionary<string, SavedLayout> saved;
     internal GlazeLayouts(string? store = null)
     {
@@ -64,7 +68,18 @@ sealed class GlazeLayouts
             changed = true;
         }
         if (!changed) return;
-        AtomicFile.Write(path, JsonSerializer.Serialize(next, new JsonSerializerOptions { WriteIndented = true }));
+        // Captures build new dictionaries. Serialize immutable snapshots in order.
+        if (automatic)
+        {
+            var before = pending;
+            pending = Task.Run(async () =>
+            {
+                await before;
+                try { Persist(next); }
+                catch (Exception e) { System.Diagnostics.Trace.WriteLine(e.Message); }
+            });
+        }
+        else { Flush(); Persist(next); }
         saved = next;
     }
 

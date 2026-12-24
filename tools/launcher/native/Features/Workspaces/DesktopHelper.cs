@@ -273,6 +273,28 @@ static class DesktopHelper
     {
         // This entry point runs before any resident/UI initialization. Never show a dialog here.
         using var output = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false));
+        return Execute(args, output);
+    }
+
+    // Single STA owner. The parent exclusively owns both inherited pipe ends.
+    internal static int Serve()
+    {
+        using var input = new StreamReader(Console.OpenStandardInput(), System.Text.Encoding.UTF8);
+        using var output = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false)) { AutoFlush = true };
+        using var buffer = new StringWriter();
+        while (input.ReadLine() is string line)
+        {
+            var args = System.Text.Json.JsonSerializer.Deserialize<string[]>(line);
+            if (args == null) return 4;
+            buffer.GetStringBuilder().Clear();
+            int status = Execute(args, buffer);
+            output.WriteLine(status + " " + buffer.ToString().TrimEnd());
+        }
+        return 0;
+    }
+
+    static int Execute(string[] args, TextWriter output)
+    {
         try
         {
             if (args.Length > 0 && DesktopCompatibility.IsMutation(args[0]) && !DesktopCompatibility.ForHelper.Writable && !(DesktopCompatibility.AllowsExperimentalWrites(DesktopCompatibility.ForHelper) && Environment.GetEnvironmentVariable("WINTOOLS_DESKTOP_EXPERIMENTAL") == "1"))

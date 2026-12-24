@@ -1,4 +1,6 @@
-# MCP連携（v2.13.6）
+# MCP連携（v2.13.7）
+
+`desktop_snapshot` は許可項目 `desktop snapshot` を有効にした場合に限り、常駐 Launcher からデスクトップ GUID と順序、現在位置と直前の GUID を取得します。MCP にデスクトップの変更操作は公開しません。
 
 公式C# SDK `ModelContextProtocol` 2.5.0、stdio。ネットワーク待受は行いません。
 既定は無効・読み取り専用・公開機能なし・許可フォルダなしです。

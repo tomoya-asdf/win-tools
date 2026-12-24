@@ -1,9 +1,11 @@
 use super::*;
+use std::sync::Arc;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{atomic::{AtomicBool, AtomicU32, Ordering}, mpsc, LazyLock, Mutex, OnceLock};
 use std::time::Instant;
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM},
+    Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WPARAM},
     System::{LibraryLoader::GetModuleHandleW, Threading::{OpenProcess, WaitForSingleObject}},
     UI::{
         HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
@@ -31,7 +33,65 @@ enum Action {
     MaximizeAxis(bool),
 }
 
+struct Gesture {
+    target: HWND,
+    focused: bool,
+    cursor: HCURSOR,
+    old: HCURSOR,
+    timer: usize,
+    motion: Arc<Motion>,
+}
+thread_local! {
+    static GESTURE: RefCell<Option<Gesture>> = const { RefCell::new(None) };
+}
+static ONLINE: AtomicBool = AtomicBool::new(false);
+
+unsafe fn end_gesture(cancel: bool) {
+    if let Some(g) = GESTURE.with(|cell| cell.take()) {
+        if g.timer != 0 { KillTimer(std::ptr::null_mut(), g.timer); }
+        if GetCursor() == g.cursor { SetCursor(g.old); }
+        if cancel {
+            if let Some(shared) = SHARED.get() { let _ = shared.events.send(Event::Cancel); }
+        }
+    }
+}
+unsafe extern "system" fn check_cursor(_: HWND, _: u32, _: usize, _: u32) {
+    let cancel = GESTURE.with_borrow_mut(|slot| {
+        let Some(g) = slot else { return false };
+        let active = GetForegroundWindow() == g.target;
+        let button = MOUSE_BUTTON.load(Ordering::Relaxed);
+        if !ONLINE.load(Ordering::Acquire) || IsWindow(g.target) == 0 || (g.focused && !active)
+            || !key_down(button as i32) {
+            if !key_down(button as i32) { MOUSE_BUTTON.store(0, Ordering::Release); }
+            return true;
+        }
+        g.focused |= active;
+        if GetCursor() != g.cursor { SetCursor(g.cursor); }
+        false
+    });
+    if cancel { end_gesture(true); }
+}
+
+unsafe fn begin_gesture(w: &Window, start: (i32,i32), resize: bool) {
+    let icon = if !resize { IDC_SIZEALL } else {
+        match axes(w, start) {
+            (0, _) => IDC_SIZENS,
+            (_, 0) => IDC_SIZEWE,
+            (x, y) if x == y => IDC_SIZENWSE,
+            _ => IDC_SIZENESW,
+        }
+    };
+    let cursor = LoadCursorW(std::ptr::null_mut(), icon);
+    let target = w.handle as HWND;
+    let old = if cursor.is_null() { GetCursor() } else { SetCursor(cursor) };
+    let timer = SetTimer(std::ptr::null_mut(), 0, 15, Some(check_cursor));
+    GESTURE.with(|cell| cell.replace(Some(Gesture { target, focused: GetForegroundWindow() == target,
+        cursor: if cursor.is_null() { old } else { cursor }, old, timer, motion: Arc::default() })));
+}
+
 enum Event {
+    Motion(Arc<Motion>),
+    Cancel,
     Start(Window, (i32, i32), bool),
     End((i32, i32)),
     Close(String),
@@ -49,6 +109,14 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
         let hook = &*(lparam as *const MSLLHOOKSTRUCT);
         let message = wparam as u32;
         if hook.flags & 1 == 0 {
+            if message == WM_MOUSEMOVE {
+                GESTURE.with_borrow(|slot| {
+                    if let (Some(g), Some(shared)) = (slot, SHARED.get()) {
+                        if GetCursor() != g.cursor { SetCursor(g.cursor); }
+                        if g.motion.publish((hook.pt.x, hook.pt.y)) { let _ = shared.events.send(Event::Motion(g.motion.clone())); }
+                    }
+                });
+            }
             let button = match message {
                 WM_LBUTTONDOWN | WM_LBUTTONUP => 1,
                 WM_RBUTTONDOWN | WM_RBUTTONUP => 2,
@@ -58,6 +126,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
             if button != 0 && matches!(message, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP)
                 && MOUSE_BUTTON.compare_exchange(button, 0, Ordering::SeqCst, Ordering::Relaxed).is_ok()
             {
+                end_gesture(false);
                 if let Some(shared) = SHARED.get() {
                     let _ = shared.events.send(Event::End((hook.pt.x, hook.pt.y)));
                 }
@@ -75,6 +144,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
                                 else { Event::Start(window.clone(), (hook.pt.x, hook.pt.y), button == 2) };
                             if shared.events.send(event).is_ok() {
                                 MOUSE_BUTTON.store(button, Ordering::SeqCst);
+                                if button != 3 { begin_gesture(window, (hook.pt.x, hook.pt.y), button == 2); }
                                 return 1;
                             }
                         }
@@ -96,6 +166,11 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                     return 1;
                 }
                 if matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN) {
+                    if hook.vkCode == 0x1b && GESTURE.with_borrow(Option::is_some) {
+                        end_gesture(true);
+                        held.insert(hook.vkCode);
+                        return 1;
+                    }
                     if held.contains(&hook.vkCode) { return 1; }
                     let alt = key_down(0x12) || hook.flags & 0x20 != 0;
                     let ctrl = key_down(0x11);
@@ -146,11 +221,16 @@ impl Drag {
         let bounds = dragged_bounds(&self.window, self.start, cursor, self.resize);
         if self.last == Some(bounds) { return Ok(()); }
         let id = &self.window.id;
-        if self.resize {
-            glaze.command(id, &format!("size --width {}px --height {}px", bounds.width, bounds.height))?;
-            if self.window.state == "floating" {
-                glaze.command(id, &format!("position --x-pos {} --y-pos {}", bounds.x, bounds.y))?;
-            }
+        if self.resize && self.window.state == "floating" {
+            // Keep GlazeWM authoritative. One bounds update avoids an intermediate wrong origin.
+            glaze.command(id, &format!("set-floating --shown-on-top={} --centered=false --x-pos {} --y-pos {} --width {}px --height {}px",
+                self.window.topmost, bounds.x, bounds.y, bounds.width, bounds.height))?;
+        } else if self.resize {
+            let mut cmd = String::from("size");
+            let (x,y) = axes(&self.window, self.start);
+            if x != 0 { cmd.push_str(&format!(" --width {}px", bounds.width)); }
+            if y != 0 { cmd.push_str(&format!(" --height {}px", bounds.height)); }
+            glaze.command(id, &cmd)?;
         } else if self.last.is_none() && self.window.state == "tiling" {
             glaze.command(id, &format!("set-floating --centered=false --x-pos {} --y-pos {} --width {}px --height {}px",
                 bounds.x, bounds.y, bounds.width, bounds.height))?;
@@ -329,10 +409,17 @@ fn connected(glaze: &mut Glaze, rx: &mpsc::Receiver<Event>, shared: &Shared) -> 
     let mut state = State::default();
     let mut next_refresh = Instant::now();
     loop {
-        let timeout = if state.drag.is_some() { Duration::from_millis(16) } else { Duration::from_millis(150) };
+        let timeout = next_refresh.saturating_duration_since(Instant::now());
         match rx.recv_timeout(timeout) {
+            Ok(Event::Motion(latest)) => {
+                let p = latest.take();
+                if let Some(drag) = state.drag.as_mut() { drag.update(glaze, p)?; }
+            }
+            Ok(Event::Cancel) => { state.drag = None; next_refresh = Instant::now(); }
             Ok(Event::Start(window, start, resize)) => {
-                glaze.command(&window.id, &format!("focus --container-id {}", window.id))?;
+                if unsafe { GetForegroundWindow() } as usize != window.handle {
+                    glaze.command(&window.id, &format!("focus --container-id {}", window.id))?;
+                }
                 state.drag = Some(Drag { window, start, resize, last: None });
             }
             Ok(Event::End(cursor)) => {
@@ -341,16 +428,15 @@ fn connected(glaze: &mut Glaze, rx: &mpsc::Receiver<Event>, shared: &Shared) -> 
             }
             Ok(Event::Close(id)) => glaze.command(&id, "close")?,
             Ok(Event::Key(action)) => state.key(glaze, action)?,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                if let Some(drag) = state.drag.as_mut() {
-                    let mut point = POINT { x: 0, y: 0 };
-                    if unsafe { GetCursorPos(&mut point) } != 0 { drag.update(glaze, (point.x, point.y))?; }
-                }
-            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
         }
-        if Instant::now() >= next_refresh && state.drag.is_none() {
-            state.refresh(glaze, shared)?;
+        if Instant::now() >= next_refresh {
+            if state.drag.is_none() {
+                state.refresh(glaze, shared)?;
+            } else if glaze.request("query paused")?.as_bool().unwrap_or(true) {
+                return Err("GlazeWM paused".into());
+            }
             next_refresh = Instant::now() + Duration::from_millis(350);
         }
     }
@@ -388,8 +474,10 @@ pub fn run() {
             loop {
                 if let Ok(mut glaze) = Glaze::connect() {
                     while rx.try_recv().is_ok() {}
+                    ONLINE.store(true, Ordering::Release);
                     let _ = connected(&mut glaze, &rx, shared);
                 }
+                ONLINE.store(false, Ordering::Release);
                 shared.windows.lock().unwrap().clear();
                 shared.can_restore.store(false, Ordering::Relaxed);
                 std::thread::sleep(Duration::from_millis(750));
@@ -400,6 +488,7 @@ pub fn run() {
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+        end_gesture(false);
         UnhookWindowsHookEx(mouse);
         UnhookWindowsHookEx(keyboard);
     }

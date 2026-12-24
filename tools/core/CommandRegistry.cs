@@ -29,6 +29,11 @@ public static partial class CommandRegistry
     // table; GUI-only definitions live in the manifest / GuiRegistry.
     static readonly Definition[] Definitions =
     [
+        new(new("desktop snapshot", "desktop snapshot", "List desktop GUIDs and current desktop", null, true, MinArgs: 0, MaxArgs: 0),
+            i => DesktopClient.Send(["snapshot"], i.Token)),
+        new(new("desktop", "desktop <operation> [target] [value]", "Control desktops through the running launcher", null, false, true, MaxArgs: 3),
+            i => i.Args.Values[0] is "workspace" or "subscribe"
+                ? throw new ArgumentException("Reserved operation") : DesktopClient.Send(i.Args.Values, i.Token)),
         new(new("search", "search <query> [--path <folder>] [--regex] [--backend local|everything]", "Search indexed file names", "FilesSearch", true, Options: CommandOptions.Path | CommandOptions.Regex | CommandOptions.Backend), SearchCommand),
         new(new("grep", "grep <query> [--path <folder>] [--regex]", "Search indexed document excerpts", "GrepSearch", true, Options: CommandOptions.Path | CommandOptions.Regex), SearchCommand),
         Sync(new("folder compare", "folder compare <left> <right> [--hash]", "Compare folders", "FolderCompare", true, MinArgs: 2, MaxArgs: 2, Options: CommandOptions.Hash), CompareCommand),

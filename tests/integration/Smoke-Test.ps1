@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Bin, [string]$ExpectedVersion = '2.12.2')
+param([Parameter(Mandatory=$true)][string]$Bin, [string]$ExpectedVersion = '2.13.7')
 $ErrorActionPreference = 'Stop'
 $Bin = (Resolve-Path -LiteralPath $Bin).ProviderPath
 $cli = Join-Path $Bin 'wintools-cli.exe'

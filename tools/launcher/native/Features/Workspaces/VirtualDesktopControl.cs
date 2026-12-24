@@ -151,6 +151,7 @@ static class VirtualDesktopControl
         if (window.Pid == (uint)Environment.ProcessId)
         {
             WorkspaceDesktop.MoveOwnWindow(window.Handle, id);
+            DesktopBroker.InvalidateWindows();
             if (!WorkspaceDesktop.InDesktop(window, id)) throw new HelperFailure("移動結果を確認できません。", true, false);
             return;
         }
@@ -164,47 +165,104 @@ static class VirtualDesktopControl
     });
     sealed record Error(int HResult, string Message);
 
-    static T Invoke<T>(int timeoutMs, params string[] args) => InvokeAsync<T>(timeoutMs, args).GetAwaiter().GetResult();
-    static async Task<T> InvokeAsync<T>(int timeoutMs, string[] args)
+    // All requests, including verification, are serialized by Gate. A timeout
+    // invalidates the entire stream so a late reply can never satisfy another call.
+    static readonly bool workspaceClient = typeof(VirtualDesktopControl).Assembly.GetName().Name == "WinTools.Workspace";
+    static long retryBrokerAfter;
+    static Process? host;
+    static (bool Trial, bool Writes, uint Shell, int Revision) hostKey;
+    static void ResetHost()
     {
-        var watch = Stopwatch.StartNew();
+        using var old = host;
+        host = null;
+        try { if (old != null && !old.HasExited) old.Kill(); }
+        catch (Exception e) { Trace.WriteLine(e.Message); }
+    }
+    static Process StartHost()
+    {
         var executable = Environment.ProcessPath ?? throw new HelperFailure("実行ファイルを特定できません。");
         var start = new ProcessStartInfo(executable)
         {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardInput = true,
+            StandardInputEncoding = new UTF8Encoding(false),
             StandardOutputEncoding = Encoding.UTF8
         };
         // For `dotnet WinTools.Launcher.dll`, argument zero is the entry-point DLL.
         // The published single-file executable needs no DLL argument.
         if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             start.ArgumentList.Add(Path.GetFullPath(Environment.GetCommandLineArgs()[0]));
-        start.ArgumentList.Add("--desktop-helper");
-        foreach (var arg in args) start.ArgumentList.Add(arg);
+        start.ArgumentList.Add("--desktop-host");
         start.Environment.Remove("WINTOOLS_DESKTOP_EXPERIMENTAL");
         start.Environment.Remove("WINTOOLS_DESKTOP_TRIAL");
         if (unknownTrial && CanTryUnknown) start.Environment["WINTOOLS_DESKTOP_TRIAL"] = "1";
         if (experimentalWrites && DesktopCompatibility.AllowsExperimentalWrites(Profile)) start.Environment["WINTOOLS_DESKTOP_EXPERIMENTAL"] = "1";
-        using var child = Process.Start(start) ?? throw new HelperFailure("互換性確認プロセスを起動できません。");
-        var output = child.StandardOutput.ReadToEndAsync();
+        return Process.Start(start) ?? throw new HelperFailure("DesktopHost を起動できません。");
+    }
+    static T Invoke<T>(int timeoutMs, params string[] args)
+    {
+        lock (Gate) return InvokeAsync<T>(timeoutMs, args).GetAwaiter().GetResult();
+    }
+    static async Task<T> InvokeAsync<T>(int timeoutMs, string[] args)
+    {
+        var watch = Stopwatch.StartNew();
         using var timeout = new CancellationTokenSource(timeoutMs);
+        // Known profiles can share the resident's isolated worker. Trials stay
+        // local to the process in which the user granted consent.
+        if (workspaceClient && Profile.Writable && !args[0].StartsWith("test-", StringComparison.Ordinal) &&
+            Environment.TickCount64 >= retryBrokerAfter)
+        {
+            try
+            {
+                var reply = await DesktopClient.Exchange(["workspace", .. args], timeout.Token, true).ConfigureAwait(false);
+                if (reply is { } response)
+                {
+                    ResetHost();
+                    return response.GetProperty("result").Deserialize<T>() ?? throw new IOException("Empty result");
+                }
+                retryBrokerAfter = Environment.TickCount64 + 5000;
+            }
+            catch (Exception e)
+            {
+                throw new HelperFailure("Workspace IPC: " + e.Message, DesktopCompatibility.IsMutation(args[0]), false);
+            }
+        }
         string json;
+        int status;
         try
         {
-            await child.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-            json = await output.WaitAsync(timeout.Token).ConfigureAwait(false);
+            var key = (unknownTrial, experimentalWrites, checkedShell.Pid, DesktopCompatibility.Revision);
+            if (host == null || host.HasExited || key != hostKey)
+            {
+                ResetHost();
+                host = StartHost();
+                hostKey = key;
+            }
+            var child = host;
+            await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(args)).WaitAsync(timeout.Token).ConfigureAwait(false);
+            string? line = await child.StandardOutput.ReadLineAsync().WaitAsync(timeout.Token).ConfigureAwait(false);
+            if (line == null || line.Length < 3 || line[1] != ' ' || line[0] is not ('0' or '3'))
+                throw new IOException("DesktopHost protocol");
+            status = line[0] - '0';
+            json = line[2..];
         }
         catch (OperationCanceledException)
         {
-            try { if (!child.HasExited) child.Kill(entireProcessTree: true); await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
-            catch (Exception) { /* bounded cleanup; report uncertainty */ }
+            ResetHost();
             lastDiagnostic = $"{args[0]}: timeout, {watch.ElapsedMilliseconds} ms"; RecordDiagnostic(lastDiagnostic);
             throw new HelperFailure("タイムアウト: 仮想デスクトップ操作の結果は不明です。", true, !DesktopCompatibility.IsMutation(args[0]));
         }
-        lastDiagnostic = $"{args[0]}: exit=0x{child.ExitCode:X8}, {watch.ElapsedMilliseconds} ms";
-        if (child.ExitCode != 0)
+        catch (Exception ex)
+        {
+            // Preserve ABI quarantine for native crashes. Never replay an in-flight mutation.
+            bool crashed = host is { HasExited: true } failed && failed.ExitCode < 0;
+            ResetHost();
+            throw new HelperFailure("DesktopHost が異常終了しました。結果は不明です。 " + ex.Message, true, crashed);
+        }
+        lastDiagnostic = $"{args[0]}: status=0x{status:X8}, {watch.ElapsedMilliseconds} ms";
+        if (status != 0)
         {
             Error? error = null;
-            if (child.ExitCode == 3)
+            if (status == 3)
                 try { error = JsonSerializer.Deserialize<Error>(json); } catch (JsonException) { }
             if (error != null)
             {
@@ -220,7 +278,7 @@ static class VirtualDesktopControl
                 throw new HelperFailure($"{kind} (0x{error.HResult:X8}): {error.Message}", DesktopCompatibility.IsMutation(args[0]), fatal);
             }
             RecordDiagnostic(lastDiagnostic);
-            throw new HelperFailure($"仮想デスクトップ子プロセスが異常終了しました (0x{child.ExitCode:X8})。", true);
+            throw new HelperFailure($"仮想デスクトップ子プロセスが異常終了しました (0x{status:X8})。", true);
         }
         RecordDiagnostic(lastDiagnostic);
         try
@@ -252,7 +310,7 @@ static class VirtualDesktopControl
                     if (shellChanged || environmentChanged)
                     {
                         compatible = null; blocked = false; capabilities.Clear();
-                        if (shellChanged) quarantined = false;
+                        if (shellChanged) { quarantined = false; ResetHost(); DesktopBroker.InvalidateWindows(); }
                         checkedShell = shell;
                     }
                 }
@@ -279,7 +337,9 @@ static class VirtualDesktopControl
             try
             {
                 var result = Invoke<T>(TimeoutMs, args);
+                if (DesktopCompatibility.IsMutation(args[0])) DesktopBroker.InvalidateWindows();
                 if (Shell() != checkedShell) throw new HelperFailure("Explorer が再起動しました。操作結果は不明です。", true);
+                if (result is DesktopSnapshot snapshot) DesktopBroker.Observe(snapshot);
                 if (DesktopCompatibility.IsMutation(args[0]) && args[0] != "move")
                 {
                     var verification = new DesktopVerification(
@@ -326,12 +386,15 @@ static class VirtualDesktopControl
     internal static bool Smoke()
     {
         if (!Invoke<bool>(TimeoutMs, "test-ping")) return false;
+        int? pid = host?.Id;
+        if (pid == null || !Invoke<bool>(TimeoutMs, "test-ping") || host?.Id != pid) return false;
         bool Fails(int timeout, string arg, string expected)
         {
             try { Invoke<bool>(timeout, arg); return false; }
             catch (HelperFailure e) { return e.Message.Contains(expected, StringComparison.Ordinal); }
         }
         return Fails(TimeoutMs, "test-error", "80004002") &&
-            Fails(TimeoutMs, "test-exit", "異常終了") && Fails(500, "test-timeout", "タイムアウト");
+            Fails(TimeoutMs, "test-exit", "異常終了") && Invoke<bool>(TimeoutMs, "test-ping") &&
+            Fails(500, "test-timeout", "タイムアウト") && Invoke<bool>(TimeoutMs, "test-ping");
     }
 }

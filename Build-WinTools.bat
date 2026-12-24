@@ -11,7 +11,7 @@ where cargo >nul 2>&1 || (
   popd
   exit /b 1
 )
-cargo test --locked --manifest-path "tools\glazewm\Cargo.toml" || goto :failed
+cargo test --all-targets --locked --manifest-path "tools\glazewm\Cargo.toml" || goto :failed
 cargo build --release --locked --manifest-path "tools\glazewm\Cargo.toml" || goto :failed
 dotnet run --project "tests\core\WinTools.Core.Tests.csproj" -c Release || goto :failed
 set "PUBLISH=-c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false"

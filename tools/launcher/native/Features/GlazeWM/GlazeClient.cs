@@ -20,7 +20,34 @@ sealed class GlazeClient : IDisposable
         catch { client.Dispose(); throw; }
     }
 
+    internal bool Connected => socket.State == WebSocketState.Open;
     async Task<JsonElement> Request(string message)
+    {
+        try { return await Exchange(message); }
+        catch { socket.Abort(); throw; } // Never replay commands on reconnect.
+    }
+
+    // Separate connection so unsolicited messages cannot consume a command reply.
+    internal async Task Watch(Action<bool> notify, CancellationToken token)
+    {
+        const string command = "sub -e workspace_activated workspace_deactivated workspace_updated focus_changed focused_container_moved";
+        using var registration = token.Register(socket.Abort);
+        await Request(command);
+        notify(true);
+        byte[] buffer = new byte[8192];
+        while (!token.IsCancellationRequested)
+        {
+            WebSocketReceiveResult part;
+            do
+            {
+                part = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), token);
+                if (part.MessageType == WebSocketMessageType.Close) return;
+            } while (!part.EndOfMessage);
+            notify(false);
+        }
+    }
+
+    async Task<JsonElement> Exchange(string message)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         await socket.SendAsync(Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, true, timeout.Token);
