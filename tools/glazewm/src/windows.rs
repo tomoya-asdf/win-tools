@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{atomic::{AtomicBool, AtomicU32, Ordering}, mpsc, LazyLock, Mutex, OnceLock};
 use std::time::Instant;
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WPARAM},
+    Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+    Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS},
     System::{LibraryLoader::GetModuleHandleW, Threading::{OpenProcess, WaitForSingleObject}},
     UI::{
         HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
@@ -101,13 +102,20 @@ fn key_down(key: i32) -> bool {
     unsafe { GetAsyncKeyState(key) < 0 }
 }
 
+fn accepts_mouse(message: u32, flags: u32) -> bool {
+    // Mouse Without Borders forwards presses, movement and releases as injected input.
+    // Keep Alt+middle (close) physical and never accept lower-integrity input.
+    flags & LLMHF_LOWER_IL_INJECTED == 0 && (flags & LLMHF_INJECTED == 0 ||
+        matches!(message, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MOUSEMOVE))
+}
+
 // The hook never calls the WM or waits on a network request. It only consumes
 // gestures when the cached WM state identifies a managed, visible window.
 unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let hook = &*(lparam as *const MSLLHOOKSTRUCT);
         let message = wparam as u32;
-        if hook.flags & 1 == 0 {
+        if accepts_mouse(message, hook.flags) {
             if message == WM_MOUSEMOVE {
                 GESTURE.with_borrow(|slot| {
                     if let (Some(g), Some(shared)) = (slot, SHARED.get()) {
@@ -164,6 +172,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn forwarded_drag_input_does_not_enable_injected_close() {
+        for message in [WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MOUSEMOVE, WM_LBUTTONUP, WM_RBUTTONUP] {
+            assert!(accepts_mouse(message, LLMHF_INJECTED));
+            assert!(!accepts_mouse(message, LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED));
+        }
+        assert!(!accepts_mouse(WM_MBUTTONDOWN, LLMHF_INJECTED));
+        assert!(accepts_mouse(WM_MBUTTONDOWN, 0));
+    }
+
+    #[test]
+    fn focus_excludes_gaps_and_invisible_resize_borders() {
+        let window = Window { id: String::new(), handle: 1, state: "tiling".into(), topmost: false,
+            x: -800, y: -600, width: 400, height: 300 };
+        let frame = RECT { left: -798, top: -599, right: -402, bottom: -302 };
+        for (x, y) in [(-799, -500), (-402, -500), (-600, -600), (-600, -302), (-390, -400)] {
+            assert!(!inside_window(&window, frame, POINT { x, y }));
+        }
+        assert!(inside_window(&window, frame, POINT { x: -798, y: -599 }));
+        assert!(inside_window(&window, frame, POINT { x: -403, y: -303 }));
+        let oversized = RECT { left: -810, top: -610, right: -390, bottom: -290 };
+        assert!(!inside_window(&window, oversized, POINT { x: -400, y: -500 }));
+        assert!(!inside_window(&window, oversized, POINT { x: -600, y: -300 }));
+    }
+
+    #[test]
     fn consumed_button_presses_survive_cursor_timer_until_matching_release() {
         let (events, incoming) = mpsc::channel();
         assert!(SHARED.set(Shared {
@@ -174,7 +207,8 @@ mod tests {
         ONLINE.store(true, Ordering::Release);
 
         // デスクトップに入力を送らず、フックだけが押下を認識している状態を再現する。
-        for (button, release) in [(1, WM_LBUTTONUP), (2, WM_RBUTTONUP)] {
+        for (button, release, flags) in [(1, WM_LBUTTONUP, 0), (2, WM_RBUTTONUP, 0),
+            (1, WM_LBUTTONUP, LLMHF_INJECTED), (2, WM_RBUTTONUP, LLMHF_INJECTED)] {
             MOUSE_BUTTON.store(button, Ordering::SeqCst);
             unsafe {
                 let cursor = GetCursor();
@@ -191,6 +225,7 @@ mod tests {
                 assert!(GESTURE.with_borrow(Option::is_some));
 
                 let mut input: MSLLHOOKSTRUCT = std::mem::zeroed();
+                input.flags = flags;
                 input.pt.x = 100;
                 input.pt.y = -50;
                 let data = &input as *const MSLLHOOKSTRUCT as LPARAM;
@@ -215,7 +250,8 @@ mod tests {
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let hook = &*(lparam as *const KBDLLHOOKSTRUCT);
-        if hook.flags & 0x10 == 0 {
+        let cancel = hook.vkCode == 0x1b && hook.flags & LLKHF_LOWER_IL_INJECTED == 0;
+        if hook.flags & LLKHF_INJECTED == 0 || cancel {
             if let Ok(mut held) = KEYS.try_lock() {
                 let message = wparam as u32;
                 if matches!(message, WM_KEYUP | WM_SYSKEYUP) && held.remove(&hook.vkCode) {
@@ -461,11 +497,45 @@ impl State {
     }
 }
 
-fn connected(glaze: &mut Glaze, rx: &mpsc::Receiver<Event>, shared: &Shared) -> Result<()> {
+// WindowFromPoint can hit a transparent resize border in a gap. Require both
+// the visible DWM frame and the area assigned by GlazeWM, in physical pixels.
+fn inside_window(window: &Window, frame: RECT, point: POINT) -> bool {
+    (frame.left..frame.right).contains(&point.x) && (frame.top..frame.bottom).contains(&point.y)
+        && (window.x..window.x.saturating_add(window.width)).contains(&point.x)
+        && (window.y..window.y.saturating_add(window.height)).contains(&point.y)
+}
+
+fn cursor_position() -> Option<POINT> {
+    let mut p = POINT { x: 0, y: 0 };
+    (unsafe { GetCursorPos(&mut p) } != 0).then_some(p)
+}
+
+fn focus_target(shared: &Shared, point: POINT) -> Option<String> {
+    if MOUSE_BUTTON.load(Ordering::Acquire) != 0 || [1, 2, 4, 5, 6].into_iter().any(key_down) {
+        return None;
+    }
+    unsafe {
+        let hwnd = GetAncestor(WindowFromPoint(point), GA_ROOT);
+        if hwnd.is_null() || hwnd == GetForegroundWindow() || IsIconic(hwnd) != 0 { return None; }
+        let mut frame: RECT = std::mem::zeroed();
+        if DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            (&mut frame as *mut RECT).cast(), std::mem::size_of::<RECT>() as u32) != 0 {
+            return None;
+        }
+        let windows = shared.windows.lock().unwrap();
+        let window = windows.get(&(hwnd as usize))?;
+        inside_window(window, frame, point).then(|| window.id.clone())
+    }
+}
+
+fn connected(glaze: &mut Glaze, rx: &mpsc::Receiver<Event>, shared: &Shared, follow: bool) -> Result<()> {
     let mut state = State::default();
     let mut next_refresh = Instant::now();
+    let mut next_hover = next_refresh;
+    let mut previous = cursor_position();
     loop {
-        let timeout = next_refresh.saturating_duration_since(Instant::now());
+        let deadline = if follow { next_refresh.min(next_hover) } else { next_refresh };
+        let timeout = deadline.saturating_duration_since(Instant::now());
         match rx.recv_timeout(timeout) {
             Ok(Event::Motion(latest)) => {
                 let p = latest.take();
@@ -480,6 +550,7 @@ fn connected(glaze: &mut Glaze, rx: &mpsc::Receiver<Event>, shared: &Shared) -> 
             }
             Ok(Event::End(cursor)) => {
                 if let Some(mut drag) = state.drag.take() { drag.finish(glaze, cursor)?; }
+                previous = cursor_position();
                 next_refresh = Instant::now();
             }
             Ok(Event::Close(id)) => glaze.command(&id, "close")?,
@@ -495,6 +566,19 @@ fn connected(glaze: &mut Glaze, rx: &mpsc::Receiver<Event>, shared: &Shared) -> 
             }
             next_refresh = Instant::now() + Duration::from_millis(350);
         }
+        // Sample on the worker, never in the low-level hook. A stationary
+        // pointer must not undo keyboard focus changes or a window move.
+        if follow && Instant::now() >= next_hover {
+            next_hover = Instant::now() + Duration::from_millis(32);
+            if let Some(point) = cursor_position() {
+                let moved = previous.replace(point).is_some_and(|p| p.x != point.x || p.y != point.y);
+                if moved && state.drag.is_none() {
+                    if let Some(id) = focus_target(shared, point) {
+                        glaze.command(&id, &format!("focus --container-id {id}"))?;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -503,6 +587,7 @@ pub fn run() {
     // orphaned hooks after a launcher crash or update.
     let parent: Option<u32> = std::env::args().skip_while(|arg| arg != "--parent").nth(1).and_then(|s| s.parse().ok());
     let Some(parent) = parent else { return };
+    let follow = std::env::args().any(|arg| arg == "--focus-follows-cursor");
     let parent_handle = unsafe { OpenProcess(0x00100000, 0, parent) };
     if parent_handle.is_null() { return; }
     let (tx, rx) = mpsc::channel();
@@ -531,7 +616,7 @@ pub fn run() {
                 if let Ok(mut glaze) = Glaze::connect() {
                     while rx.try_recv().is_ok() {}
                     ONLINE.store(true, Ordering::Release);
-                    let _ = connected(&mut glaze, &rx, shared);
+                    let _ = connected(&mut glaze, &rx, shared, follow);
                 }
                 ONLINE.store(false, Ordering::Release);
                 shared.windows.lock().unwrap().clear();

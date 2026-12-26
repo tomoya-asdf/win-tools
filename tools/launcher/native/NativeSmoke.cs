@@ -129,6 +129,24 @@ static class NativeSmoke
             _ = appLauncher.Handle;
             _ = palette.Handle;
             if (catalog.Local.Count == 0 || catalog.Local.Any(entry => entry.Id.StartsWith("app:"))) return Fail();
+            using var largeFont = new Font(palette.Font.FontFamily, 18);
+            palette.Font = largeFont;
+            var paletteLayout = palette.Controls.OfType<TableLayoutPanel>().Single();
+            var hint = paletteLayout.Controls.OfType<Label>().Single();
+            foreach (var area in new[] { new Rectangle(-480, -800, 480, 800), new Rectangle(0, 0, 1920, 1080) })
+            {
+                var cursor = new Point(area.Right - 1, area.Bottom - 1);
+                palette.PlaceAtCursor(cursor, area);
+                palette.PerformLayout();
+                paletteLayout.PerformLayout();
+                if (!area.Contains(palette.Bounds) || !palette.Bounds.Contains(cursor) ||
+                    paletteLayout.Controls.Cast<Control>().Any(c => c.Right > paletteLayout.ClientSize.Width - paletteLayout.Padding.Right) ||
+                    hint.Height < hint.GetPreferredSize(new Size(hint.Width, 0)).Height)
+                {
+                    Console.Error.WriteLine($"Palette area={area} bounds={palette.Bounds} hint={hint.Bounds}");
+                    return Fail();
+                }
+            }
         }
         if (ToolIcons.Default(new("OCR", "Ocr", "Ocr")) != "image" || ToolIcons.TargetDefault("cmd: dir") != "terminal") return Fail();
         var oldTool = System.Text.Json.JsonSerializer.Deserialize<Tool>("{\"Name\":\"Legacy\",\"Kind\":\"CustomTool\",\"Path\":\"https://example.invalid/\"}");

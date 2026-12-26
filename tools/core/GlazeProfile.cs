@@ -136,12 +136,13 @@ internal static class GlazeProfile
         public string Save() => Serialize(stream);
     }
 
-    internal static string Render(string yaml, Options options, IReadOnlyList<Workspace>? workspaces)
+    internal static string Render(string yaml, Options options, IReadOnlyList<Workspace>? workspaces, bool useHelper = true)
     {
         var stream = Parse(yaml);
         var root = (YamlMappingNode)stream.Documents[0].RootNode;
         var general = Mapping(root, "general");
-        general.Children[new YamlScalarNode("focus_follows_cursor")] = new YamlScalarNode(options.FocusFollowsCursor ? "true" : "false");
+        // While integrated, the helper checks visible bounds before focusing a window.
+        general.Children[new YamlScalarNode("focus_follows_cursor")] = new YamlScalarNode(!useHelper && options.FocusFollowsCursor ? "true" : "false");
         var effects = Mapping(root, "window_effects");
         foreach (string name in new[] { "focused_window", "other_windows" })
         {

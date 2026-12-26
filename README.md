@@ -1,8 +1,8 @@
 # win-tools
 
-[v2.13.8 のデスクトップ共通 API・実機テスト](docs/desktop-host.md) ｜ [Alt+ドラッグ操作](docs/glazewm.md)
+[v2.13.9 のデスクトップ共通 API・実機テスト](docs/desktop-host.md) ｜ [Alt+ドラッグ操作](docs/glazewm.md)
 
-Windows 10/11 x64 向けツール集（v2.13.8）。Alt+W のツリー型アプリランチャー、アイコン付きコマンドパレット、ツール・ワークスペース別のグローバルショートカット、GlazeWM と Windows 仮想デスクトップの同期・モニター別配置保存、Awesome WM 操作の連携、独立プロセスの分割エクスプローラ、カスタムテーマ、Everything連携・正規表現検索・NTFS/USN差分更新、現在のデスクトップのワークスペース登録に対応しています。対応環境と制限は[作業ワークスペース](docs/virtual-desktop.md)・[検索](docs/search.md)を参照してください。
+Windows 10/11 x64 向けツール集（v2.13.9）。Alt+W のツリー型アプリランチャー、アイコン付きコマンドパレット、ツール・ワークスペース別のグローバルショートカット、GlazeWM と Windows 仮想デスクトップの同期・モニター別配置保存、Awesome WM 操作の連携、独立プロセスの分割エクスプローラ、カスタムテーマ、Everything連携・正規表現検索・NTFS/USN差分更新、現在のデスクトップのワークスペース登録に対応しています。対応環境と制限は[作業ワークスペース](docs/virtual-desktop.md)・[検索](docs/search.md)を参照してください。
 
 [Releases](https://github.com/tomoya-asdf/win-tools/releases) の ZIP を展開し、直下の `WinTools.Launcher.exe` を実行します。ソースから作る場合は Windows x64、.NET 10 SDK、Rust、Visual Studio C++ ビルドツールを用意して `Build-WinTools.bat` を実行し、`bin/WinTools.Launcher.exe` を起動します。
 

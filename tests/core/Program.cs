@@ -64,6 +64,11 @@ window_rules:
 var yamlTree=new YamlDotNet.RepresentationModel.YamlStream();
 yamlTree.Load(new StringReader(glazeYaml));
 var yamlRoot=(YamlDotNet.RepresentationModel.YamlMappingNode)yamlTree.Documents[0].RootNode;
+Check(!GlazeProfile.Defaults(glazeYaml).FocusFollowsCursor &&
+    !GlazeProfile.Defaults(GlazeProfile.Render(glazeYaml,new(),null)).FocusFollowsCursor &&
+    GlazeProfile.Defaults(GlazeProfile.Render(glazeYaml,new(),null,useHelper:false)).FocusFollowsCursor &&
+    !GlazeProfile.Defaults(GlazeProfile.Render(glazeYaml,new(FocusFollowsCursor:false),null,useHelper:false)).FocusFollowsCursor,
+    "Only standalone GlazeWM uses native cursor focus");
 Check(yamlRoot["workspaces"] is YamlDotNet.RepresentationModel.YamlSequenceNode { Children.Count:4 } &&
     !glazeYaml.Contains("focus --workspace 1") && !glazeYaml.Contains("move --workspace 1") &&
     glazeYaml.Contains("focus --direction left") && glazeYaml.Contains("set-floating") &&

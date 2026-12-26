@@ -6,6 +6,7 @@ namespace WinTools;
 // Separate keyboard-first window; the existing launcher owns tool execution and history.
 sealed class CommandPalette : Form
 {
+    static readonly Size DefaultPaletteSize=new(680,290);
     sealed record Entry(string Name,string Search,Func<Task> Run, LaunchEntry? Launch = null) { public override string ToString()=>Name; }
     readonly Launcher owner;
     readonly LaunchEntries catalog;
@@ -22,10 +23,17 @@ sealed class CommandPalette : Form
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     internal CommandPalette(Launcher owner, LaunchEntries catalog)
     {
-        this.owner=owner;this.catalog=catalog;Text="Win Tools | コマンドパレット";Icon=Program.AppIcon.Value;AutoScaleMode=AutoScaleMode.Font;
+        this.owner=owner;this.catalog=catalog;Text="Win Tools | コマンドパレット";Icon=Program.AppIcon.Value;AutoScaleMode=AutoScaleMode.Dpi;
         ShowInTaskbar=false;TopMost=true;FormBorderStyle=FormBorderStyle.None;ControlBox=false;StartPosition=FormStartPosition.Manual;
-        ClientSize=new Size(680,290);
+        ClientSize=LogicalToDeviceUnits(DefaultPaletteSize);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=3};
+        layout.ColumnStyles.Add(new(SizeType.Percent,100));
+        hint.Dock=DockStyle.Fill;
+        // The auto-sized help row must wrap within the same width as the results.
+        void WrapHint() => hint.MaximumSize=new Size(Math.Max(1,layout.ClientSize.Width-layout.Padding.Horizontal-hint.Margin.Horizontal),0);
+        layout.ClientSizeChanged+=(_,_)=>WrapHint();
+        layout.PaddingChanged+=(_,_)=>WrapHint();
+        hint.MarginChanged+=(_,_)=>WrapHint();
         layout.RowStyles.Add(new(SizeType.AutoSize));layout.RowStyles.Add(new(SizeType.Percent,100));layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.Controls.Add(input,0,0);layout.Controls.Add(matches,0,1);layout.Controls.Add(hint,0,2);Controls.Add(layout);
         input.TextChanged+=(_,_)=>Filter();matches.DoubleClick+=(_,_)=>_=Execute();
@@ -44,6 +52,7 @@ sealed class CommandPalette : Form
         };
         owner.StyleCommandPalette(this);
         void Metrics() => matches.ItemHeight=Math.Max(matches.Font.Height+6,24*matches.DeviceDpi/96);
+        matches.FontChanged+=(_,_)=>Metrics();
         matches.HandleCreated+=(_,_)=>Metrics();matches.DpiChangedAfterParent+=(_,_)=>Metrics();Metrics();
         matches.DrawItem+=(_,e)=>
         {
@@ -53,9 +62,10 @@ sealed class CommandPalette : Form
             var iconBox=new Rectangle(e.Bounds.X+4,e.Bounds.Y+2,side,side);
             if(entry.Launch is { } launch)renderer.DrawEntry(e.Graphics,iconBox,launch,e.ForeColor);
             else renderer.Draw(e.Graphics,iconBox,null,"terminal",e.ForeColor);
-            var label=new Rectangle(e.Bounds.X+side+10,e.Bounds.Y,Math.Max(1,e.Bounds.Width-side-10),e.Bounds.Height);
+            int left=e.Bounds.X+side+10;
+            var label=new Rectangle(left,e.Bounds.Y,Math.Max(1,Math.Min(e.Bounds.Right,matches.ClientSize.Width)-left-4),e.Bounds.Height);
             TextRenderer.DrawText(e.Graphics,entry.Name,matches.Font,label,e.ForeColor,
-                TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+                TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
             e.DrawFocusRectangle();
         };
         catalog.LocalChanged+=Reload;catalog.AppsChanged+=Reload;
@@ -74,6 +84,20 @@ sealed class CommandPalette : Form
         }
     }
     internal void Dismiss() { activating=false;foregroundWatch.Stop();Hide();input.Clear(); }
+    internal void PlaceAtCursor(Point cursor,Rectangle area)
+    {
+        // A hidden palette can still have the previous monitor's DPI.
+        Rectangle Target()
+        {
+            var size=LogicalToDeviceUnits(DefaultPaletteSize);
+            int width=Math.Min(size.Width,area.Width),height=Math.Min(size.Height,area.Height);
+            return new Rectangle(Math.Clamp(cursor.X-width/2,area.Left,area.Right-width),
+                Math.Clamp(cursor.Y-LogicalToDeviceUnits(24),area.Top,area.Bottom-height),width,height);
+        }
+        Bounds=Target();
+        // Moving the handle can synchronously apply WM_DPICHANGED's suggested bounds.
+        if(!area.Contains(Bounds) || !Bounds.Contains(cursor)) Bounds=Target();
+    }
     internal void Reveal()
     {
         if(executing||IsDisposed||!owner.CanOpenPalette)return;
@@ -81,16 +105,16 @@ sealed class CommandPalette : Form
         if(input.Text.Length>0)input.Clear();
         var cursor=Cursor.Position;
         var area=Screen.FromPoint(cursor).WorkingArea;
-        NativeUi.FitToArea(this,area);
         // Keep the pointer over the popup so focus-follows-cursor does not
         // immediately reactivate the previously focused tiling window.
-        Location=new Point(Math.Clamp(cursor.X-Width/2,area.Left,Math.Max(area.Left,area.Right-Width)),
-            Math.Clamp(cursor.Y-24*DeviceDpi/96,area.Top,Math.Max(area.Top,area.Bottom-Height)));
+        PlaceAtCursor(cursor,area);
         // Reused hidden forms can retain the previous virtual desktop. Move only our own window.
         try { if(!WorkspaceDesktop.IsCurrent(Handle))WorkspaceDesktop.MoveOwnWindow(Handle,WorkspaceDesktop.Current()); }
         catch(Exception e) when(e is InvalidOperationException or System.Runtime.InteropServices.COMException or InvalidCastException){Trace.WriteLine(e.Message);}
         activating=true;activationDeadline=Environment.TickCount64+240;
-        Show();Activate();SetForegroundWindow(Handle);input.Focus();
+        Show();
+        PlaceAtCursor(cursor,area);
+        Activate();SetForegroundWindow(Handle);input.Focus();
         if(GetForegroundWindow()==Handle)activating=false;
         foregroundWatch.Start();
     }

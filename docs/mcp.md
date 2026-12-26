@@ -1,4 +1,4 @@
-# MCP連携（v2.13.8）
+# MCP連携（v2.13.9）
 
 `desktop_snapshot` は許可項目 `desktop snapshot` を有効にした場合に限り、常駐 Launcher からデスクトップ GUID と順序、現在位置と直前の GUID を取得します。MCP にデスクトップの変更操作は公開しません。
 

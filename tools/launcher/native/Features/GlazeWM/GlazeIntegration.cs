@@ -71,6 +71,7 @@ sealed class GlazeIntegration : IDisposable
     readonly SemaphoreSlim gate = new(1);
     readonly GlazeLayouts layouts = new();
     Process? helper;
+    bool helperFollowsCursor;
     readonly Launcher owner;
     bool disposed, activeConfigRunning, syncConfigured, reloadPending;
     volatile bool shortcutsReady;
@@ -189,10 +190,10 @@ sealed class GlazeIntegration : IDisposable
         AtomicFile.Write(UserConfig, yaml);
     }
 
-    void WriteConfig(GlazeProfile.Options options, GlazeProfile.Workspace[]? workspaces)
+    void WriteConfig(GlazeProfile.Options options, GlazeProfile.Workspace[]? workspaces, bool useHelper = true)
     {
         string source = ReadProfile();
-        string yaml = GlazeProfile.Render(source, options, workspaces);
+        string yaml = GlazeProfile.Render(source, options, workspaces, useHelper);
         if (!File.Exists(ActiveConfig) || File.ReadAllText(ActiveConfig) != yaml)
             AtomicFile.Write(ActiveConfig, yaml);
         bindings = new GlazeProfile.Editor(source).Bindings;
@@ -328,12 +329,15 @@ sealed class GlazeIntegration : IDisposable
 
     void StartHelper()
     {
-        if (Running) return;
-        helper?.Dispose();
+        bool follow = activeConfigRunning && Options.FocusFollowsCursor;
+        if (Running && follow == helperFollowsCursor) return;
+        StopHelper();
         var start = new ProcessStartInfo(HelperPath) { UseShellExecute = false, CreateNoWindow = true };
         start.ArgumentList.Add("--parent");
         start.ArgumentList.Add(Environment.ProcessId.ToString());
+        if (follow) start.ArgumentList.Add("--focus-follows-cursor");
         helper = Process.Start(start) ?? throw new IOException("GlazeWM 補助ツールを起動できません。");
+        helperFollowsCursor = follow;
     }
 
     static Task<Dictionary<nint, Guid>> NativeIds(GlazeSnapshot snapshot) =>
@@ -583,6 +587,7 @@ sealed class GlazeIntegration : IDisposable
             {
                 Disconnect(); timer.Interval = 350;
                 shortcutsReady = syncReady = false; activeConfigRunning = false; latest = null;
+                if (helperFollowsCursor) StopHelper();
                 Status = "GlazeWM は停止中です。"; nextConnect = DateTime.UtcNow.AddSeconds(2); return;
             }
             var client = await Client();
@@ -635,6 +640,7 @@ sealed class GlazeIntegration : IDisposable
                 if (!snapshot.Workspaces.Any(w => mapping.ContainsKey(w.Name)))
                 {
                     syncReady = false; activeConfigRunning = false; syncConfigured = false;
+                    if (helperFollowsCursor) StartHelper();
                     mapping.Clear(); ResetObservation();
                     Status = "別の GlazeWM 設定が起動中です。専用設定から適用してください。"; return;
                 }
@@ -877,10 +883,16 @@ sealed class GlazeIntegration : IDisposable
                     var snapshot = await client.Snapshot();
                     layouts.Capture(snapshot.Displayed, mapping, await NativeIds(snapshot), automatic: true);
                 }
-                WriteConfig(Options, null);
+                WriteConfig(Options, null, useHelper: false);
                 await ExitGlaze(client);
                 Disconnect(); timer.Interval = 350;
                 StartGlaze(FindGlaze());
+            }
+            else if (activeConfigRunning && Options.FocusFollowsCursor && GlazeRunning())
+            {
+                var client = await Client();
+                WriteConfig(Options, null, useHelper: false);
+                await client.Command("wm-reload-config");
             }
             Disconnect(); timer.Interval = 350;
             File.Delete(EnabledPath);

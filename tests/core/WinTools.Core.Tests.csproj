@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>WinTools.Core.Tests</AssemblyName>
-    <Version>2.13.8</Version>
+    <Version>2.13.9</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../tools/core/WinTools.Core.csproj" />

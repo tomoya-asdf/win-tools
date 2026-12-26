@@ -88,7 +88,7 @@ static class GlazeSettings
 
         Heading("ウィンドウの外観・操作");
         var titles = Check("管理中のウィンドウの標準タイトルバーを非表示にする（アプリ独自のバーは対象外）", options.HideTitleBars);
-        var follows = Check("マウス位置にフォーカスを追従する", options.FocusFollowsCursor);
+        var follows = Check("マウス位置にフォーカスを追従する（画面端や窓の間の余白を除く）", options.FocusFollowsCursor);
         var border = Check("フォーカス中のウィンドウにカラー枠を表示する", options.FocusBorder);
         var inner = Number("ウィンドウ間隔 (px)", options.InnerGap);
         var outer = Number("画面端の余白 (px)", options.OuterGap);
