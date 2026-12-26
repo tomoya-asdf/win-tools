@@ -59,10 +59,9 @@ unsafe extern "system" fn check_cursor(_: HWND, _: u32, _: usize, _: u32) {
     let cancel = GESTURE.with_borrow_mut(|slot| {
         let Some(g) = slot else { return false };
         let active = GetForegroundWindow() == g.target;
-        let button = MOUSE_BUTTON.load(Ordering::Relaxed);
-        if !ONLINE.load(Ordering::Acquire) || IsWindow(g.target) == 0 || (g.focused && !active)
-            || !key_down(button as i32) {
-            if !key_down(button as i32) { MOUSE_BUTTON.store(0, Ordering::Release); }
+        // フックで押下を消費すると GetAsyncKeyState が未押下を返すことがある。
+        // ドラッグの終了は mouse_hook のボタン解放通知で判定する。
+        if !ONLINE.load(Ordering::Acquire) || IsWindow(g.target) == 0 || (g.focused && !active) {
             return true;
         }
         g.focused |= active;
@@ -132,8 +131,12 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
                 }
                 return 1;
             }
-            if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN)
-                && key_down(0x12) && !key_down(0x11) && !key_down(0x10)
+            let pressed = matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN);
+            // 入力デスクトップの切り替えなどで解放を取りこぼした場合は、同じボタンの再押下で解除する。
+            if pressed && MOUSE_BUTTON.compare_exchange(button, 0, Ordering::SeqCst, Ordering::Relaxed).is_ok() {
+                end_gesture(true);
+            }
+            if pressed && key_down(0x12) && !key_down(0x11) && !key_down(0x10)
                 && MOUSE_BUTTON.load(Ordering::Relaxed) == 0
             {
                 let hwnd = GetAncestor(WindowFromPoint(hook.pt), GA_ROOT) as usize;
@@ -154,6 +157,59 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
         }
     }
     CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn consumed_button_presses_survive_cursor_timer_until_matching_release() {
+        let (events, incoming) = mpsc::channel();
+        assert!(SHARED.set(Shared {
+            windows: Mutex::default(),
+            events,
+            can_restore: AtomicBool::new(false),
+        }).is_ok());
+        ONLINE.store(true, Ordering::Release);
+
+        // デスクトップに入力を送らず、フックだけが押下を認識している状態を再現する。
+        for (button, release) in [(1, WM_LBUTTONUP), (2, WM_RBUTTONUP)] {
+            MOUSE_BUTTON.store(button, Ordering::SeqCst);
+            unsafe {
+                let cursor = GetCursor();
+                GESTURE.with(|cell| cell.replace(Some(Gesture {
+                    target: GetDesktopWindow(),
+                    focused: false,
+                    cursor,
+                    old: cursor,
+                    timer: 0,
+                    motion: Arc::default(),
+                })));
+
+                check_cursor(std::ptr::null_mut(), WM_TIMER, 0, 0);
+                assert!(GESTURE.with_borrow(Option::is_some));
+
+                let mut input: MSLLHOOKSTRUCT = std::mem::zeroed();
+                input.pt.x = 100;
+                input.pt.y = -50;
+                let data = &input as *const MSLLHOOKSTRUCT as LPARAM;
+                mouse_hook(0, WM_MOUSEMOVE as WPARAM, data);
+                let Ok(Event::Motion(motion)) = incoming.try_recv() else {
+                    panic!("ドラッグ中のマウス移動を受信できませんでした");
+                };
+                assert_eq!(motion.take(), (100, -50));
+
+                input.pt.x = 120;
+                let data = &input as *const MSLLHOOKSTRUCT as LPARAM;
+                assert_eq!(mouse_hook(0, release as WPARAM, data), 1);
+                assert!(matches!(incoming.try_recv(), Ok(Event::End((120, -50)))));
+                assert!(GESTURE.with_borrow(Option::is_none));
+                assert_eq!(MOUSE_BUTTON.load(Ordering::Relaxed), 0);
+            }
+        }
+        ONLINE.store(false, Ordering::Release);
+    }
 }
 
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {

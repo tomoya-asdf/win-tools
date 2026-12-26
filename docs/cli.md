@@ -1,4 +1,4 @@
-# 共通CLI（v2.13.7）
+# 共通CLI（v2.13.8）
 
 常駐 Launcher の起動後に `wintools-cli desktop snapshot --json` で一覧と現在位置を確認できます。`desktop switch 2` は 2 番目へ移動し、`desktop recent` は直前のデスクトップに戻ります。[操作一覧と引数](desktop-host.md)を参照してください。
 
