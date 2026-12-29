@@ -47,6 +47,8 @@ sealed class GlazeHelp : Form
         list.Columns.Add("操作");
         list.ClientSizeChanged += (_, _) =>
         {
+            // Removing the native columns during disposal can change the scrollbar width.
+            if (Disposing || list.Disposing || list.Columns.Count < 3) return;
             int width = Math.Max(1, list.ClientSize.Width - 4);
             list.Columns[0].Width = width / 5;
             list.Columns[1].Width = width * 3 / 10;

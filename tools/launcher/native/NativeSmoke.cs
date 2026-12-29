@@ -158,6 +158,16 @@ static class NativeSmoke
                 !help.Navigate(Keys.Control | Keys.F) || help.Index == 0 ||
                 !help.Navigate(Keys.Shift | Keys.G) || help.Index != helpList.Items.Count - 1 ||
                 !help.Navigate(Keys.G) || !help.Navigate(Keys.G) || help.Index != 0) return Fail();
+            var search = help.Controls[0].Controls.OfType<TextBox>().Single();
+            int total = helpList.Items.Count;
+            search.Text = "no matching command";
+            if (helpList.Items.Count != 0 || !help.Navigate(Keys.Control | Keys.B)) return Fail();
+            search.Clear();
+            if (helpList.Items.Count != total) return Fail();
+            // Exercise scrollbar changes while the native list columns are being destroyed.
+            help.Size = new Size(1024, 682);
+            help.PerformLayout();
+            help.Dispose();
             if (catalog.Local.Count == 0 || catalog.Local.Any(entry => entry.Id.StartsWith("app:"))) return Fail();
             Console.Error.WriteLine("Testing palette placement.");
             using var largeFont = new Font(palette.Font.FontFamily, 18);
