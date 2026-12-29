@@ -138,6 +138,7 @@ static class NativeSmoke
             if (snapshot.Monitors.Length == 0 || snapshot.Workspaces.Any(w => !Guid.TryParse(w.Container.Id, out _))) return Fail();
             Console.Error.WriteLine($"GlazeWM read-only IPC passed ({snapshot.Monitors.Length} monitor(s)).");
         }
+        Console.Error.WriteLine("Testing launcher windows and mouse settings.");
         using (var owner = new Launcher())
         using (var catalog = new LaunchEntries(owner))
         using (var appLauncher = new AppLauncher(owner, catalog))
@@ -147,6 +148,7 @@ static class NativeSmoke
             _ = palette.Handle;
             if (!MouseSmoke() || new Form[] { appLauncher, palette }.Any(f => f.TopMost != owner.TopMost ||
                 f.ShowInTaskbar != owner.ShowInTaskbar || f.Opacity != owner.Opacity)) return Fail();
+            Console.Error.WriteLine("Testing GlazeWM-Helper navigation.");
             using var help = new GlazeHelp(owner, [], "left");
             _ = help.Handle;
             var helpList = help.Controls[0].Controls.OfType<ListView>().Single();
@@ -157,6 +159,7 @@ static class NativeSmoke
                 !help.Navigate(Keys.Shift | Keys.G) || help.Index != helpList.Items.Count - 1 ||
                 !help.Navigate(Keys.G) || !help.Navigate(Keys.G) || help.Index != 0) return Fail();
             if (catalog.Local.Count == 0 || catalog.Local.Any(entry => entry.Id.StartsWith("app:"))) return Fail();
+            Console.Error.WriteLine("Testing palette placement.");
             using var largeFont = new Font(palette.Font.FontFamily, 18);
             palette.Font = largeFont;
             var paletteLayout = palette.Controls.OfType<TableLayoutPanel>().Single();
@@ -176,6 +179,7 @@ static class NativeSmoke
                 }
             }
         }
+        Console.Error.WriteLine("Testing catalog and desktop compatibility.");
         if (ToolIcons.Default(new("OCR", "Ocr", "Ocr")) != "image" || ToolIcons.TargetDefault("cmd: dir") != "terminal") return Fail();
         var oldTool = System.Text.Json.JsonSerializer.Deserialize<Tool>("{\"Name\":\"Legacy\",\"Kind\":\"CustomTool\",\"Path\":\"https://example.invalid/\"}");
         if (oldTool is not { IconId: null } || System.Text.Json.JsonSerializer.Deserialize<Tool>(
@@ -302,6 +306,7 @@ static class NativeSmoke
         Exception? failure=null;
         try{
             if (!CompatibilityCache(root)) return Fail();
+            Console.Error.WriteLine("Testing tab layout.");
             if (!Launcher.TabLayoutSmoke(Path.Combine(root,"tool-tabs.json"))) return Fail();
             var layoutStore = Path.Combine(root, "glaze-layouts.json");
             var glazeLayouts = new GlazeLayouts(layoutStore);
@@ -341,8 +346,10 @@ static class NativeSmoke
                 try { FolderComparison.Compare(left, right, new(false, false, 0, false, false), cancelled.Token); return Fail(); }
                 catch (OperationCanceledException) { }
             }
+            Console.Error.WriteLine("Testing temporary copies and inventory.");
             if (!TemporaryCopies(root, left, src)) return Fail();
             if (!NativeInventory.Smoke(root)) return Fail();
+            Console.Error.WriteLine("Testing update rollback.");
             if (!UpdateRollback(root)) return Fail();
             return true;
         }

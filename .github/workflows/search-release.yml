@@ -92,9 +92,14 @@ jobs:
         run: |
           $smokeLog = Join-Path $env:RUNNER_TEMP 'launcher-self-test.log'
           if (Test-Path -LiteralPath $smokeLog) { Remove-Item -LiteralPath $smokeLog -Force }
-          $smoke = Start-Process -FilePath "$env:RUNNER_TEMP/dist/WinTools.Launcher.exe" -ArgumentList @('--self-test', '--log', ('"{0}"' -f $smokeLog)) -PassThru -Wait
+          $smoke = Start-Process -FilePath "$env:RUNNER_TEMP/dist/WinTools.Launcher.exe" -ArgumentList @('--self-test', '--log', ('"{0}"' -f $smokeLog)) -WindowStyle Hidden -PassThru
+          $finished = $smoke.WaitForExit(90000)
           if (Test-Path -LiteralPath $smokeLog) { Get-Content -LiteralPath $smokeLog -Encoding utf8 }
           else { Write-Warning 'Launcher self-test did not produce a diagnostic log.' }
+          if (!$finished) {
+            $smoke.Kill($true)
+            throw 'Launcher self-test timed out after 90 seconds.'
+          }
           if ($smoke.ExitCode -ne 0) { throw "Launcher catalog smoke test failed: $($smoke.ExitCode)" }
       - name: CLI and MCP smoke test
         shell: pwsh

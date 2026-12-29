@@ -22,6 +22,9 @@ static class Program
             try { return DesktopHelper.Run(args[1..]); }
             catch (Exception) { return 4; } // Never enter the resident launcher or show a dialog.
         }
+        // CI has no operator to dismiss the default WinForms exception dialog.
+        if (args.FirstOrDefault() == "--self-test")
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         ApplicationConfiguration.Initialize();
         try
         {
