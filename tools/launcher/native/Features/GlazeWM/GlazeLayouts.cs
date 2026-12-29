@@ -45,6 +45,8 @@ sealed class GlazeLayouts
         var next = new Dictionary<string, SavedLayout>(saved);
         foreach (var workspace in workspaces)
         {
+            // A tile becomes temporarily floating while GlazeWM processes a drag.
+            if (automatic && workspace.Windows.Any(w => w.ActiveDrag != null)) continue;
             var monitor = workspace.Monitor;
             if (monitor.Width <= 0 || monitor.Height <= 0) continue;
             var windows = workspace.Windows.Where(w => w.Width > 0 && w.Height > 0 && w.State != null &&

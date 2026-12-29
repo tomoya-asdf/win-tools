@@ -9,11 +9,14 @@ sealed class WindowDrag(bool move, bool resize, bool close) : IDisposable
     const int MouseMove = 0x200, LeftDown = 0x201, RightDown = 0x204, MiddleDown = 0x207, MiddleUp = 0x208;
     const uint NoSize = 1, NoZOrder = 4, NoActivate = 0x10, AsyncWindowPos = 0x4000;
     const int ThickFrame = 0x40000, Child = 0x40000000;
+    const uint MoveSizeStart = 0x000A, MoveSizeEnd = 0x000B;
     readonly System.Windows.Forms.Timer timer = new() { Interval = 10 };
+    readonly DragCursor pointer = new();
     int release;
-    nint target, cursor, previous;
+    nint target;
     Point start, latest, axes;
-    Rectangle original;
+    Rectangle original, requested;
+    long finishDeadline;
     bool pending, moved;
     internal bool Enabled => move || resize || close;
 
@@ -31,9 +34,7 @@ sealed class WindowDrag(bool move, bool resize, bool close) : IDisposable
     [DllImport("user32.dll")] static extern bool IsIconic(nint hwnd);
     [DllImport("user32.dll")] static extern bool GetWindowRect(nint hwnd, out Rect rect);
     [DllImport("user32.dll")] static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
-    [DllImport("user32.dll")] static extern nint LoadCursorW(nint instance, nint id);
-    [DllImport("user32.dll")] static extern nint GetCursor();
-    [DllImport("user32.dll")] static extern nint SetCursor(nint value);
+    [DllImport("user32.dll")] static extern void NotifyWinEvent(uint type, nint hwnd, int objectId, int childId);
 
     internal static Point Axes(Rectangle r, Point p)
     {
@@ -66,25 +67,29 @@ sealed class WindowDrag(bool move, bool resize, bool close) : IDisposable
 
     internal bool Handle(int message, nint data, bool altOnly)
     {
-        if (message != release && message is not (LeftDown or RightDown or MiddleDown) && !(message == MouseMove && target != 0)) return false;
+        if (message != release && message is not (LeftDown or RightDown or MiddleDown) &&
+            !(message == MouseMove && target != 0 && release != 0)) return false;
         // Accept forwarded input (Mouse Without Borders), except lower integrity injection.
         if (!Accepts(message, Marshal.ReadInt32(data, 12))) return false;
         var point = new Point(Marshal.ReadInt32(data), Marshal.ReadInt32(data, 4));
         if (message == release)
         {
-            if (target != 0 && Available(target)) Apply(point);
-            Stop();
             release = 0;
+            pointer.Hide();
+            if (target != 0 && Available(target)) Apply(point);
+            // SWP_ASYNCWINDOWPOS posts to the owning thread. Let the last frame
+            // reach that window before the WM reads its final dimensions.
+            if (target != 0 && moved) finishDeadline = Environment.TickCount64 + 100;
+            else Stop();
             return true;
         }
         if (message == MouseMove)
         {
-            latest = point;
-            pending = true;
+            if (point != latest) { latest = point; pending = true; }
             return false;
         }
         // Recover from a lost button-up on an input desktop switch.
-        if (release == message + 1) { Stop(); release = 0; }
+        if (finishDeadline != 0 || release == message + 1) { Stop(); release = 0; }
         if (release != 0 || !altOnly) return false;
         var hwnd = GetAncestor(WindowFromPoint(point), 2);
         if (hwnd == 0 || hwnd == GetDesktopWindow() || hwnd == GetShellWindow() || !IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd) || IsIconic(hwnd)) return false;
@@ -99,18 +104,20 @@ sealed class WindowDrag(bool move, bool resize, bool close) : IDisposable
             release = MiddleUp;
             return true;
         }
-        if (IsZoomed(hwnd)) return false;
+        return Begin(hwnd, point, message == RightDown);
+    }
+
+    internal bool Begin(nint hwnd, Point point, bool resizing)
+    {
+        if (target != 0 || IsZoomed(hwnd)) return false;
         if (!GetWindowRect(hwnd, out var r)) return false;
         original = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
         if (!original.Contains(point)) return false;
-        start = point;
-        axes = message == LeftDown ? Point.Empty : Axes(original, point);
+        start = latest = point;
+        axes = resizing ? Axes(original, point) : Point.Empty;
         target = hwnd;
-        release = message + 1;
+        release = (resizing ? RightDown : LeftDown) + 1;
         moved = pending = false;
-        cursor = LoadCursorW(0, axes.IsEmpty ? 32646 : axes.X == 0 ? 32645 : axes.Y == 0 ? 32644 :
-            axes.X == axes.Y ? 32642 : 32643);
-        if (cursor != 0) previous = SetCursor(cursor);
         timer.Tick += Tick;
         timer.Start();
         return true;
@@ -119,7 +126,13 @@ sealed class WindowDrag(bool move, bool resize, bool close) : IDisposable
     void Tick(object? sender, EventArgs e)
     {
         if (!Available(target)) { Stop(); return; }
-        if (cursor != 0 && GetCursor() != cursor) SetCursor(cursor);
+        if (finishDeadline != 0)
+        {
+            if (Environment.TickCount64 >= finishDeadline || !GetWindowRect(target, out var r) ||
+                Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom) == requested) Stop();
+            return;
+        }
+        pointer.Show(latest, axes);
         if (pending) { pending = false; Apply(latest); }
     }
 
@@ -127,8 +140,16 @@ sealed class WindowDrag(bool move, bool resize, bool close) : IDisposable
     {
         int dx = point.X - start.X, dy = point.Y - start.Y;
         if (!moved && Math.Abs(dx) < 4 && Math.Abs(dy) < 4) return;
-        moved = true;
         var b = Bounds(original, axes, dx, dy);
+        if (b == (moved ? requested : original)) return;
+        if (!moved)
+        {
+            // SetWindowPos alone doesn't enter the system move/size loop.
+            // Announce the same gesture boundaries as a title bar or frame drag.
+            moved = true;
+            NotifyWinEvent(MoveSizeStart, target, 0, 0);
+        }
+        requested = b;
         if (!SetWindowPos(target, 0, b.X, b.Y, b.Width, b.Height,
             NoZOrder | NoActivate | AsyncWindowPos | (axes.IsEmpty ? NoSize : 0))) Stop();
     }
@@ -137,12 +158,16 @@ sealed class WindowDrag(bool move, bool resize, bool close) : IDisposable
     internal bool Stop()
     {
         if (target == 0) return false;
+        bool dragging = release != 0;
+        var hwnd = target;
         target = 0;
+        finishDeadline = 0;
         timer.Stop();
         timer.Tick -= Tick;
-        if (cursor != 0 && GetCursor() == cursor) SetCursor(previous);
-        return true;
+        pointer.Hide();
+        if (moved) NotifyWinEvent(MoveSizeEnd, hwnd, 0, 0);
+        return dragging;
     }
 
-    public void Dispose() { Stop(); timer.Dispose(); }
+    public void Dispose() { Stop(); pointer.Dispose(); timer.Dispose(); }
 }

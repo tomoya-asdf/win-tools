@@ -76,6 +76,11 @@ static class NativeSmoke
             !resize.Accepts(0x204, 1) || resize.Accepts(0x201, 0) || resize.Accepts(0x204, 3) ||
             !close.Accepts(0x207, 0) || close.Accepts(0x207, 1) || close.Accepts(0x201, 0)) return Fail();
         var r = new Rectangle(-800, 100, 600, 400);
+        if (DragCursor.Resource(Point.Empty) != 32646 ||
+            DragCursor.Resource(WindowDrag.Axes(r, new(-790, 300))) != 32644 ||
+            DragCursor.Resource(WindowDrag.Axes(r, new(-500, 110))) != 32645 ||
+            DragCursor.Resource(WindowDrag.Axes(r, new(-780, 120))) != 32642 ||
+            DragCursor.Resource(WindowDrag.Axes(r, new(-210, 110))) != 32643) return Fail();
         if (WindowDrag.Bounds(r, Point.Empty, -100, 40) != new Rectangle(-900, 140, 600, 400) ||
             WindowDrag.Bounds(r, WindowDrag.Axes(r, new(-790, 300)), 590, 120) != new Rectangle(-300, 100, 100, 400) ||
             WindowDrag.Bounds(r, WindowDrag.Axes(r, new(-500, 110)), 290, 490) != new Rectangle(-800, 420, 600, 80) ||
@@ -327,6 +332,12 @@ static class NativeSmoke
             var noSync = new Dictionary<string, GlazeProfile.Workspace>();
             var ids = new Dictionary<nint, Guid>();
             glazeLayouts.Capture([glazeWorkspace], noSync, ids, automatic: false, style: "left");
+            var duringDrag = new GlazeWorkspace(monitor, new GlazeContainer { Name = "1", Children = [
+                new GlazeContainer { Type = "window", Id = "1", State = new("floating"), Width = 700, Height = 500,
+                    ActiveDrag = System.Text.Json.JsonSerializer.SerializeToElement(new { isFromFloating = false }) }
+            ] });
+            glazeLayouts.Capture([duringDrag], noSync, ids, automatic: true);
+            if (glazeLayouts.Find(glazeWorkspace, noSync)?.Windows.Single().State != "tiling") return Fail();
             glazeLayouts.Capture([glazeWorkspace], noSync, ids, automatic: true);
             if (new GlazeLayouts(layoutStore).Find(glazeWorkspace, noSync)?.Style != "left") return Fail();
             glazeLayouts.Capture([glazeWorkspace], noSync, ids, automatic: false, style: "horizontal");

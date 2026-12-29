@@ -24,6 +24,8 @@ Explorer の VirtualDesktops キー変更を再読込の契機にし、値のバ
 2. Launcher を 1 つ起動して `./bin/wintools-cli.exe desktop snapshot --json` を実行します。対応環境で 仮想デスクトップを 2 つ以上を用意し、Win+Ctrl+矢印、タスクビュー、GlazeWM、CLI の順に切り替え、空デスクトップ、並べ替え、連打、直前への復帰を確認します。
 3. タスクマネージャーでコマンドラインを表示し、--desktop-host の PID がウォームアップ後の 30 回の切り替えで変わらないことを確認します。アイドル時にワーカーを終了し、次の読取で復旧することを確認します。Explorer と GlazeWM の再起動、購読切断も確認します。変更中に失敗した場合は Win+Tab で確認し、二重実行されていないことを確認します。
 4. GlazeWM-Helper の稼働中と停止中に Alt+左の移動、Alt+右の四隅・各辺でのサイズ変更、Alt+中の終了要求をテスト用の窓で試します。3つの設定を個別にオフにして再起動し、オフの操作だけ元の入力が届くことを確認します。Esc、別窓上の解放、負座標、100% と 150% 混在も確認します。
+   - ボタンを押している間、テキスト欄やリンクの上でも移動・サイズ変更の向きに合う矢印を維持し、解放と Esc で通常のカーソルに戻ることを確認します。
+   - タイル窓を2枚以上並べ、Alt+左で並べ替え、Alt+右で分割比を変更します。操作後に `glazewm query windows` で対象の `state.type` が `tiling`、`activeDrag` が空であることを確認します。元からフロートの窓では `floating` を維持することも確認します。
 5. v2.13.6 と同じレイアウト・画面構成で各 30 回比較します。入力から COM 呼び出し、同期完了までをデバッガーの時刻付きトレースポイント（HandleShortcut、DesktopHelper.Switch、Synchronize 終端）で記録します。マウス追従は高速度撮影でカーソルと窓枠のずれと解放位置を確認します。60/144 Hz 別にフレーム間隔、中央値、P95 を記録します。
 6. Windows Performance Recorder でアイドル 60 秒と操作 60 秒の CPU、メモリ、プロセス起動を記録します。IPC 回数は InvokeAsync、WebSocket 送信は GlazeClient.Exchange と Rust の Glaze::request にカウンターを置きます。プロセス起動、通信、Windows アニメーション、描画を別々に評価します。
 7. Mouse Without Borders で別 PC から Alt+左ドラッグで移動、Alt+右ドラッグでサイズ変更を行い、ボタンを離した後に窓が動かないことと、通常の左右クリックがアプリに届くことを確認します。
