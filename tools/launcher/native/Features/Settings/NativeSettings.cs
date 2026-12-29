@@ -94,10 +94,15 @@ static class NativeSettings
         owner.WorkspaceAvailabilityChanged += RefreshWorkspaceControls;
         p.Disposed += (_, _) => owner.WorkspaceAvailabilityChanged -= RefreshWorkspaceControls;
         p.Controls.Add(NativeUi.Heading("ウィンドウ"));
+        p.Controls.Add(NativeUi.Description("最前面・タスクバー・フォーカス時の設定は3画面共通です。コマンドパレットは常に中央に表示します。"));
         Number("WindowWidth","幅",1300,700,2400); Number("WindowHeight","高さ",800,460,1600);
         Choice("StartLocation","起動位置","Cursor",["Center","Cursor","Last"],["中央","マウス位置","前回位置"]);
         Bool("AlwaysOnTop","常に最前面",false); Bool("DragToMove","ドラッグで移動",true);
         Bool("CloseOnDeactivate","フォーカスを外すとトレイに隠す",false); Bool("ShowInTaskbar","タスクバーに表示",false);
+        p.Controls.Add(NativeUi.Description("Alt＋マウス操作は Win Tools の常駐中、他のアプリのウィンドウにも適用します。"));
+        Bool("AltLeftMove","Alt＋左ドラッグでウィンドウを移動",true);
+        Bool("AltRightResize","Alt＋右ドラッグでウィンドウのサイズを変更",true);
+        Bool("AltMiddleClose","Alt＋中クリックでウィンドウを閉じる",true);
         Bool("FollowVirtualDesktop", "仮想デスクトップ切替時に Win Tools を移動", true);
         string Serialize(){var data=fields.ToDictionary(x=>x.Key,x=>x.Value());data["SchemaVersion"]=1;return Palette.Serialize(data);}
         void Save(string text){if(File.Exists(Palette.UserPath))Palette.Parse(File.ReadAllText(Palette.UserPath));Atomic(Palette.UserPath,text);}

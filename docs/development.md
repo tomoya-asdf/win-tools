@@ -1,6 +1,6 @@
 # 開発・検証・リリース
 
-Windows x64 / .NET 10 SDK / Rust stable (MSVC) / Visual Studio C++ ビルドツールでリポジトリ直下の `Build-WinTools.bat` を実行します。`bin/` にランチャー・検索エンジン・分割エクスプローラ・ワークスペース・CLI・MCP Server・GlazeWM 補助ツールと設定を発行し、Rust テストとランチャーの `--self-test` を実行します。続けて PowerShell で検索テストを実行します。
+Windows x64 / .NET 10 SDK / Rust stable (MSVC) / Visual Studio C++ ビルドツールでリポジトリ直下の `Build-WinTools.bat` を実行します。`bin/` にランチャー・検索エンジン・分割エクスプローラ・ワークスペース・CLI・MCP Server・GlazeWM-Helperと設定を発行し、Rust テストとランチャーの `--self-test` を実行します。続けて PowerShell で検索テストを実行します。
 
 ## ソース構成
 
@@ -13,7 +13,8 @@ Windows x64 / .NET 10 SDK / Rust stable (MSVC) / Visual Studio C++ ビルドツ�
 - `tools/explorer/native/`: 分割エクスプローラの独立 EXE。Shell ビュー、配置保存、テーマの実装はランチャーと共有します。
 - `tools/cli/native/`, `tools/mcp/native/`: Coreを `ProjectReference` するコンソールEXE。ランチャーの全ソースをリンクしません。
 - `tools/logs/lib/`: NTFS USN Journal の読み取りライブラリ。
-- `tools/glazewm/`: GlazeWM 設定、Rust 補助ツール、IPC とマウス・キーボード操作。
+- `tools/glazewm/`: GlazeWM-Helper の設定、Rust 補助ツール、IPC とキーボード操作。
+- `tools/launcher/native/Application/WindowDrag.cs` で Win Tools の Alt+マウス操作を処理。
 - `tools/launcher/native/Features/GlazeWM/`: 専用設定画面、Windows デスクトップと GlazeWM の同期、配置保存・復元。
 - `tools/core/GlazeProfile.cs`: デスクトップ・モニター別の設定生成、同期の対応関係。
 

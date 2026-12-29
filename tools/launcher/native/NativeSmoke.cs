@@ -67,6 +67,23 @@ static class NativeSmoke
             WorkspaceStatusDrawing.MarkerColor("stopped") == Color.FromArgb(234, 179, 8) &&
             WorkspaceStatusDrawing.MarkerColor("unknown") == Color.Gray && WorkspaceStatusDrawing.MarkerColor("") == null) || Fail();
     }
+    static bool MouseSmoke()
+    {
+        using var move = new WindowDrag(true, false, false);
+        using var resize = new WindowDrag(false, true, false);
+        using var close = new WindowDrag(false, false, true);
+        if (!move.Accepts(0x201, 1) || move.Accepts(0x204, 0) || move.Accepts(0x207, 0) ||
+            !resize.Accepts(0x204, 1) || resize.Accepts(0x201, 0) || resize.Accepts(0x204, 3) ||
+            !close.Accepts(0x207, 0) || close.Accepts(0x207, 1) || close.Accepts(0x201, 0)) return Fail();
+        var r = new Rectangle(-800, 100, 600, 400);
+        if (WindowDrag.Bounds(r, Point.Empty, -100, 40) != new Rectangle(-900, 140, 600, 400) ||
+            WindowDrag.Bounds(r, WindowDrag.Axes(r, new(-790, 300)), 590, 120) != new Rectangle(-300, 100, 100, 400) ||
+            WindowDrag.Bounds(r, WindowDrag.Axes(r, new(-500, 110)), 290, 490) != new Rectangle(-800, 420, 600, 80) ||
+            WindowDrag.Bounds(r, WindowDrag.Axes(r, new(-780, 120)), 200, 70) != new Rectangle(-600, 170, 400, 330) ||
+            WindowDrag.Axes(r, new(-210, 110)) != new Point(1, -1)) return Fail();
+        return true;
+    }
+
     static bool GlazeSmoke()
     {
         GlazeProfile.Binding[] bindings = [
@@ -128,6 +145,17 @@ static class NativeSmoke
         {
             _ = appLauncher.Handle;
             _ = palette.Handle;
+            if (!MouseSmoke() || new Form[] { appLauncher, palette }.Any(f => f.TopMost != owner.TopMost ||
+                f.ShowInTaskbar != owner.ShowInTaskbar || f.Opacity != owner.Opacity)) return Fail();
+            using var help = new GlazeHelp(owner, [], "left");
+            _ = help.Handle;
+            var helpList = help.Controls[0].Controls.OfType<ListView>().Single();
+            _ = helpList.Handle;
+            if (help.ShowInTaskbar || help.FormBorderStyle != FormBorderStyle.None ||
+                !help.Navigate(Keys.J) || help.Index != 1 || !help.Navigate(Keys.K) || help.Index != 0 ||
+                !help.Navigate(Keys.Control | Keys.F) || help.Index == 0 ||
+                !help.Navigate(Keys.Shift | Keys.G) || help.Index != helpList.Items.Count - 1 ||
+                !help.Navigate(Keys.G) || !help.Navigate(Keys.G) || help.Index != 0) return Fail();
             if (catalog.Local.Count == 0 || catalog.Local.Any(entry => entry.Id.StartsWith("app:"))) return Fail();
             using var largeFont = new Font(palette.Font.FontFamily, 18);
             palette.Font = largeFont;
@@ -135,11 +163,11 @@ static class NativeSmoke
             var hint = paletteLayout.Controls.OfType<Label>().Single();
             foreach (var area in new[] { new Rectangle(-480, -800, 480, 800), new Rectangle(0, 0, 1920, 1080) })
             {
-                var cursor = new Point(area.Right - 1, area.Bottom - 1);
-                palette.PlaceAtCursor(cursor, area);
+                palette.PlaceCentered(area);
                 palette.PerformLayout();
                 paletteLayout.PerformLayout();
-                if (!area.Contains(palette.Bounds) || !palette.Bounds.Contains(cursor) ||
+                if (!area.Contains(palette.Bounds) || palette.Left != area.Left + (area.Width - palette.Width) / 2 ||
+                    palette.Top != area.Top + (area.Height - palette.Height) / 2 ||
                     paletteLayout.Controls.Cast<Control>().Any(c => c.Right > paletteLayout.ClientSize.Width - paletteLayout.Padding.Right) ||
                     hint.Height < hint.GetPreferredSize(new Size(hint.Width, 0)).Height)
                 {

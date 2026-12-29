@@ -10,11 +10,10 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
     const int Dispatch = 0x8001, Captured = 0x8002, RefreshHook = 0x8003;
     readonly Action reveal, openPalette, openApps;
     readonly Action<string> runTarget;
-    readonly Action dismissPalette;
+    readonly WindowDrag drag;
+    readonly HookProc mouseCallback;
     readonly Func<Keys, bool> isGlazeShortcut;
     readonly Action<Keys> runGlazeShortcut;
-    volatile bool paletteVisible;
-    internal bool PaletteVisible { set => paletteVisible = value; }
     readonly Dictionary<Id, Keys> registered = new();
     readonly Dictionary<Keys, string> targets = new();
     readonly HashSet<int> held = new(), suppressed = new();
@@ -25,6 +24,7 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
     Thread? hookThread;
     uint hookThreadId;
     bool hookInstalled, paused;
+    string? mouseError;
     int generation, captureGeneration;
     IntPtr captureWindow;
     Action<Keys>? capture;
@@ -59,10 +59,11 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
 
 
     internal LaunchHotkey(Action reveal, Action openPalette, Action openApps, Action<string> runTarget,
-        Action dismissPalette, Func<Keys, bool> isGlazeShortcut, Action<Keys> runGlazeShortcut)
+        Palette palette, Func<Keys, bool> isGlazeShortcut, Action<Keys> runGlazeShortcut)
     {
         this.reveal = reveal; this.openPalette = openPalette; this.openApps = openApps; this.runTarget = runTarget;
-        this.dismissPalette = dismissPalette;
+        drag = new WindowDrag(palette.Bool("AltLeftMove", true), palette.Bool("AltRightResize", true), palette.Bool("AltMiddleClose", true));
+        mouseCallback = OnMouse;
         this.isGlazeShortcut = isGlazeShortcut; this.runGlazeShortcut = runGlazeShortcut;
         callback = OnKey;
         CreateHandle(new CreateParams { Parent = new IntPtr(-3) });
@@ -76,7 +77,7 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
         int error = 0;
         hookThread = new Thread(() =>
         {
-            IntPtr handle = IntPtr.Zero;
+            IntPtr handle = IntPtr.Zero, mouse = IntPtr.Zero;
             try
             {
                 // Create the native message queue before reporting readiness.
@@ -84,6 +85,11 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
                 hookThreadId = GetCurrentThreadId();
                 handle = SetWindowsHookEx(13, callback, GetModuleHandle(null), 0); // WH_KEYBOARD_LL
                 if (handle == IntPtr.Zero) error = Marshal.GetLastWin32Error();
+                else if (drag.Enabled)
+                {
+                    mouse = SetWindowsHookEx(14, mouseCallback, GetModuleHandle(null), 0); // WH_MOUSE_LL
+                    if (mouse == IntPtr.Zero) error = Marshal.GetLastWin32Error();
+                }
                 lock (gate) hookInstalled = handle != IntPtr.Zero;
             }
             catch (Exception e) { System.Diagnostics.Trace.WriteLine(e.Message); error = -1; }
@@ -107,18 +113,21 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
             }
             finally
             {
+                if (mouse != 0) UnhookWindowsHookEx(mouse);
+                drag.Dispose();
                 UnhookWindowsHookEx(handle);
                 lock (gate) { hookInstalled = false; held.Clear(); suppressed.Clear(); }
             }
         }) { IsBackground = true, Name = "WinTools global hotkeys" };
         hookThread.Start();
         ready.Wait();
+        if (error != 0 && hookInstalled) mouseError = "マウス操作を開始できません。" + new Win32Exception(error).Message;
         lock (gate)
             if (!hookInstalled) throw new Win32Exception(error, "グローバルキーボードフックを開始できません。");
     }
     internal string? Restore(ShortcutSettings settings)
     {
-        try { EnsureHook(); SetBindings(settings); return null; }
+        try { EnsureHook(); SetBindings(settings); return mouseError; }
         catch (Exception e) { return e.Message; }
     }
     void SetBindings(ShortcutSettings settings)
@@ -174,6 +183,13 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
         (Down(0x10) ? Keys.Shift : Keys.None) |
         (Down(0x5B) || Down(0x5C) ? ShortcutSettings.WinModifier : Keys.None);
     static bool IsModifier(int vk) => vk is 0x10 or 0x11 or 0x12 or 0x5B or 0x5C or >= 0xA0 and <= 0xA5;
+    IntPtr OnMouse(int code, IntPtr wParam, IntPtr lParam)
+    {
+        int msg = (int)wParam;
+        if (code >= 0 && drag.Handle(msg, lParam, (msg is 0x201 or 0x204 or 0x207) && Modifiers() == Keys.Alt))
+            return 1;
+        return CallNextHookEx(0, code, wParam, lParam);
+    }
     IntPtr OnKey(int code, IntPtr wParam, IntPtr lParam)
     {
         if (code >= 0)
@@ -198,14 +214,14 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
                     }
                     else
                     {
+                        if (vk == (int)Keys.Escape && drag.Stop()) { suppressed.Add(vk); return 1; }
                         var chord = (Keys)vk | Modifiers() | ((flags & 0x20) != 0 ? Keys.Alt : Keys.None);
                         if (capture != null && !capturePending && GetForegroundWindow() == captureWindow)
                         {
                             if (PostMessage(dispatchWindow, Captured, (IntPtr)captureGeneration, (IntPtr)(int)chord))
                             { capturePending = true; suppressed.Add(vk); return (IntPtr)1; }
                         }
-                        else if (!paused && capture == null && (chord == Keys.Escape && paletteVisible ||
-                            registered.ContainsValue(chord) || targets.ContainsKey(chord) || isGlazeShortcut(chord)))
+                        else if (!paused && capture == null && (registered.ContainsValue(chord) || targets.ContainsKey(chord) || isGlazeShortcut(chord)))
                         {
                             if (PostMessage(dispatchWindow, Dispatch, (IntPtr)generation, (IntPtr)(int)chord))
                             { suppressed.Add(vk); return (IntPtr)1; }
@@ -233,8 +249,7 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
                 if (!paused && capture == null && message.WParam.ToInt32() == generation)
                 {
                     var chord = (Keys)message.LParam.ToInt32();
-                    if(chord == Keys.Escape && paletteVisible) action = dismissPalette;
-                    else foreach (var id in Globals)
+                    foreach (var id in Globals)
                         if (registered.TryGetValue(id, out var key) && key == chord)
                         {
                             action = id == Id.Launch ? reveal : id == Id.PaletteGlobal ? openPalette : openApps;

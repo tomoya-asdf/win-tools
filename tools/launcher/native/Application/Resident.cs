@@ -10,8 +10,6 @@ static class Resident
     internal const string MutexName = @"Global\WinTools.Launcher.5A953B4E";
     static readonly string PipeName = "WinTools.Launcher.5A953B4E." + Process.GetCurrentProcess().SessionId;
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
-    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
-    [DllImport("user32.dll")] static extern bool FlashWindow(IntPtr hwnd, bool invert);
 
     internal static int Run(bool background)
     {
@@ -76,13 +74,7 @@ static class Resident
         _ = form.Handle;
         using var dispatcher = new Control();
         _ = dispatcher.Handle; // Keep pipe dispatch independent of the launcher window.
-        void Reveal()
-        {
-            // Reuse the resident window and its child handles on the hotkey and IPC paths.
-            form.Reveal();
-            var active = form.OwnedForms.LastOrDefault(f => f.Visible) ?? form;
-            if (!SetForegroundWindow(active.Handle)) FlashWindow(active.Handle, true);
-        }
+        void Reveal() => form.Reveal();
         using var launchEntries = new LaunchEntries(form);
         using var commandPalette = new CommandPalette(form, launchEntries);
         using var appLauncher = new AppLauncher(form, launchEntries);
@@ -149,15 +141,13 @@ static class Resident
             try { await target.Run(); }
             catch (Exception e) { tray.ShowBalloonTip(5000, "Win Tools", e.Message, ToolTipIcon.Warning); }
         }
-        using var hotkey = new LaunchHotkey(Reveal, ShowPalette, ShowApps, RunTarget, commandPalette.Dismiss,
+        using var hotkey = new LaunchHotkey(Reveal, ShowPalette, ShowApps, RunTarget, form.Settings,
             glaze.IsShortcut, glaze.HandleShortcut);
-        void PopupVisibility()
+        foreach (var popup in new Form[] { commandPalette, appLauncher })
         {
-            hotkey.PaletteVisible = commandPalette.Visible;
-            glaze.PopupVisible = commandPalette.Visible || appLauncher.Visible;
+            popup.Activated += (_, _) => glaze.PopupVisible = true;
+            popup.Deactivate += (_, _) => glaze.PopupVisible = false;
         }
-        commandPalette.VisibleChanged += (_, _) => PopupVisibility();
-        appLauncher.VisibleChanged += (_, _) => PopupVisibility();
         form.GlobalHotkeys = hotkey;
         string? hotkeyError = null;
         try { form.Shortcuts = ShortcutSettings.Load(); }
@@ -167,13 +157,13 @@ static class Resident
         var launcherItem = menu.Items.Add("Win Tools を開く", null, (_, _) => Reveal());
         var paletteItem = menu.Items.Add("コマンドパレット", null, (_, _) => ShowPalette());
         var appsItem = menu.Items.Add("アプリランチャー", null, (_, _) => ShowApps());
-        var layoutItem = menu.Items.Add("GlazeWM", null, (_, _) => GlazeSettings.Show(form));
+        var layoutItem = menu.Items.Add("GlazeWM-Helper", null, (_, _) => GlazeSettings.Show(form));
         menu.Opening += (_, _) =>
         {
             layoutItem.Visible = glaze.Enabled;
-            layoutItem.Text = "GlazeWM  /  " + glaze.CurrentStyle;
+            layoutItem.Text = "GlazeWM-Helper  /  " + glaze.CurrentStyle;
         };
-        glaze.LayoutChanged += style => tray.ShowBalloonTip(1600, "GlazeWM", style, ToolTipIcon.Info);
+        glaze.LayoutChanged += style => tray.ShowBalloonTip(1600, "GlazeWM-Helper", style, ToolTipIcon.Info);
         void UpdateHotkeyLabels()
         {
             string Caption(string label, ShortcutSettings.Id id) => hotkey.IsRegistered(id) ? $"{label} ({form.Shortcuts.Text(id)})" : label;

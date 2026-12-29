@@ -1,10 +1,9 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 
 namespace WinTools;
 
 // Separate keyboard-first window; the existing launcher owns tool execution and history.
-sealed class CommandPalette : Form
+sealed class CommandPalette : LauncherWindow
 {
     static readonly Size DefaultPaletteSize=new(680,290);
     sealed record Entry(string Name,string Search,Func<Task> Run, LaunchEntry? Launch = null) { public override string ToString()=>Name; }
@@ -16,15 +15,9 @@ sealed class CommandPalette : Form
     readonly Label hint=NativeUi.Description("↑↓ 選択 / Enter 実行 / Esc 閉じる / cmd: 直接 / terminal: コンソール保持 / wt: 共通コマンド");
     List<Entry> entries=[];
     bool executing;
-    bool activating;
-    long activationDeadline;
-    readonly System.Windows.Forms.Timer foregroundWatch = new() { Interval = 40 };
-    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
-    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-    internal CommandPalette(Launcher owner, LaunchEntries catalog)
+    internal CommandPalette(Launcher owner, LaunchEntries catalog) : base(owner)
     {
-        this.owner=owner;this.catalog=catalog;Text="Win Tools | コマンドパレット";Icon=Program.AppIcon.Value;AutoScaleMode=AutoScaleMode.Dpi;
-        ShowInTaskbar=false;TopMost=true;FormBorderStyle=FormBorderStyle.None;ControlBox=false;StartPosition=FormStartPosition.Manual;
+        this.owner=owner;this.catalog=catalog;Text="Win Tools | コマンドパレット";AutoScaleMode=AutoScaleMode.Dpi;
         ClientSize=LogicalToDeviceUnits(DefaultPaletteSize);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=3};
         layout.ColumnStyles.Add(new(SizeType.Percent,100));
@@ -37,20 +30,8 @@ sealed class CommandPalette : Form
         layout.RowStyles.Add(new(SizeType.AutoSize));layout.RowStyles.Add(new(SizeType.Percent,100));layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.Controls.Add(input,0,0);layout.Controls.Add(matches,0,1);layout.Controls.Add(hint,0,2);Controls.Add(layout);
         input.TextChanged+=(_,_)=>Filter();matches.DoubleClick+=(_,_)=>_=Execute();
-        Deactivate+=(_,_)=>{if(!activating)Dismiss();};
-        FormClosing+=(_,e)=>{if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Dismiss();}};
-        foregroundWatch.Tick+=(_,_)=>
-        {
-            if(!Visible){foregroundWatch.Stop();return;}
-            if(GetForegroundWindow()==Handle){activating=false;return;}
-            if(activating && Environment.TickCount64 < activationDeadline)
-            {
-                Activate();SetForegroundWindow(Handle);input.Focus();
-                return;
-            }
-            Dismiss();
-        };
-        owner.StyleCommandPalette(this);
+        VisibleChanged += (_, _) => { if (!Visible) input.Clear(); };
+        owner.StylePopup(this);
         void Metrics() => matches.ItemHeight=Math.Max(matches.Font.Height+6,24*matches.DeviceDpi/96);
         matches.FontChanged+=(_,_)=>Metrics();
         matches.HandleCreated+=(_,_)=>Metrics();matches.DpiChangedAfterParent+=(_,_)=>Metrics();Metrics();
@@ -69,7 +50,7 @@ sealed class CommandPalette : Form
             e.DrawFocusRectangle();
         };
         catalog.LocalChanged+=Reload;catalog.AppsChanged+=Reload;
-        Disposed+=(_,_)=>{catalog.LocalChanged-=Reload;catalog.AppsChanged-=Reload;foregroundWatch.Dispose();renderer.Dispose();};
+        Disposed+=(_,_)=>{catalog.LocalChanged-=Reload;catalog.AppsChanged-=Reload;renderer.Dispose();};
         Reload();
     }
     void Reload()
@@ -83,40 +64,13 @@ sealed class CommandPalette : Form
                 if(matches.Items[i] is Entry { Launch: { } launch } && launch.Id==selected){matches.SelectedIndex=i;break;}
         }
     }
-    internal void Dismiss() { activating=false;foregroundWatch.Stop();Hide();input.Clear(); }
-    internal void PlaceAtCursor(Point cursor,Rectangle area)
-    {
-        // A hidden palette can still have the previous monitor's DPI.
-        Rectangle Target()
-        {
-            var size=LogicalToDeviceUnits(DefaultPaletteSize);
-            int width=Math.Min(size.Width,area.Width),height=Math.Min(size.Height,area.Height);
-            return new Rectangle(Math.Clamp(cursor.X-width/2,area.Left,area.Right-width),
-                Math.Clamp(cursor.Y-LogicalToDeviceUnits(24),area.Top,area.Bottom-height),width,height);
-        }
-        Bounds=Target();
-        // Moving the handle can synchronously apply WM_DPICHANGED's suggested bounds.
-        if(!area.Contains(Bounds) || !Bounds.Contains(cursor)) Bounds=Target();
-    }
+    internal void Dismiss() => Hide();
+    internal void PlaceCentered(Rectangle area) => Place(this, area, null, DefaultPaletteSize);
     internal void Reveal()
     {
-        if(executing||IsDisposed||!owner.CanOpenPalette)return;
-        if(Visible){Dismiss();return;}
-        if(input.Text.Length>0)input.Clear();
-        var cursor=Cursor.Position;
-        var area=Screen.FromPoint(cursor).WorkingArea;
-        // Keep the pointer over the popup so focus-follows-cursor does not
-        // immediately reactivate the previously focused tiling window.
-        PlaceAtCursor(cursor,area);
-        // Reused hidden forms can retain the previous virtual desktop. Move only our own window.
-        try { if(!WorkspaceDesktop.IsCurrent(Handle))WorkspaceDesktop.MoveOwnWindow(Handle,WorkspaceDesktop.Current()); }
-        catch(Exception e) when(e is InvalidOperationException or System.Runtime.InteropServices.COMException or InvalidCastException){Trace.WriteLine(e.Message);}
-        activating=true;activationDeadline=Environment.TickCount64+240;
-        Show();
-        PlaceAtCursor(cursor,area);
-        Activate();SetForegroundWindow(Handle);input.Focus();
-        if(GetForegroundWindow()==Handle)activating=false;
-        foregroundWatch.Start();
+        if (executing || IsDisposed || !owner.CanOpenPalette) return;
+        if (Visible && ActiveForm == this) { Dismiss(); return; }
+        Present(input, DefaultPaletteSize, center: true);
     }
     void Filter()
     {

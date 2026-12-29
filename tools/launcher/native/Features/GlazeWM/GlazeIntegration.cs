@@ -208,7 +208,7 @@ sealed class GlazeIntegration : IDisposable
         try
         {
             if (disposed) return;
-            if (!File.Exists(HelperPath)) throw new FileNotFoundException("GlazeWM 補助ツールを含む最新の配布 ZIP を展開してください。", HelperPath);
+            if (!File.Exists(HelperPath)) throw new FileNotFoundException("GlazeWM-Helperを含む最新の配布 ZIP を展開してください。", HelperPath);
             string executable = FindGlaze();
             bool synchronize = options.SyncDesktops && await VirtualDesktopControl.EnsureAsync() && VirtualDesktopControl.WritesAllowed;
             if (options.SyncDesktops && !synchronize && explicitApply)
@@ -336,7 +336,7 @@ sealed class GlazeIntegration : IDisposable
         start.ArgumentList.Add("--parent");
         start.ArgumentList.Add(Environment.ProcessId.ToString());
         if (follow) start.ArgumentList.Add("--focus-follows-cursor");
-        helper = Process.Start(start) ?? throw new IOException("GlazeWM 補助ツールを起動できません。");
+        helper = Process.Start(start) ?? throw new IOException("GlazeWM-Helperを起動できません。");
         helperFollowsCursor = follow;
     }
 
