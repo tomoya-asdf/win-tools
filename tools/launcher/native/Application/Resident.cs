@@ -186,6 +186,12 @@ static class Resident
         var check = menu.Items.Add("アプリの更新を確認", null, async (_, _) => { Reveal(); await updater.Check(true); });
         var exit = menu.Items.Add("終了", null, (_, _) => Exit());
         using var updateTimer = new System.Windows.Forms.Timer { Interval = 10000 };
+        using var syncTimer = new System.Windows.Forms.Timer { Interval = 20000 };
+        syncTimer.Tick += async (_, _) =>
+        {
+            syncTimer.Interval = (int)TimeSpan.FromMinutes(5).TotalMilliseconds;
+            await SettingsSync.Automatic(form, tray, stop.Token);
+        };
         using var expiryTimer = new System.Windows.Forms.Timer { Interval = 60 * 60 * 1000 };
         bool expiring = false;
         async void ExpireCopies()
@@ -227,6 +233,7 @@ static class Resident
         tray.Visible = true;
         glaze.Restore();
         updateTimer.Start();
+        syncTimer.Start();
         expiryTimer.Start();
         ExpireCopies();
         var server = Task.Run(() => Listen(dispatcher, Reveal, stop.Token));

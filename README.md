@@ -1,6 +1,6 @@
 # win-tools
 
-[v2.14.0 のデスクトップ共通 API・実機テスト](docs/desktop-host.md) ｜ [Alt+マウス操作](docs/launcher.md#altマウス操作)
+[GitHub で設定を同期する](docs/launcher.md#github-で設定を同期する) ｜ [デスクトップ共通 API・実機テスト](docs/desktop-host.md) ｜ [Alt+マウス操作](docs/launcher.md#altマウス操作)
 
 Windows 10/11 x64 向けツール集（v2.14.0）。Alt+W のツリー型アプリランチャー、アイコン付きコマンドパレット、ツール・ワークスペース別のグローバルショートカット、GlazeWM と Windows 仮想デスクトップの同期・モニター別配置保存、Awesome WM 操作の連携、独立プロセスの分割エクスプローラ、カスタムテーマ、Everything連携・正規表現検索・NTFS/USN差分更新、現在のデスクトップのワークスペース登録に対応しています。対応環境と制限は[作業ワークスペース](docs/virtual-desktop.md)・[検索](docs/search.md)を参照してください。
 

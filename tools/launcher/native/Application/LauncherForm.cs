@@ -33,6 +33,9 @@ sealed class Launcher : LauncherWindow
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal GlazeIntegration? Glaze { get; set; }
     internal Action? RefreshTemporaryCopies;
+    internal event Action? SyncedSettings;
+    internal Func<bool>? HasUnsavedSettings;
+    internal void RefreshSyncedSettings() => SyncedSettings?.Invoke();
     internal void RequestExit() => ExitRequested?.Invoke();
     internal void RequestRestart() => RestartRequested?.Invoke();
     protected override bool Busy => busy;

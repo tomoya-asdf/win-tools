@@ -34,6 +34,9 @@ static class NativeSettings
     {
         var p=Panel(page); var palette=new Palette(); var fields=new Dictionary<string,Func<object>>();
         var restore = new List<Action<Palette>>();
+        p.Controls.Add(NativeUi.Heading("設定の同期"));
+        p.Controls.Add(NativeUi.Description("GitHub アカウントで複数の PC の設定を共有できます。変更を保存してから同期してください。"));
+        Action(p,"GitHub 設定同期…",()=>SettingsSyncDialog.Show(owner));
         p.Controls.Add(NativeUi.Heading("Windows サインイン時の起動"));
         p.Controls.Add(NativeUi.Description("現在のユーザーで、画面を開かず通知領域に起動します。"));
         var startupStatus = NativeUi.Description("");
@@ -114,11 +117,16 @@ static class NativeSettings
                 "Win Tools", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
                 owner.RequestRestart();
         }
+        string initialSettings = Serialize();
+        owner.HasUnsavedSettings = () => Serialize() != initialSettings;
         void ResetPalette()
         {
             var saved = new Palette();
             foreach (var field in restore) field(saved);
+            initialSettings = Serialize();
         }
+        owner.SyncedSettings += ResetPalette;
+        p.Disposed += (_, _) => { owner.SyncedSettings -= ResetPalette; owner.HasUnsavedSettings = null; };
         p.Controls.Add(NativeUi.Description("外観・ウィンドウの変更は再起動後に反映します。"));
         var settingsActions=NativeUi.ActionRow(p);
         Action(settingsActions,"保存（次回起動時に反映）",()=>{Save(Serialize());RestartNotice();});
