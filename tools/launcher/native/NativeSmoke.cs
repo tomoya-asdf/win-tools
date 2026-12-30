@@ -129,16 +129,76 @@ static class NativeSmoke
             !resize.Accepts(0x204, 1) || resize.Accepts(0x201, 0) || resize.Accepts(0x204, 3) ||
             !close.Accepts(0x207, 0) || close.Accepts(0x207, 1) || close.Accepts(0x201, 0)) return Fail();
         var r = new Rectangle(-800, 100, 600, 400);
-        if (DragCursor.Resource(Point.Empty) != 32646 ||
-            DragCursor.Resource(WindowDrag.Axes(r, new(-790, 300))) != 32644 ||
-            DragCursor.Resource(WindowDrag.Axes(r, new(-500, 110))) != 32645 ||
-            DragCursor.Resource(WindowDrag.Axes(r, new(-780, 120))) != 32642 ||
-            DragCursor.Resource(WindowDrag.Axes(r, new(-210, 110))) != 32643) return Fail();
-        if (WindowDrag.Bounds(r, Point.Empty, -100, 40) != new Rectangle(-900, 140, 600, 400) ||
-            WindowDrag.Bounds(r, WindowDrag.Axes(r, new(-790, 300)), 590, 120) != new Rectangle(-300, 100, 100, 400) ||
-            WindowDrag.Bounds(r, WindowDrag.Axes(r, new(-500, 110)), 290, 490) != new Rectangle(-800, 420, 600, 80) ||
-            WindowDrag.Bounds(r, WindowDrag.Axes(r, new(-780, 120)), 200, 70) != new Rectangle(-600, 170, 400, 330) ||
-            WindowDrag.Axes(r, new(-210, 110)) != new Point(1, -1)) return Fail();
+        if (WindowDrag.Command(Point.Empty) != 0xF012 ||
+            WindowDrag.Command(WindowDrag.Axes(r, new(-790, 300))) != 0xF001 ||
+            WindowDrag.Command(WindowDrag.Axes(r, new(-500, 110))) != 0xF003 ||
+            WindowDrag.Command(WindowDrag.Axes(r, new(-780, 120))) != 0xF004 ||
+            WindowDrag.Command(WindowDrag.Axes(r, new(-210, 110))) != 0xF005 ||
+            WindowDrag.Command(WindowDrag.Axes(r, new(-210, 480))) != 0xF008 ||
+            WindowDrag.Packed(new(-1, -2)) != -65537) return Fail();
+        return true;
+    }
+
+    static bool GlazeActionsSmoke()
+    {
+        var defaults = ShortcutSettings.Defaults();
+        var profile = GlazeShortcuts.Prepare(File.ReadAllText(Path.Combine(Program.SupportDir, GlazeIntegration.ConfigName)), defaults);
+        var bindings = profile.Bindings;
+        var keys = bindings.Where(r => r.Mode == "").SelectMany(r => r.Keys).Select(GlazeShortcuts.TryParse).Where(k => k != Keys.None).ToArray();
+        var actions = GlazeShortcuts.Map(bindings, false, false);
+        if (keys.Distinct().Count() != keys.Length || actions.Count != 30 ||
+            actions[Keys.Alt | Keys.O].Single() != "wt-monitor-next" ||
+            actions[GlazeShortcuts.SharedPalette].Single() != "wt-layout-prev" ||
+            actions[Keys.Alt | Keys.Control | Keys.Enter].Single() != "wt-swap-master") return Fail();
+        var custom = GlazeShortcuts.Prepare("""
+            keybindings:
+              - commands: ['move --workspace-in-direction right']
+                bindings: ['alt+o']
+              - commands: ['close']
+                bindings: ['alt+shift+h']
+            """, defaults);
+        if (custom.Bindings[0].Keys.Single() != "alt+ctrl+o" ||
+            custom.Bindings.Single(b => b.Commands[0] == "wt-swap-next").Keys.Length != 0) return Fail();
+        custom.SetKeys(Array.FindIndex(custom.Bindings, b => b.Commands[0] == "wt-monitor-next"), []);
+        if (GlazeShortcuts.Prepare(custom.Save(), defaults).Bindings.Single(b => b.Commands[0] == "wt-monitor-next").Keys.Length != 0 ||
+            GlazeProfile.Render(custom.Save(), new(), null).Contains("win_tools:")) return Fail();
+        GlazeContainer Screen(string name, int x, int y, int width = 1920, int height = 1080, int dpi = 96) =>
+            new() { Type = "monitor", DevicePath = name, X = x, Y = y, Width = width, Height = height, Dpi = dpi,
+                Children = [new() { Name = name, Type = "workspace", IsDisplayed = true }] };
+        var a = Screen("a", 0, 0);
+        var b = Screen("b", -2560, -600, 2560, 1440, 144);
+        var c = Screen("c", 800, -1080);
+        var d = Screen("d", 1920, 250);
+        var e = Screen("e", -300, 1080);
+        foreach (var state in new[] { new GlazeWindowState("tiling"), new("floating", true), new("fullscreen"), new("fullscreen", false, true) })
+            if (!GlazeIntegration.CanMove(new() { State = state })) return Fail();
+        if (GlazeIntegration.CanMove(new() { State = new("minimized") }) ||
+            GlazeIntegration.CanMove(new() { State = new("tiling"), ActiveDrag = System.Text.Json.JsonSerializer.SerializeToElement(new { }) }) ||
+            !DesktopCompatibility.IsMutation("pin")) return Fail();
+        var single = new GlazeSnapshot([a]);
+        var screens = new GlazeSnapshot([e, a, c, b, d]);
+        var first = single.Displayed.Single();
+        GlazeWorkspace? Go(string direction) => GlazeIntegration.Destination(screens, first, direction);
+        if (GlazeIntegration.Destination(single, first, "next") != null || Go("left")?.Monitor != b ||
+            Go("up")?.Monitor != c || Go("right")?.Monitor != d || Go("down")?.Monitor != e ||
+            Go("next")?.Monitor != b || Go("prev")?.Monitor != e ||
+            GlazeIntegration.Destination(screens, Go("prev")!, "next")?.Monitor != a ||
+            GlazeIntegration.Destination(new([a,c]), first, "left") != null) return Fail();
+
+        string[] order = ["1","2","3","4","5","6","7"];
+        var tile = new GlazeTiling.Settings(2, 2, .65);
+        if (tile.Change("reset") != new GlazeTiling.Settings(2, 2, .5) ||
+            tile.Change("masters-less").Change("masters-less").Masters != 1) return Fail();
+        for (int i = 0; i < 70; i++) GlazeTiling.Swap(order, "1", "swap-next");
+        if (order[0] != "1" || !GlazeTiling.Swap(order, "1", "swap-prev") || order[^1] != "1" ||
+            !GlazeTiling.Swap(order, "1", "swap-master") || order[0] != "1") return Fail();
+        foreach (string style in new[] { "left", "right", "up", "down" })
+        {
+            var target = GlazeTiling.Layout(order, style, tile);
+            if (!target.Groups[target.Main].SequenceEqual(order[..2]) ||
+                !target.Groups.Select(g => g.Length).Order().SequenceEqual([2, 2, 3]) ||
+                (target.Axis == "horizontal") != (style is "left" or "right")) return Fail();
+        }
         return true;
     }
 
@@ -162,13 +222,12 @@ static class NativeSmoke
             { Id = "root", Type = "workspace", TilingDirection = axis, Children = nodes };
         var a = Tile("a"); var b = Tile("b"); var c = Tile("c");
         var stack = new GlazeContainer { Type = "split", TilingDirection = "vertical", Children = [b, c] };
-        if (GlazeTiling.Plan(Root("horizontal", a, b, c), "left") != new GlazeTiling.Step("root", "set-tiling-direction vertical") ||
-            GlazeTiling.Plan(Root("vertical", a, b, c), "left") != new GlazeTiling.Step("a", "move --direction left") ||
-            GlazeTiling.Plan(Root("horizontal", a, stack), "left") != null ||
-            GlazeTiling.Plan(Root("horizontal", a, Tile("new"), stack), "left") != new GlazeTiling.Step("new", "move --direction right") ||
-            GlazeTiling.Plan(Root("horizontal", a), "left") != null ||
-            GlazeTiling.Plan(Root("horizontal", a, b), "left") != null ||
-            GlazeTiling.Plan(Root("horizontal", stack, a), "right") != null ||
+        var tile = new GlazeTiling.Settings();
+        var left = GlazeTiling.Layout(["a", "b", "c"], "left", tile);
+        if (GlazeTiling.Plan(Root("horizontal", a, b, c), left) != new GlazeTiling.Step("b", "toggle-tiling-direction") ||
+            GlazeTiling.Plan(Root("vertical", a, b, c), left) != new GlazeTiling.Step("root", "set-tiling-direction horizontal") ||
+            GlazeTiling.Plan(Root("horizontal", a, stack), left) != null ||
+            GlazeTiling.Plan(Root("horizontal", stack, a), GlazeTiling.Layout(["a","b","c"], "right", tile)) != null ||
             GlazeTiling.Next("horizontal", 1) != "left" || GlazeTiling.Next("left", -1) != "floating") return Fail();
         if (!GlazeIntegration.NeedsFrameUpdate(0xC80000, true) || !GlazeIntegration.NeedsFrameUpdate(0x880000, false) ||
             GlazeIntegration.NeedsFrameUpdate(0xC80000, false) || GlazeIntegration.NeedsFrameUpdate(0x880000, true) ||
@@ -177,7 +236,7 @@ static class NativeSmoke
     }
     internal static bool Run(List<Tool> tools)
     {
-        if (!ShortcutSmoke() || !GlazeSmoke()) return Fail();
+        if (!ShortcutSmoke() || !GlazeSmoke() || !GlazeActionsSmoke()) return Fail();
         var savedWindow = new GlazeLayouts.SavedWindow("previous", "editor", "Editor", "notes", 0, 0, 800, 600, "tiling", false, false);
         var savedLayout = new GlazeLayouts.SavedLayout("desktop", "monitor", "desktop", "horizontal", 1920, 1080, DateTimeOffset.Now, [savedWindow]);
         var reopened = new GlazeContainer { Id = "new", ProcessName = "editor", ClassName = "Editor", Title = "notes" };
@@ -410,7 +469,10 @@ static class NativeSmoke
             ] });
             var noSync = new Dictionary<string, GlazeProfile.Workspace>();
             var ids = new Dictionary<nint, Guid>();
-            glazeLayouts.Capture([glazeWorkspace], noSync, ids, automatic: false, style: "left");
+            var counts = new GlazeTiling.Settings(2, 3, .63);
+            glazeLayouts.Capture([glazeWorkspace], noSync, ids, automatic: false, style: "left", tile: counts);
+            glazeLayouts.Flush();
+            if (new GlazeLayouts(layoutStore).Find(glazeWorkspace, noSync)?.Tile != counts) return Fail();
             var duringDrag = new GlazeWorkspace(monitor, new GlazeContainer { Name = "1", Children = [
                 new GlazeContainer { Type = "window", Id = "1", State = new("floating"), Width = 700, Height = 500,
                     ActiveDrag = System.Text.Json.JsonSerializer.SerializeToElement(new { isFromFloating = false }) }

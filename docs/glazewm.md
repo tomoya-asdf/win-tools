@@ -25,42 +25,67 @@ Windows 11 x64、GlazeWM 3.10.x 向けです。[Alt+マウス操作](launcher.md
 
 ## 配置の保存・復元
 
-「モニター・ワークスペース別の配置」で対象を選び、保存・復元します。「主窓左」は左に1枚、残りを右に並べます。フロート・最小化・全画面の窓は自動整列から外れます。区別できない同名の窓は自動復元を見送り、複雑な分割では比率が変わる場合があります。
+「モニター・ワークスペース別の配置」で対象を選び、保存・復元します。主窓と残りの窓を分けて配置できます。フロート・最小化・全画面の窓は自動整列から外れます。区別できない同名の窓は自動復元を見送り、複雑な分割では比率が変わる場合があります。
 
 `%LOCALAPPDATA%\WinTools` の `WinToolsSettings.json` に表示・動作、`GlazeWM.Layouts.json` に配置を保存します。編集対象は `WinTools.GlazeWM.yaml`、バックアップは同名の `.bak`、生成先は `WinTools.GlazeWM.Active.yaml` です。
 
-## 操作
+## Awesome WM との操作比較
+
+参照した rc.lua の Mod1 は Alt、Mod4 は Win です。以下は初期割り当てです。実際のキーは Alt+? で確認できます。
+
+| キー | Awesome WM | v2.14.1 まで | v2.14.2 |
+|---|---|---|---|
+| Alt+O / Alt+Shift+O | 次画面へ移動 / 逆順は追加操作 | 右方向への移動のみ | 接続画面を順送り / 逆送り。移動した窓にフォーカス |
+| Alt+Ctrl+J/K | 次 / 前の画面を選択 | Rust 側の固定キー | 移動と同じ順番で画面を選択 |
+| Alt+Ctrl+Shift+H/J/K/L | 方向指定の追加操作 | 未割り当て | 左 / 下 / 上 / 右の画面へ移動 |
+| Alt+H/J/K/L、Win+J/K | 方向指定、巡回 | 方向指定、巡回 | 左 / 下 / 上 / 右、同じワークスペースで次 / 前 |
+| Alt+Shift+H/L | 次 / 前の窓と交換 | 右 / 左へ移動 | タイルの順番で次 / 前と交換。端で循環 |
+| Alt+Ctrl+Enter | 主窓と交換 | 左へ移動 | 最初の主窓と交換 |
+| Alt+Shift+J/K | 主窓数を増減 | 下 / 上へ移動 | 主窓数を増減（最小1） |
+| Alt+Ctrl+H/L | スタックの列数を増減 | 水平 / 垂直分割 | 列数を増減（上下配置では行数） |
+| Alt+Shift+矢印 | 配置に応じた比率変更 | 選択窓のサイズ変更 | 主窓の境界または選択窓の比率を5%ずつ変更 |
+| Ctrl+Space / Ctrl+Shift+Space | 次 / 前の配置 | 逆順は Alt+Shift+Space | 5配置を巡回。従来の逆順キーも使用可 |
+| Alt+Ctrl+Shift+R | 比率を戻す | 主窓左へ変更 | 方向と窓数を維持して主窓領域を50%に戻し、各列を均等化 |
+| Alt+A | revelation | 未割り当て | キーを離すと Windows タスクビューを開く |
+| Alt+S | sticky | 未割り当て | 選択窓の Windows 仮想デスクトップへのピン留めを切替 |
+| Alt+Ctrl+N、Alt+Shift+R/D | タグ作成、改名、削除 | 設定や Windows で操作 | ワークスペース作成、表示名変更、確認後に削除 |
+| Alt+Ctrl+Shift+Enter | Default / Mouse | GlazeWM 一時停止 | タイル / マウスモード切替 |
+| Alt+左 / 右ドラッグ、中クリック | 移動、リサイズ、閉じる | 常駐側の独自ドラッグ | Windows 標準の移動・サイズ変更を開始。中クリックは閉じる要求 |
+
+### モニターと配置
+
+- 循環順はモニターのデバイスパス順です。物理的な左右に依存しません。方向指定では画面の端が向かい合う配置を優先し、ずれた画面も距離で選びます。単一画面や行き先がないときは何もしません。
+- 移動先は表示中のワークスペースです。同期中は同じ Windows デスクトップ内に限定します。タイルは移動先の分割へ入り、フロート・最大化・全画面と DPI の調整は [GlazeWM の移動コマンド](https://github.com/glzr-io/glazewm/blob/v3.10.1/packages/wm/src/commands/window/move_window_to_workspace.rs) に任せます。フロートの位置は移動先で中央に変わることがあります。
+- 巡回順は **Floating → Tile（主窓左）→ Tile Left（主窓右）→ Tile Bottom（主窓下）→ Tile Top（主窓上）** です。水平・垂直の単純分割は設定画面から選べます。設定画面からタイルにするとフロートも対象になります。
+- 主窓数、列数、主窓の比率はワークスペースとモニターの組ごとに記録します。窓が足りないときは存在する窓だけで分割します。GlazeWM の最小サイズ、余白、アプリの制約で均等な比率にならないことがあります。
+- マウスモードでは管理中のタイルを一時的にフロートにし、標準タイトルバーを表示します。元からフロートの窓、最小化・全画面の窓は維持します。解除時に一時変更した窓をタイルに戻します。Awesome のドックやバーは Windows のタスクバーで代替します。
+
+### タグとデスクトップの違い
+
+同期中の作成・改名・削除は実際の Windows 仮想デスクトップに反映されます。削除すると窓は隣へ退避します。最後のデスクトップと Win Tools の作業ワークスペースに登録したデスクトップは保護されます。独立モードでは YAML の workspaces を編集し、名前変更時は内部名を維持します。削除は空の領域に限定し、画面数以上の領域を残します。
+
+Windows の窓は任意の複数タグを同時に選べません。Alt+S は全 Windows デスクトップへの表示を切り替えます。独立モードの非表示 GlazeWM ワークスペースには複製されません。非公開 API の互換性確認や変更許可が必要です。未対応環境では Win+Tab の右クリックメニューを使用してください。
+
+### キー移行と代替操作
+
+旧プロファイルは読み込み時に既定のキーとコマンドが両方一致する行を変換します。カスタム割り当てを優先し、競合する新キーは空欄になります。「キー設定」の「補助操作」で変更してください。保存すると編集用 YAML の `win_tools.keybindings` に記録し、本体向けの生成時にこのセクションを除きます。Rust 側の Win+J/K、最小化復元、最前面、縦横最大化と Alt+? は固定です。
+
+- 管理対象の窓では **Ctrl+Shift+Space** が前の配置になります。コマンドパレットは **Ctrl+Alt+P** で開けます。管理外では従来のグローバルキーを使えます。
+- 位置移動は Alt+Ctrl+Shift+矢印、左移動は Alt+Ctrl+← でも可能です。右方向の画面へ送る従来の操作は Alt+Ctrl+O、水平 / 垂直分割は Alt+Shift+X/V、本体のサイズ変更は Alt+Win+矢印です。
+- GlazeWM の一時停止・再開は Alt+Ctrl+Shift+Space または Alt+Ctrl+Shift+P です。一時停止中や本体のリサイズモード中は補助操作が停止します。
+
+## その他の操作
 
 | キー | 操作 |
 |---|---|
-| Alt+?（Alt+Shift+/） | ショートカット一覧の表示・非表示 |
-| Alt+H/J/K/L | 左/下/上/右へフォーカス |
-| Win+J/K | 同一ワークスペースの窓を順送り/逆送り |
-| Alt+Ctrl+J/K | 次/前のモニターへフォーカス |
-| Alt+1〜9 | ワークスペースへ移動 |
-| Alt+Shift+1〜9 | 窓をワークスペースへ移動 |
-| Alt+←/→ | 前/次のワークスペース |
-| Win+←/→ | 使用中の Windows デスクトップを巡回（独立モードでは現在のモニターのアクティブなワークスペース） |
-| Alt+Esc | 直前のワークスペース |
-| Alt+Shift+H/L/J/K | 窓の並び順・位置を変更 |
-| Alt+Shift+矢印 | タイルの幅・高さの比率を変更 |
-| Alt+Ctrl+H/L | 水平/垂直分割 |
-| Ctrl+Space / Alt+Shift+Space | フロート・主窓左・主窓右・主窓下・主窓上の配置を循環 |
-| Alt+Ctrl+Shift+R | 現在のワークスペースのタイル配置をリセット |
-| Alt+Ctrl+Space | フロート切替 |
+| Alt+1〜9 / Alt+Shift+1〜9 | ワークスペース切替 / 窓を移動 |
+| Alt+←/→、Alt+Esc | 前後のワークスペース、直前のワークスペース |
+| Win+←/→ | 使用中の Windows デスクトップを巡回。独立時は現在のモニター内 |
+| Alt+Ctrl+Space、Alt+Ctrl+Shift+M | フロート切替、中央にフロート表示 |
 | Alt+F / Alt+M | 全画面 / 最大化 |
-| Alt+Ctrl+M / Alt+Shift+M | 垂直方向 / 水平方向の最大化と復元 |
-| Alt+Ctrl+Shift+M | 中央にフロート表示 |
-| Alt+T | 最前面切替 |
-| Alt+N / Alt+Shift+N | 最小化 / 最近最小化した窓を復元 |
+| Alt+Ctrl+M / Alt+Shift+M | 縦 / 横方向の最大化と復元 |
+| Alt+T、Alt+N / Alt+Shift+N | 最前面切替、最小化 / 最近最小化した窓を復元 |
 | Alt+Shift+C | 閉じる |
-| Alt+O | 右のモニターの作業領域へ窓を移動 |
-| Alt+Ctrl+Return | 左方向へ窓を移動 |
 | Alt+Ctrl+Shift+F | リサイズモード。H/J/K/L と矢印で調整、Esc/Enter で解除 |
-| Alt+Ctrl+Shift+Space / Enter | GlazeWM の一時停止・再開 |
 | Alt+Ctrl+R / Alt+Shift+Q | 設定再読み込み / GlazeWM 終了 |
-| Alt+W | Win Tools アプリランチャー |
-| Ctrl+Shift+Space | Win Tools コマンドパレット |
-| Alt+Enter / Win+Enter | Windows Terminal |
-
-[GlazeWM 3.10.1 の設定例](https://github.com/glzr-io/glazewm/blob/v3.10.1/resources/assets/sample-config.yaml)
+| Alt+W、Alt+Enter / Win+Enter | Win Tools アプリランチャー、Windows Terminal |

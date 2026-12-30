@@ -229,7 +229,7 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
                     }
                     else
                     {
-                        if (vk == (int)Keys.Escape && drag.Stop()) { suppressed.Add(vk); return 1; }
+                        if (vk == (int)Keys.Escape) drag.Stop();
                         var chord = (Keys)vk | Modifiers() | ((flags & 0x20) != 0 ? Keys.Alt : Keys.None);
                         if (capture != null && !capturePending && GetForegroundWindow() == captureWindow)
                         {
@@ -267,7 +267,9 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
                     foreach (var id in Globals)
                         if (registered.TryGetValue(id, out var key) && key == chord)
                         {
-                            action = id == Id.Launch ? reveal : id == Id.PaletteGlobal ? openPalette : openApps;
+                            if (id == Id.PaletteGlobal && chord == GlazeShortcuts.SharedPalette && isGlazeShortcut(chord))
+                                action = () => runGlazeShortcut(chord);
+                            else action = id == Id.Launch ? reveal : id == Id.PaletteGlobal ? openPalette : openApps;
                             break;
                         }
                     if (action == null && targets.TryGetValue(chord, out var target))

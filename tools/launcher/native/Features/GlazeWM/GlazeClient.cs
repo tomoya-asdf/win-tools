@@ -30,7 +30,7 @@ sealed class GlazeClient : IDisposable
     // Separate connection so unsolicited messages cannot consume a command reply.
     internal async Task Watch(Action<bool> notify, CancellationToken token)
     {
-        const string command = "sub -e workspace_activated workspace_deactivated workspace_updated focus_changed focused_container_moved";
+        const string command = "sub -e workspace_activated workspace_deactivated workspace_updated focus_changed focused_container_moved monitor_added monitor_removed monitor_updated window_managed window_unmanaged binding_modes_changed pause_changed";
         using var registration = token.Register(socket.Abort);
         await Request(command);
         notify(true);
@@ -63,7 +63,7 @@ sealed class GlazeClient : IDisposable
                 if (output.Length + result.Count > 16 * 1024 * 1024) throw new IOException("GlazeWM の応答が大きすぎます。");
                 output.Write(buffer, 0, result.Count);
             } while (!result.EndOfMessage);
-            using var json = JsonDocument.Parse(output.ToArray());
+            using var json = JsonDocument.Parse(output.GetBuffer().AsMemory(0, (int)output.Length));
             var root = json.RootElement;
             if (!root.TryGetProperty("clientMessage", out var request) || request.GetString() != message) continue;
             if (!root.GetProperty("success").GetBoolean()) throw new InvalidOperationException("GlazeWM: " + root.GetProperty("error").ToString());
@@ -94,6 +94,7 @@ sealed class GlazeContainer
     public string Name { get; init; } = "";
     public string? DisplayName { get; init; }
     public string DeviceName { get; init; } = "";
+    public int Dpi { get; init; }
     public string? DevicePath { get; init; }
     public bool IsDisplayed { get; init; }
     public bool HasFocus { get; init; }
@@ -101,6 +102,7 @@ sealed class GlazeContainer
     public int Y { get; init; }
     public int Width { get; init; }
     public int Height { get; init; }
+    public double? TilingSize { get; init; }
     public string? TilingDirection { get; init; }
     public GlazeContainer[] Children { get; init; } = [];
     public long Handle { get; init; }

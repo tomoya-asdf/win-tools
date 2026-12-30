@@ -60,6 +60,17 @@ static class DesktopHelper
         void GetDesktopSwitchIncludeExcludeViews(IDesktop desktop, out IObjects include, out IObjects exclude);
         void SetDesktopName(IDesktop desktop, nint hstring);
     }
+    // Optional Windows shell service. Only the isolated desktop host calls it.
+    [ComImport, Guid("4CE81583-1E4C-4632-A621-07A53543148F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPinnedViews
+    {
+        bool IsAppIdPinned(nint app);
+        void PinAppId(nint app);
+        void UnpinAppId(nint app);
+        bool IsViewPinned(nint view);
+        void PinView(nint view);
+        void UnpinView(nint view);
+    }
     // GetViewForHwnd returns an interface pointer. We never invoke IApplicationView's vtable.
     [ComImport, Guid("1841C6D7-4F9D-42C0-AF41-8747538F10E5"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IViews
@@ -122,7 +133,29 @@ static class DesktopHelper
             }
             else if (old) V23.SetDesktopName((IDesktop)desktop, hstring); else V24.SetDesktopName((IDesktop)desktop, hstring);
         }
-        internal void MoveWindow(nint window, object desktop)
+        internal void MoveWindow(nint window, object desktop) => WithView(window, view =>
+        {
+            if (!CanViewMoveDesktops(view)) throw new InvalidOperationException("Window cannot be moved.");
+            MoveViewToDesktop(view, desktop);
+            return true;
+        });
+        internal bool TogglePin(WorkspaceDesktop.Window window) => WithView(window.Handle, view =>
+        {
+            var iid = typeof(IPinnedViews).GUID;
+            var service = new Guid("B5A399E7-1C87-46B8-88E9-FC5747B171BD");
+            var pins = (IPinnedViews)shell.QueryService(ref service, ref iid);
+            try
+            {
+                bool pinned = pins.IsViewPinned(view);
+                if (!WorkspaceDesktop.Same(window) || WorkspaceDesktop.Foreground != window.Handle)
+                    throw new InvalidOperationException("対象の窓が変わりました。");
+                if (pinned) pins.UnpinView(view); else pins.PinView(view);
+                if (pins.IsViewPinned(view) == pinned) throw new InvalidOperationException("ピン留めの変更を確認できません。");
+                return !pinned;
+            }
+            finally { Release(pins); }
+        });
+        bool WithView(nint window, Func<nint, bool> action)
         {
             var iid = typeof(IViews).GUID; var service = iid;
             var views = (IViews)shell.QueryService(ref service, ref iid);
@@ -130,11 +163,7 @@ static class DesktopHelper
             {
                 views.GetViewForHwnd(window, out var view);
                 if (view == 0) throw new InvalidOperationException("Window has no application view.");
-                try
-                {
-                    if (!CanViewMoveDesktops(view)) throw new InvalidOperationException("Window cannot be moved.");
-                    MoveViewToDesktop(view, desktop);
-                }
+                try { return action(view); }
                 finally { Marshal.Release(view); }
             }
             finally { Release(views); }
@@ -308,6 +337,7 @@ static class DesktopHelper
                 ["create"] => Create(),
                 ["name", var id] => ReadName(Guid.Parse(id)),
                 ["reorder", var id, var index] => ReorderResult(Guid.Parse(id), int.Parse(index)),
+                ["pin", var hwnd, var pid, var started] => Use(m => m.TogglePin(new((nint)long.Parse(hwnd), uint.Parse(pid), long.Parse(started), ""))),
                 ["move", var id, var hwnd, var pid, var started] => MoveResult(Guid.Parse(id), (nint)long.Parse(hwnd), uint.Parse(pid), long.Parse(started)),
                 ["rename", var id, var name] => RenameResult(Guid.Parse(id), name),
                 ["switch", var id] => SwitchResult(Guid.Parse(id)),

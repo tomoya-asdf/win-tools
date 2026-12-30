@@ -10,4 +10,6 @@ Windows 10 / 11 x64 用の常駐ツール集です。[Releases](https://github.c
 | ファイルを扱う | [検索・Grep](docs/search.md)・[一覧作成](docs/excel-macros.md)・[比較](docs/files.md)・[一時保存](docs/temporary-save.md)・[ログ](docs/logs.md) |
 | 自動化・開発 | [CLI](docs/cli.md)・[MCP](docs/mcp.md)・[ビルドと検証](docs/development.md)・[デスクトップ API](docs/desktop-host.md) |
 
+GlazeWM モードでは Alt+O で次のモニターへ窓を移動し、Ctrl+Space / Ctrl+Shift+Space で配置を切り替えます。管理対象の窓でコマンドパレットを開くには Ctrl+Alt+P を使います。[Awesome WM との操作比較・代替キー](docs/glazewm.md#awesome-wm-との操作比較)
+
 [変更履歴](CHANGELOG.md) · [MIT ライセンス](LICENSE)

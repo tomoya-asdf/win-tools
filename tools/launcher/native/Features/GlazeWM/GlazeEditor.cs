@@ -46,7 +46,7 @@ static class GlazeEditor
     internal static void Edit(Launcher owner, Form parent, bool rules)
     {
         var source = GlazeIntegration.ReadProfile();
-        var editor = new GlazeProfile.Editor(source);
+        var editor = GlazeShortcuts.Prepare(source, owner.Shortcuts);
         var (dialog, list, actions) = Window(owner, rules ? "除外ルール" : "ショートカットキー設定",
             (rules ? "ignore の条件を行ごとに編集します。複数の条件がある行はまとめて削除されます。" :
             "行を選び「キー登録」または直接入力。複数キーはカンマ区切り、空欄で解除。通常キーの単独登録は文字入力にも影響します。") +
@@ -105,8 +105,8 @@ static class GlazeEditor
                 Columns(list);
                 var rows = editor.Bindings;
                 foreach (var row in rows)
-                    list.Items.Add(new ListViewItem(new[] { row.Mode == "" ? "通常" : row.Mode,
-                        string.Join(", ", row.Keys), string.Join(" → ", row.Commands) }) { ToolTipText = GlazeShortcuts.Describe(row) });
+                    list.Items.Add(new ListViewItem(new[] { GlazeShortcuts.Helper(row) ? "補助操作" : row.Mode == "" ? "通常" : row.Mode,
+                        string.Join(", ", row.Keys), GlazeShortcuts.Helper(row) ? GlazeShortcuts.Describe(row) : string.Join(" → ", row.Commands) }) { ToolTipText = GlazeShortcuts.Describe(row) });
                 var input = new TextBox { Width = 295, PlaceholderText = "例　alt+h, win+left" };
                 int selected = -1;
                 list.SelectedIndexChanged += (_, _) =>
@@ -142,7 +142,7 @@ static class GlazeEditor
                         {
                             var key = changed ? GlazeShortcuts.Parse(keys[k]) : GlazeShortcuts.TryParse(keys[k]);
                             if (key == Keys.None) continue;
-                            if (!used.Add((row.Mode, key)) || changed && reserved.Contains(key))
+                            if (!used.Add((row.Mode, key)) || changed && reserved.Contains(key) && !GlazeShortcuts.Shared(key, row, owner.Shortcuts))
                                 throw new ArgumentException($"{keys[k]} は別の操作で使用中です。");
                             if (changed) keys[k] = GlazeShortcuts.Format(key);
                         }

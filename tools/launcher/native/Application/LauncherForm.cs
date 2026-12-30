@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace WinTools;
 sealed class Launcher : LauncherWindow
 {
-    Palette palette => Settings; readonly TabControl tabs=new(){Dock=DockStyle.Fill,DrawMode=TabDrawMode.OwnerDrawFixed,SizeMode=TabSizeMode.Normal,Multiline=true}; readonly TextBox input=new(){Dock=DockStyle.Fill}; readonly ListView list=new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly ComboBox category=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=145}; readonly Label status=new(){AutoSize=true}; readonly Button back=new(){Text="上の階層へ",AutoSize=true};
+    Palette palette => Settings; readonly TabControl tabs=new ThemedTabs(){Dock=DockStyle.Fill,DrawMode=TabDrawMode.OwnerDrawFixed,SizeMode=TabSizeMode.Normal,Multiline=true}; readonly TextBox input=new(){Dock=DockStyle.Fill}; readonly ListView list=new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly ComboBox category=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=145}; readonly Label status=new(){AutoSize=true}; readonly Button back=new(){Text="上の階層へ",AutoSize=true};
     readonly System.Windows.Forms.Timer workspaceStatusTimer = new() { Interval = 5000 };
     readonly ToolIcons.Renderer toolIcons = new();
     bool workspaceStatusBusy;
@@ -470,9 +470,24 @@ sealed class Launcher : LauncherWindow
         bool Fits()
         {
             int textWidth=TextRenderer.MeasureText(form.tabs.TabPages[0].Text,form.tabs.Font).Width;
-            return form.tabs.GetTabRect(0).Width>=textWidth+12*form.tabs.DeviceDpi/96;
+            int width = form.tabs.GetTabRect(0).Width;
+            Console.Error.WriteLine($"Tab fit: font={form.Font.Size}, width={width}, text={textWidth}, dpi={form.tabs.DeviceDpi}");
+            return width>=textWidth+12*form.tabs.DeviceDpi/96;
         }
         if(!Fits())return false;
+        using (var sample = new ThemedTabs { Size = new Size(520, 150), DrawMode = TabDrawMode.OwnerDrawFixed })
+        using (var image = new Bitmap(520, 150))
+        {
+            sample.TabPages.Add("設定");
+            sample.DrawToBitmap(image, sample.ClientRectangle);
+            bool dark = NativeUi.ActiveTheme?.Dark ?? ThemeColors.IsDark(sample.BackColor);
+            var color = NativeUi.Background(dark);
+            if (image.GetPixel(500, 8).ToArgb() != color.ToArgb() || image.GetPixel(1, 100).ToArgb() != color.ToArgb())
+            {
+                Console.Error.WriteLine("Tab margin color mismatch.");
+                return false;
+            }
+        }
         using var largeFont=new Font(form.Font.FontFamily,18);
         form.Font=largeFont;Application.DoEvents();
         if(!Fits())return false;

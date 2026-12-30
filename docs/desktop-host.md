@@ -6,6 +6,8 @@
 
 ワークスペースは接続前のタイムアウトや試験 ABI で専用ワーカーを使います。変更要求の送信後に失敗したら再送せず、Win+Tab で状態を確認します。[互換性と診断](virtual-desktop.md)も参照してください。
 
+Alt+S のピン留めは既存の STA ワーカー内で [Windows のビュー単位のピン留め API](https://github.com/MScholtes/VirtualDesktop/blob/master/VirtualDesktop11-24H2.cs) を呼びます。変更前に対象のプロセスと前面 HWND、変更後にピン状態を確認します。公開パイプのコマンドは従来どおりです。
+
 ## IPC v1
 
 `\\.\pipe\WinTools.Desktop.v1.<セッション番号>` に1接続1要求で送ります。要求は LF 終端の UTF-8 JSON 文字列配列（8192 バイト以内）、応答は JSON 1行です。失敗時は `error` を確認します。C# は `DesktopClient.Send`、Rust は専用スレッドで `desktop::request` を使います。

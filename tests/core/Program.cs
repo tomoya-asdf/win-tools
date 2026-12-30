@@ -82,6 +82,16 @@ foreach(string state in new[]{"focused_window","other_windows"})
 }
 Check(firstWorkspace["bind_to_monitor"] is YamlDotNet.RepresentationModel.YamlScalarNode { Value:"0",Style:YamlDotNet.Core.ScalarStyle.Plain } &&
     firstWorkspace["keep_alive"] is YamlDotNet.RepresentationModel.YamlScalarNode { Value:"true",Style:YamlDotNet.Core.ScalarStyle.Plain },"Workspace configuration scalar types");
+var independent = new GlazeProfile.Editor("workspaces: [{name: '1'}, {name: '3'}]");
+Check(independent.EditWorkspace(null, null, 2) == "2", "Generate a unique Glaze workspace");
+independent.EditWorkspace("2", "開発 #2", 2);
+Check(independent.Save().Contains("開発 #2"), "Workspace display name");
+independent.EditWorkspace("2", null, 2);
+try { independent.EditWorkspace("1", null, 2); throw new Exception("Removed required workspace"); }
+catch (InvalidOperationException) { }
+independent.AddAction("wt-test", ["alt+s"]);
+Check(!GlazeProfile.Render(independent.Save(), new(), mapping).Contains("wt-test"), "Helper bindings excluded from synced native config");
+
 var profile = new GlazeProfile.Editor("""
 keybindings:
   - commands: ['focus --workspace 1']

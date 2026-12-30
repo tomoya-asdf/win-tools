@@ -80,10 +80,56 @@ internal static class GlazeProfile
                         bindings.Add((mode, binding));
             }
             Read("", root);
+            if (root.Children.TryGetValue(new YamlScalarNode("win_tools"), out var extra))
+            {
+                if (extra is not YamlMappingNode helper) throw new InvalidDataException("win_tools の形式が不正です。");
+                Read("", helper);
+            }
             if (Sequence(root, "binding_modes") is { } modes)
                 foreach (var mode in modes.Children.OfType<YamlMappingNode>())
                     Read(Scalar(mode, "name") ?? "?", mode);
         }
+        public bool Migrated => root.Children.ContainsKey(new YamlScalarNode("win_tools"));
+        public void AddAction(string command, string[] keys)
+        {
+            var helper = Mapping(root, "win_tools");
+            if (Sequence(helper, "keybindings") is not { } rows)
+            {
+                rows = new();
+                helper.Add("keybindings", rows);
+            }
+            var node = new YamlMappingNode
+            {
+                { "commands", new YamlSequenceNode(Quoted(command)) },
+                { "bindings", new YamlSequenceNode(keys.Select(Quoted)) }
+            };
+            rows.Add(node);
+            bindings.Add(("", node));
+        }
+        public string EditWorkspace(string? name, string? caption, int monitorCount)
+        {
+            var rows = Sequence(root, "workspaces") ?? throw new InvalidDataException("workspaces がありません。");
+            var items = rows.Children.OfType<YamlMappingNode>().ToArray();
+            if (name == null)
+            {
+                int i = 1;
+                while (items.Any(w => Scalar(w, "name") == i.ToString())) i++;
+                name = i.ToString();
+                rows.Add(new YamlMappingNode { { "name", Quoted(name) }, { "keep_alive", "true" } });
+                return name;
+            }
+            var target = items.Single(w => Scalar(w, "name") == name);
+            if (caption != null)
+            {
+                target.Children[new YamlScalarNode("display_name")] = Quoted(caption);
+                return name;
+            }
+            if (items.Length <= Math.Max(1, monitorCount))
+                throw new InvalidOperationException("モニター数以上のワークスペースが必要です。");
+            rows.Children.Remove(target);
+            return name;
+        }
+
         static string[] Strings(YamlMappingNode node, string key) => Sequence(node, key)?.Children
             .OfType<YamlScalarNode>().Select(s => s.Value ?? "").ToArray() ?? [];
         public Binding[] Bindings => bindings.Select(b =>
@@ -140,6 +186,7 @@ internal static class GlazeProfile
     {
         var stream = Parse(yaml);
         var root = (YamlMappingNode)stream.Documents[0].RootNode;
+        root.Children.Remove(new YamlScalarNode("win_tools"));
         var general = Mapping(root, "general");
         // While integrated, the helper checks visible bounds before focusing a window.
         general.Children[new YamlScalarNode("focus_follows_cursor")] = new YamlScalarNode(!useHelper && options.FocusFollowsCursor ? "true" : "false");
