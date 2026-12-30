@@ -20,10 +20,13 @@ static class WorkspaceDesktop
         try { return action(manager); }
         finally { Marshal.ReleaseComObject(manager); }
     }
+    static readonly Guid PinnedWindow = new("BB64D5B7-4DE3-4AB2-A87C-DB7601AEA7DC");
+    static readonly Guid PinnedApp = new("C2DDEA68-66F2-4CF9-8264-1BFD00FBBBAC");
+    internal static bool IsPinned(Guid id) => id == PinnedWindow || id == PinnedApp;
     internal static Guid Id(nint window) => WithManager(m =>
     {
         Marshal.ThrowExceptionForHR(m.GetWindowDesktopId(window, out var desktop));
-        if (desktop == Guid.Empty || desktop == new Guid("BB64D5B7-4DE3-4AB2-A87C-DB7601AEA7DC") || desktop == new Guid("C2DDEA68-66F2-4CF9-8264-1BFD00FBBBAC"))
+        if (desktop == Guid.Empty || IsPinned(desktop))
             throw new InvalidOperationException("仮想デスクトップへの単一所属が未確認です（固定ウィンドウを含む）。");
         return desktop;
     });
@@ -79,7 +82,8 @@ static class WorkspaceDesktop
     internal static nint Foreground => GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool IsWindowVisible(nint window);
     [DllImport("user32.dll")] static extern nint GetAncestor(nint window, uint flags);
-    internal static bool IsMovableRoot(Window window) => Same(window) && IsWindowVisible(window.Handle) && GetAncestor(window.Handle, 3) == window.Handle && TryId(window.Handle, out _);
+    internal static bool IsVisibleRoot(Window window) => Same(window) && IsWindowVisible(window.Handle) && GetAncestor(window.Handle, 3) == window.Handle;
+    internal static bool IsMovableRoot(Window window) => IsVisibleRoot(window) && TryId(window.Handle, out _);
     [DllImport("user32.dll")] static extern nint GetWindow(nint window, uint command);
     [DllImport("user32.dll")] static extern int GetWindowLongW(nint window, int index);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out uint pid);

@@ -9,7 +9,7 @@ sealed class GlazeLayouts
     internal sealed record SavedWindow(string Id, string Process, string Class, string Title,
         int X, int Y, int Width, int Height, string State, bool OnTop, bool Maximized);
     internal sealed record SavedLayout(string Scope, string Monitor, string Caption, string Direction,
-        int Width, int Height, DateTimeOffset SavedAt, SavedWindow[] Windows, string? Style = null);
+        int Width, int Height, DateTimeOffset SavedAt, SavedWindow[] Windows, string? Style = null, GlazeTiling.Settings? Tile = null);
     readonly string path;
     Task pending = Task.CompletedTask;
     internal void Flush() => pending.GetAwaiter().GetResult();
@@ -39,7 +39,7 @@ sealed class GlazeLayouts
         saved.GetValueOrDefault(Key(workspace, mapping));
     internal int Count => saved.Count;
     internal void Capture(IEnumerable<GlazeWorkspace> workspaces, IReadOnlyDictionary<string, GlazeProfile.Workspace> mapping,
-        IReadOnlyDictionary<nint, Guid> nativeIds, bool automatic, string? style = null)
+        IReadOnlyDictionary<nint, Guid> nativeIds, bool automatic, string? style = null, GlazeTiling.Settings? tile = null)
     {
         bool changed = false;
         var next = new Dictionary<string, SavedLayout>(saved);
@@ -63,15 +63,16 @@ sealed class GlazeLayouts
                 windows.AddRange(old.Windows.Where(previous => !windows.Any(current => SameIdentity(previous, current))));
             string direction = workspace.Container.TilingDirection == "vertical" ? "vertical" : "horizontal";
             string? selected = style ?? old?.Style;
-            if (old != null && old.Style == selected && old.Direction == direction && old.Width == monitor.Width && old.Height == monitor.Height &&
+            var settings = tile ?? GlazeTiling.Measure(workspace.Container, selected, old?.Tile ?? new());
+            if (old != null && old.Tile == settings && old.Style == selected && old.Direction == direction && old.Width == monitor.Width && old.Height == monitor.Height &&
                 old.Windows.SequenceEqual(windows)) continue;
             next[key] = new(scope, monitor.MonitorKey, workspace.Container.DisplayName ?? workspace.Name,
-                direction, monitor.Width, monitor.Height, DateTimeOffset.Now, windows.ToArray(), selected);
+                direction, monitor.Width, monitor.Height, DateTimeOffset.Now, windows.ToArray(), selected, settings);
             changed = true;
         }
         if (!changed) return;
         // Captures build new dictionaries. Serialize immutable snapshots in order.
-        if (automatic)
+        if (automatic || tile != null)
         {
             var before = pending;
             pending = Task.Run(async () =>

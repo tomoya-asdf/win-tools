@@ -43,5 +43,5 @@ static class DesktopCompatibility
     internal static bool CanTryCurrent => OperatingSystem.IsWindows() && CanTryUnknown(Environment.OSVersion.Version, Revision);
     internal static Profile ForHelper => WithTrial(Current, CanTryCurrent && Environment.GetEnvironmentVariable("WINTOOLS_DESKTOP_TRIAL") == "1");
     internal static bool AllowsExperimentalWrites(Profile profile) => profile.Readable && !profile.Writable;
-    internal static bool IsMutation(string op) => op is "create" or "rename" or "switch" or "remove" or "reorder" or "move";
+    internal static bool IsMutation(string op) => op is "create" or "rename" or "switch" or "remove" or "reorder" or "move" or "pin";
 }

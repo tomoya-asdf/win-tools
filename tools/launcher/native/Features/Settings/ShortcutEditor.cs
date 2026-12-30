@@ -82,6 +82,7 @@ static class ShortcutEditor
                     if (
                     MessageBox.Show(dialog, "修飾キーのないグローバルキーは通常の文字入力や操作を無効にします。保存しますか？", "確認", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
                 }
+                owner.Glaze?.ValidateGlobals(next);
                 change(next);
                 dialog.Close();
             }

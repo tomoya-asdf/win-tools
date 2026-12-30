@@ -130,7 +130,7 @@ static class VirtualDesktopControl
         (saved is { } previous ? $"Last saved: {previous.CheckedAt:u}; historical: {string.Join(", ", previous.Results.Select(p => p.Key + "=" + p.Value))}\n" : "") +
         "Private operations (current session):\n" +
         string.Join("\n", new[] { "list", "current", "name", "create", "rename", "switch", "remove", "reorder", "move", "pin" }.Select(op =>
-            $"{op}: {(op == "pin" || !MeetsMinimumRequirements || blocked || savedFault || DesktopCompatibility.IsMutation(op) && !WritesAllowed ? "Unavailable" : capabilities.GetValueOrDefault(op, "Unknown"))}")) + "\n" + string.Join("\n", diagnosticHistory);
+            $"{op}: {(!MeetsMinimumRequirements || blocked || savedFault || DesktopCompatibility.IsMutation(op) && !WritesAllowed ? "Unavailable" : capabilities.GetValueOrDefault(op, "Unknown"))}")) + "\n" + string.Join("\n", diagnosticHistory);
     internal static Task<bool> EnsureAsync(bool retry = false) => Task.Run(() => EnsureCompatible(retry));
     internal static Task<Guid> CurrentAsync() => Task.Run(Current);
     internal static Task<Guid[]> ListAsync() => Task.Run(List);
@@ -145,6 +145,8 @@ static class VirtualDesktopControl
         return Call<bool>("reorder", id.ToString(), index.ToString());
     });
     internal static Task<string> NameAsync(Guid id) => Task.Run(() => Call<string>("name", id.ToString()));
+    internal static Task<bool> TogglePinAsync(WorkspaceDesktop.Window w) => Task.Run(() =>
+        Call<bool>("pin", w.Handle.ToInt64().ToString(), w.Pid.ToString(), w.Started.ToString()));
     internal static Task MoveAsync(WorkspaceDesktop.Window window, Guid id) => Task.Run(() =>
     {
         if (!WorkspaceDesktop.Same(window)) throw new InvalidOperationException("Window identity changed.");
@@ -340,7 +342,7 @@ static class VirtualDesktopControl
                 if (DesktopCompatibility.IsMutation(args[0])) DesktopBroker.InvalidateWindows();
                 if (Shell() != checkedShell) throw new HelperFailure("Explorer が再起動しました。操作結果は不明です。", true);
                 if (result is DesktopSnapshot snapshot) DesktopBroker.Observe(snapshot);
-                if (DesktopCompatibility.IsMutation(args[0]) && args[0] != "move")
+                if (DesktopCompatibility.IsMutation(args[0]) && args[0] is not ("move" or "pin"))
                 {
                     var verification = new DesktopVerification(
                         () => Invoke<Guid[]>(TimeoutMs, "list"), () => Invoke<Guid>(TimeoutMs, "current"),

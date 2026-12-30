@@ -76,9 +76,13 @@ sealed class GlazeHelp : Form
         if (owner.Settings.Bool("AltRightResize", true)) Add("Win Tools", "Alt+右ドラッグ", "サイズ変更");
         if (owner.Settings.Bool("AltMiddleClose", true)) Add("Win Tools", "Alt+中クリック", "窓を閉じる");
         foreach (var item in ShortcutSettings.Bindings.Where(b => b.Global))
-            Add("Win Tools", owner.Shortcuts.Text(item.Id), item.Label);
+            Add("Win Tools", owner.Shortcuts.Text(item.Id), item.Label +
+                (item.Id == ShortcutSettings.Id.PaletteGlobal && bindings.Any(row =>
+                    GlazeShortcuts.Shared(GlazeShortcuts.SharedPalette, row, owner.Shortcuts) &&
+                    row.Keys.Any(key => GlazeShortcuts.TryParse(key) == GlazeShortcuts.SharedPalette))
+                    ? "（管理対象外の窓）" : ""));
         foreach (var row in bindings)
-            Add(row.Mode == "" ? "GlazeWM 本体" : row.Mode, string.Join(", ", row.Keys.Select(GlazeShortcuts.Display)),
+            Add(GlazeShortcuts.Helper(row) ? "補助操作" : row.Mode == "" ? "GlazeWM 本体" : row.Mode, string.Join(", ", row.Keys.Select(GlazeShortcuts.Display)),
                 GlazeShortcuts.Describe(row), string.Join(", ", row.Commands));
         list.SelectedIndexChanged += (_, _) => position.Text = $"{(list.SelectedIndices.Count == 0 ? 0 : Index + 1)} / {list.Items.Count}";
         search.TextChanged += (_, _) => Filter();

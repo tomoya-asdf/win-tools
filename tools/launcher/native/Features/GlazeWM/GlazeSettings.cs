@@ -97,7 +97,7 @@ static class GlazeSettings
         var autoSave = Check("配置を自動保存する", options.AutoSaveLayouts);
         var autoRestore = Check("ウィンドウの再認識時に保存済み配置を復元する", options.RestoreLayouts);
         panel.Controls.Add(scopes);
-        panel.Controls.Add(NativeUi.Description("主窓の配置は窓が増減しても維持します。Ctrl+Space で次へ、Alt+Shift+Space で前へ。現在の配置は通知領域の Win Tools メニューでも確認できます。"));
+        panel.Controls.Add(NativeUi.Description("Ctrl+Space で次の配置、Ctrl+Shift+Space で前の配置へ。Alt+Shift+J/K で主窓数、Alt+Ctrl+H/L で列数を変更します。キー設定の「補助操作」で変更できます。"));
         var layoutSelector = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
         layoutSelector.Items.AddRange(GlazeTiling.Styles.Values.ToArray());
         layoutSelector.SelectedIndex = 0;

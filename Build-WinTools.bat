@@ -24,7 +24,8 @@ dotnet publish "tools\mcp\native\WinTools.MCP.csproj" %PUBLISH% -o "%CD%\bin" ||
 copy /y "tools\core\WinTools.Builtins.json" "bin\WinTools.Builtins.json" >nul || goto :failed
 copy /y "tools\glazewm\target\release\wintools-glazewm.exe" "bin\wintools-glazewm.exe" >nul || goto :failed
 copy /y "tools\glazewm\config.yaml" "bin\WinTools.GlazeWM.yaml" >nul || goto :failed
-start "" /wait "bin\WinTools.Launcher.exe" --self-test || goto :failed
+"bin\WinTools.Launcher.exe" --self-test
+if errorlevel 1 goto :failed
 echo Build complete. Run bin\WinTools.Launcher.exe.
 popd
 exit /b 0

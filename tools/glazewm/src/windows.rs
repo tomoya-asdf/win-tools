@@ -26,7 +26,6 @@ static KEYS: LazyLock<Mutex<HashSet<u32>>> = LazyLock::new(|| Mutex::new(HashSet
 #[derive(Clone, Copy)]
 enum Action {
     CycleFocus(i32),
-    CycleMonitor(i32),
     Restore,
     Topmost,
     MaximizeAxis(bool),
@@ -74,8 +73,6 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                     let action = match (alt, ctrl, shift, win, hook.vkCode) {
                         (false, false, false, true, 0x4a) => Some(Action::CycleFocus(1)),
                         (false, false, false, true, 0x4b) => Some(Action::CycleFocus(-1)),
-                        (true, true, false, false, 0x4a) => Some(Action::CycleMonitor(1)),
-                        (true, true, false, false, 0x4b) => Some(Action::CycleMonitor(-1)),
                         (true, false, true, false, 0x4e) => Some(Action::Restore),
                         (true, false, false, false, 0x54) => Some(Action::Topmost),
                         (true, true, false, false, 0x4d) => Some(Action::MaximizeAxis(true)),
@@ -174,17 +171,6 @@ impl State {
                 let top = window.topmost;
                 glaze.command(id, &format!("set-floating --shown-on-top={} --centered=false --x-pos {} --y-pos {} --width {}px --height {}px",
                     !top, window.x, window.y, window.width, window.height))?;
-            }
-            Action::CycleMonitor(delta) => {
-                let monitors = glaze.request("query monitors")?;
-                if let Some(items) = monitors["monitors"].as_array() {
-                    if let Some(index) = items.iter().position(|monitor| monitor["hasFocus"] == true) {
-                        let next = (index as i32 + delta).rem_euclid(items.len() as i32) as usize;
-                        if let Some(target) = items[next]["childFocusOrder"][0].as_str() {
-                            glaze.command(id, &format!("focus --container-id {target}"))?;
-                        }
-                    }
-                }
             }
             Action::MaximizeAxis(vertical) => self.maximize_axis(glaze, &window, vertical)?,
             Action::CycleFocus(delta) => {
