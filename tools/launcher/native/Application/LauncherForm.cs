@@ -513,15 +513,23 @@ sealed class Launcher : LauncherWindow
         }
         if(!Fits())return false;
         var shell = form.Controls.OfType<TableLayoutPanel>().Single();
-        var original = shell.Size;
+        // Small CI desktops can already be at the maximum tracking size.
+        // Shrink from the actual bounds and check the docked client area.
+        var minimum = form.MinimumSize;
+        form.MinimumSize = Size.Empty;
+        var original = form.Size;
+        var originalClient = form.ClientSize;
         int layouts = 0;
         shell.SizeChanged += (_, _) => layouts++;
         form.OnResizeBegin(EventArgs.Empty);
-        for (int i = 0; i < 30; i++) form.Size += new Size(2, 1);
+        for (int i = 0; i < 30; i++) form.Size -= new Size(2, 1);
         if (layouts != 0 || form.Region != null) return false;
         form.OnResizeEnd(EventArgs.Empty);
-        Console.Error.WriteLine($"Launcher resize: {layouts} layout change(s) for 30 steps.");
-        if (layouts != 1 || shell.Size != original + new Size(60, 30)) return false;
+        var expected = form.ClientSize - form.Padding.Size;
+        Console.Error.WriteLine($"Launcher resize: {layouts} layout change(s) for 30 steps, panel={shell.Size}, expected={expected}.");
+        if (layouts != 1 || form.ClientSize == originalClient || shell.Size != expected) return false;
+        form.MinimumSize = minimum;
+        form.Size = original;
         using (var sample = new ThemedTabs { Size = new Size(520, 150), DrawMode = TabDrawMode.OwnerDrawFixed })
         using (var image = new Bitmap(520, 150))
         {
