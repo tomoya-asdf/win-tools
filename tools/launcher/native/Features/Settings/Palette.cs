@@ -19,14 +19,6 @@ sealed class Palette
         { System.Diagnostics.Trace.WriteLine(e.Message); }
     }
     internal static void Save(string text) => AppSettings.Save(Program.UserDir, AppSettings.Launcher, text);
-    internal static void SaveWorkspaceAppearance(int percent, WorkspaceAppearance appearance)
-    {
-        AppSettings.Update(Program.UserDir, document =>
-        {
-            AppSettings.Set(document, AppSettings.Workspace, JsonSerializer.Serialize(appearance));
-            document[AppSettings.Workspace]!["WorkspaceOpacityPercent"] = Math.Clamp(percent, 50, 100);
-        });
-    }
     public int Int(string key,int fallback,int min,int max) => values.TryGetValue(key,out var value) && value is int n && n>=min && n<=max ? n : fallback;
     public bool Bool(string key,bool fallback) => values.TryGetValue(key,out var value) && value is bool b ? b : fallback;
     public string Choice(string key,string fallback,params string[] choices) => values.TryGetValue(key,out var value) && value is string s && choices.Contains(s) ? s : fallback;
