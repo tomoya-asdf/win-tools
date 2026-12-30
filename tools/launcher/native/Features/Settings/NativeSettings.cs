@@ -108,7 +108,7 @@ static class NativeSettings
         Bool("AltMiddleClose","Alt＋中クリックでウィンドウを閉じる",true);
         Bool("FollowVirtualDesktop", "仮想デスクトップ切替時に Win Tools を移動", true);
         string Serialize(){var data=fields.ToDictionary(x=>x.Key,x=>x.Value());data["SchemaVersion"]=1;return Palette.Serialize(data);}
-        void Save(string text){if(File.Exists(Palette.UserPath))Palette.Parse(File.ReadAllText(Palette.UserPath));Atomic(Palette.UserPath,text);}
+        void Save(string text) => Palette.Save(text);
         void ApplySavedSettings(string message = "設定を保存しました。")
         {
             owner.ReloadPalette();
@@ -128,12 +128,29 @@ static class NativeSettings
         p.Controls.Add(NativeUi.Description("保存すると外観やマウス操作を反映します。"));
         var settingsActions=NativeUi.ActionRow(p);
         Action(settingsActions,"保存して反映",()=>{Save(Serialize());ApplySavedSettings();});
-        Action(settingsActions,"既定値へ戻す",()=>{if(MessageBox.Show(owner.DialogHost,"現在の設定を既定値に戻しますか？","Win Tools",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;if(File.Exists(Palette.UserPath))File.Copy(Palette.UserPath,Palette.UserPath+".bak",true);Atomic(Palette.UserPath,"{\"SchemaVersion\":1}\n");ApplySavedSettings("設定を既定値に戻しました。");});
+        Action(settingsActions,"既定値へ戻す",()=>{if(MessageBox.Show(owner.DialogHost,"ランチャーの外観・動作を既定値に戻しますか？","Win Tools",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;if(File.Exists(Palette.UserPath))File.Copy(Palette.UserPath,Palette.UserPath+".bak",true);Save("{\"SchemaVersion\":1}\n");ApplySavedSettings("設定を既定値に戻しました。");});
         Action(settingsActions,"リセット",()=>{ResetPalette();resetSetup();MessageBox.Show(owner.DialogHost,"編集中の値を保存済みの設定に戻しました。保存ファイルは変更していません。","Win Tools",MessageBoxButtons.OK,MessageBoxIcon.Information);});
-        p.Controls.Add(NativeUi.Heading("設定ファイル"));
+        p.Controls.Add(NativeUi.Heading("ランチャーの外観・動作"));
         var transferActions=NativeUi.ActionRow(p);
-        Action(transferActions,"JSON に書き出す",()=>{using var d=new SaveFileDialog{Filter="JSON|*.json",FileName="WinToolsPalette.json"};if(d.ShowDialog(owner.DialogHost)==DialogResult.OK){var text=Serialize();if(string.Equals(d.FileName,Palette.UserPath,StringComparison.OrdinalIgnoreCase)){Save(text);ApplySavedSettings();}else Atomic(d.FileName,text);}});
-        Action(transferActions,"設定を読み込む",()=>{using var d=new OpenFileDialog{Filter="設定ファイル|*.json;*.psd1"};if(d.ShowDialog(owner.DialogHost)!=DialogResult.OK)return;var text=File.ReadAllText(d.FileName);var data=Path.GetExtension(d.FileName).Equals(".psd1",StringComparison.OrdinalIgnoreCase)?Palette.ParseLegacy(text):Palette.Parse(text);Save(Palette.Serialize(data));ApplySavedSettings();});
+        Action(transferActions, "外観・動作を書き出す", () =>
+        {
+            using var dialog = new SaveFileDialog { Filter = "JSON|*.json", FileName = "Launcher.json" };
+            if (dialog.ShowDialog(owner.DialogHost) != DialogResult.OK) return;
+            if (string.Equals(dialog.FileName, Palette.UserPath, StringComparison.OrdinalIgnoreCase))
+            {
+                Save(Serialize());
+                ApplySavedSettings();
+            }
+            else Atomic(dialog.FileName, AppSettings.ExportLauncher(Serialize()));
+        });
+        Action(transferActions, "外観・動作を読み込む", () =>
+        {
+            using var dialog = new OpenFileDialog { Filter = "JSON|*.json" };
+            if (dialog.ShowDialog(owner.DialogHost) != DialogResult.OK) return;
+            var document = AppSettings.Parse(File.ReadAllText(dialog.FileName));
+            Save(AppSettings.Get(document, AppSettings.Launcher) ?? throw new InvalidDataException("ランチャー設定がありません。"));
+            ApplySavedSettings();
+        });
         Action(transferActions,"設定フォルダを開く",()=>{Directory.CreateDirectory(Program.UserDir);Program.Open(Program.UserDir);});
         p.Controls.Add(NativeUi.Heading("検索インデックス"));p.Controls.Add(NativeUi.Description("検索対象の設定とインデックスの更新"));AddIndexProgress(owner,p);var searchActions=NativeUi.ActionRow(p);Action(searchActions,"検索元・設定",()=>SearchConfig(owner));Action(searchActions,"今すぐ更新",RequestSearchRefresh);Action(searchActions,"NTFS/USN 更新（管理者）",async()=>await RequestNtfsRefresh(owner));p.Controls.Add(NativeUi.Description("バックグラウンド自動更新"));var scheduleActions=NativeUi.ActionRow(p);Action(scheduleActions,"自動更新を登録",RegisterIndexer);Action(scheduleActions,"自動更新を解除",()=>{try{TaskCommand("/End","/TN",TaskName);}catch{}TaskCommand("/Delete","/TN",TaskName,"/F");});p.Controls.Add(NativeUi.Description("キャッシュの管理（自動更新を停止してから実行）"));var cacheActions=NativeUi.ActionRow(p);Action(cacheActions,"DB最適化",async()=>{if(MessageBox.Show(owner.DialogHost,"自動更新を停止し、DBと同程度以上の空き容量を確保してください。最適化しますか？","Win Tools",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;try{using var process=SearchProcess("optimize");await process.WaitForExitAsync();MessageBox.Show(owner.DialogHost,process.ExitCode==0?"DB最適化完了":"DB最適化失敗（空き容量・自動更新の停止を確認）","Win Tools");}catch(Exception e){MessageBox.Show(owner.DialogHost,e.Message,"Win Tools");}});Action(cacheActions,"キャッシュ消去",()=>{if(MessageBox.Show(owner.DialogHost,"自動更新を停止してからキャッシュを消去してください。実行しますか？","Win Tools",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;using var process=SearchProcess("purge");process.WaitForExit();if(process.ExitCode!=0)throw new IOException("キャッシュ消去に失敗しました。インデクサーを停止してください。");});
         p.Controls.Add(NativeUi.Heading("その他"));

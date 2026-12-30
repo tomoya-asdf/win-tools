@@ -11,10 +11,9 @@ sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int
     string NameFont = "Yu Gothic UI", float NameSize = 17, int? NameColor = null, bool SaveLayoutOnExit = false, string Monitor = "Cursor", bool EnableWindows10WallpaperFallback = false, string? DefaultWallpaper = null,
     bool FullWidthBanner = false, bool ClickThroughBanner = true, int? NameBackground = null, WorkspaceDisplayStyle? CompactStyle = null)
 {
-    static string Store => Path.Combine(Program.UserDir, "WorkspaceAppearance.json");
     internal static WorkspaceAppearance Read()
     {
-        var a = File.Exists(Store) ? JsonSerializer.Deserialize<WorkspaceAppearance>(File.ReadAllText(Store)) ?? new() : new();
+        var a = AppSettings.Read(Program.UserDir, AppSettings.Workspace) is string text ? JsonSerializer.Deserialize<WorkspaceAppearance>(text) ?? new() : new();
         return a with { Width = Math.Clamp(a.Width, 320, 1000), Height = Math.Clamp(a.Height, 240, 800), NameSize = Math.Clamp(a.NameSize, 10, 40) };
     }
     internal WorkspaceDisplayStyle Style(bool compact, int defaultOpacity)
@@ -88,7 +87,7 @@ sealed record WorkspaceAppearance(string Corner = "TL", bool TopMost = true, int
         p.Controls.Add(fullWidth); p.Controls.Add(clickThrough);
         p.Controls.Add(Launcher.Button("保存", () =>
         {
-            try { var style=detail(); Palette.SaveWorkspaceOpacity(style.Opacity); NativeSettings.Atomic(Store,JsonSerializer.Serialize(new WorkspaceAppearance(values[corner.SelectedIndex],top.Checked,(int)width.Value,(int)height.Value,style.Font,style.Size,style.Color,autoSave.Checked,screens[display.SelectedIndex].Id,wallpaperFallback.Checked,string.IsNullOrWhiteSpace(defaultWallpaper.Text) ? null : Path.GetFullPath(defaultWallpaper.Text),fullWidth.Checked,clickThrough.Checked,style.Background,compact()))); apply(); d.Close(); }
+            try { var style=detail(); Palette.SaveWorkspaceAppearance(style.Opacity, new WorkspaceAppearance(values[corner.SelectedIndex],top.Checked,(int)width.Value,(int)height.Value,style.Font,style.Size,style.Color,autoSave.Checked,screens[display.SelectedIndex].Id,wallpaperFallback.Checked,string.IsNullOrWhiteSpace(defaultWallpaper.Text) ? null : Path.GetFullPath(defaultWallpaper.Text),fullWidth.Checked,clickThrough.Checked,style.Background,compact())); apply(); d.Close(); }
             catch (Exception e) { MessageBox.Show(d,e.Message,d.Text); }
         }));
         NativeUi.Apply(d,new Palette().Dark); NativeUi.FitToScreen(d,owner);

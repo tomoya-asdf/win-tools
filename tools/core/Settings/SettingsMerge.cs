@@ -133,7 +133,7 @@ static class SettingsMerge
         if (plan.Upload.Count != 0 || register) await store.Write(plan.Document, token);
         checkIdle();
         token.ThrowIfCancellationRequested();
-        state.Profiles[state.Active] = new(plan.After, new(remote, automatic, DateTimeOffset.Now, plan.After));
+        state.Profiles[state.Active] = new(null, new(remote, automatic, DateTimeOffset.Now, plan.After));
         plan.Local.Commit(state);
         if (changed)
         {

@@ -6,26 +6,27 @@ namespace WinTools;
 // Only fields in this catalog can cross devices. Multiple groups may share one local file.
 sealed class SettingsFiles(string root)
 {
-    internal sealed record Group(string Id, string Label, string File, JsonObject Defaults, Action<Group, JsonObject>? Verify = null, Func<string>? Legacy = null)
+    internal sealed record Group(string Id, string Label, string Source, JsonObject Defaults, Action<Group, JsonObject>? Verify = null)
     {
+        internal string File => AppSettings.IsSection(Source) ? AppSettings.FileName : Source;
         internal bool Catalog => Id is "workspaces" or "tools";
     }
-    const string PaletteFile = "WinToolsPalette.json", KeysFile = "KeyboardShortcuts.json", TabsFile = "ToolTabs.json";
+    const string PaletteFile = AppSettings.Launcher, KeysFile = AppSettings.Keys, TabsFile = AppSettings.Tabs;
     static JsonObject Fields(object source) => JsonSerializer.SerializeToNode(source)!.AsObject();
-    internal static Group[] Schema(Dictionary<string, string> shortcuts, string[] tabs, Action<Group, JsonObject> verify, Func<string> legacyKeys) =>
+    internal static Group[] Schema(Dictionary<string, string> shortcuts, string[] tabs, Action<Group, JsonObject> verify) =>
     [
         new("appearance", "外観・カスタムテーマ", PaletteFile,
-            Fields(new { Theme = "System", CustomThemes = "[]", FontSize = 10, CornerRadius = 24, OpacityPercent = 96 }), verify),
+            Fields(new { Theme = "System", CustomThemes = Array.Empty<object>(), FontSize = 10, CornerRadius = 24, OpacityPercent = 96 }), verify),
         new("window", "ウィンドウのサイズ・起動位置・表示動作", PaletteFile,
             Fields(new { WindowWidth = 1300, WindowHeight = 800, StartLocation = "Cursor", AlwaysOnTop = false, DragToMove = true,
                 CloseOnDeactivate = false, ShowInTaskbar = false, FollowVirtualDesktop = true })),
         new("mouse", "Alt＋マウス操作", PaletteFile, Fields(new { AltLeftMove = true, AltRightResize = true, AltMiddleClose = true })),
         new("keys", "キーボードショートカット（標準機能）", KeysFile,
-            Fields(shortcuts), verify, legacyKeys),
+            Fields(shortcuts), verify),
         new("tabs", "タブの種類と並び順", TabsFile, Fields(new { Pinned = tabs }), verify),
-        new("glaze", "GlazeWM-Helper の動作・外観", "GlazeWM.Settings.json", Fields(new GlazeProfile.Options())),
-        new("cards", "ワークスペースの角丸・不透明度", PaletteFile, Fields(new { WorkspaceCornerRadius = 16, WorkspaceOpacityPercent = 96 })),
-        new("workspace", "ワークスペースの表示スタイル", "WorkspaceAppearance.json",
+        new("glaze", "GlazeWM-Helper の動作・外観", AppSettings.Glaze, Fields(new GlazeProfile.Options())),
+        new("cards", "ワークスペースの角丸・不透明度", AppSettings.Workspace, Fields(new { WorkspaceCornerRadius = 16, WorkspaceOpacityPercent = 96 })),
+        new("workspace", "ワークスペースの表示スタイル", AppSettings.Workspace,
             Fields(new { Corner = "TL", TopMost = true, Width = 600, Height = 460, NameFont = "Yu Gothic UI", NameSize = 17f,
                 NameColor = (int?)null, FullWidthBanner = false, ClickThroughBanner = true, NameBackground = (int?)null, CompactStyle = (object?)null }), verify),
         new("search", "検索の更新間隔・走査・結果件数", "search/SearchSettings.json",
@@ -35,6 +36,7 @@ sealed class SettingsFiles(string root)
     ];
 
     const string WorkspaceCache = "WorkspaceLocal.json";
+    JsonObject? document;
     readonly Dictionary<string, string?> originals = new();
     readonly Dictionary<string, JsonObject> files = new();
     readonly HashSet<string> changed = new();
@@ -46,10 +48,19 @@ sealed class SettingsFiles(string root)
 
     JsonObject Load(Group group)
     {
-        string file = group.File;
+        string file = group.Source;
         if (files.TryGetValue(file, out var cached)) return cached;
+        if (AppSettings.IsSection(file))
+        {
+            document ??= AppSettings.Parse(originals[AppSettings.FileName] = Read(AppSettings.FileName));
+            var node = document[file];
+            if (file == TabsFile)
+                return files[file] = new() { ["Pinned"] = (node ?? group.Defaults["Pinned"])!.DeepClone() };
+            if (node == null && file == AppSettings.Glaze && File.Exists(Path.Combine(root, "WinTools.GlazeWM.yaml")))
+                return files[file] = Fields(GlazeProfile.Defaults(File.ReadAllText(Path.Combine(root, "WinTools.GlazeWM.yaml"))));
+            return files[file] = node?.AsObject() ?? new();
+        }
         string? text = originals[file] = Read(file);
-        if (text == null && file == KeysFile && root == CorePaths.UserDir) text = group.Legacy?.Invoke();
         JsonObject settings;
         if (group.Id == "workspaces") settings = new() { ["Items"] = text == null ? new JsonArray() : JsonNode.Parse(text)!.AsArray() };
         else if (group.Id == "tools")
@@ -59,17 +70,7 @@ sealed class SettingsFiles(string root)
                 throw new InvalidDataException("未対応の独自ツール設定です。");
             settings["Items"] = tools.DeepClone();
         }
-        else if (file == TabsFile) settings = new() { ["Pinned"] = text == null ? group.Defaults["Pinned"]!.DeepClone() : JsonNode.Parse(text) };
-        else if (file is PaletteFile or KeysFile)
-        {
-            if (text != null) _ = SettingsFormat.Parse(text);
-            settings = text == null ? new() { ["SchemaVersion"] = 1 } :
-                JsonNode.Parse(text, new JsonNodeOptions { PropertyNameCaseInsensitive = true })!.AsObject();
-        }
-        else if (text != null) settings = JsonNode.Parse(text, new JsonNodeOptions { PropertyNameCaseInsensitive = group.Id == "glaze" })!.AsObject();
-        else if (group.Id == "glaze" && File.Exists(Path.Combine(root, "WinTools.GlazeWM.yaml")))
-            settings = Fields(GlazeProfile.Defaults(File.ReadAllText(Path.Combine(root, "WinTools.GlazeWM.yaml"))));
-        else settings = new();
+        else settings = text == null ? new() : JsonNode.Parse(text)!.AsObject();
         if (group.Id == "search")
         {
             settings["schemaVersion"] ??= 1;
@@ -148,7 +149,13 @@ sealed class SettingsFiles(string root)
         else if (group.Id == "tools") SharedCatalog.ImportTools(settings, validated);
         else foreach (var (key, value) in validated) settings[key] = value?.DeepClone();
         // Keep device-specific target shortcuts and check for collisions before writing.
-        if (group.File == KeysFile) group.Verify?.Invoke(group, settings);
+        if (group.Source == KeysFile) group.Verify?.Invoke(group, settings);
+        if (AppSettings.IsSection(group.Source))
+        {
+            var node = group.Source == TabsFile ? settings["Pinned"]! : settings;
+            if (document![group.Source] != node) document[group.Source] = node.DeepClone();
+            files[AppSettings.FileName] = document!;
+        }
         changed.Add(group.File);
     }
 
@@ -174,6 +181,7 @@ sealed class SettingsFiles(string root)
                 var pending = JsonSerializer.Deserialize<Dictionary<string, Change>>(File.ReadAllText(journal))!;
                 if (pending.Keys.Any(file => file is not (SyncState.FileName or WorkspaceCache) && !schema.Any(g => g.File == file)))
                     throw new InvalidDataException("同期の回復対象が不正です。");
+                using var writer = AppSettings.WriteLock(root);
                 new SettingsFiles(root).Rollback(pending);
             }
             return gate;
@@ -195,8 +203,9 @@ sealed class SettingsFiles(string root)
 
     internal void Commit(SyncState? state = null)
     {
-        CheckUnchanged();
         if (changed.Count == 0 && state == null) return;
+        using var guard = AppSettings.WriteLock(root);
+        CheckUnchanged();
         var backup = Path.Combine(root, "SyncBackups", DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff"));
         var pending = new Dictionary<string, Change>();
         foreach (var file in changed)
@@ -204,7 +213,6 @@ sealed class SettingsFiles(string root)
             if (originals[file] is string original) AtomicFile.Write(Path.Combine(backup, file), original);
             var data = file switch
             {
-                TabsFile => files[file]["Pinned"]!,
                 "Workspaces.json" => files[file]["Items"]!,
                 "Tools.json" => new JsonObject { ["SchemaVersion"] = 1, ["Tools"] = files[file]["Items"]!.DeepClone() },
                 _ => files[file]

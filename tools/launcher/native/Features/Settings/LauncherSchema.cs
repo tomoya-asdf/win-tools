@@ -7,7 +7,7 @@ static class LauncherSchema
 {
     internal static readonly SettingsFiles.Group[] Groups = SettingsFiles.Schema(
         ShortcutSettings.Bindings.ToDictionary(b => b.Id.ToString(), b => b.Default),
-        ToolTabs.DefaultKinds, Verify, () => ShortcutSettings.Load().Serialize());
+        ToolTabs.DefaultKinds, Verify);
 
     static void Verify(SettingsFiles.Group group, JsonObject result)
     {
@@ -15,11 +15,11 @@ static class LauncherSchema
         switch (group.Id)
         {
             case "appearance":
-                var themes = result["CustomThemes"]!.GetValue<string>();
+                var themes = result["CustomThemes"]!.AsArray();
                 var selected = result["Theme"]!.GetValue<string>();
-                var theme = ThemeSelection.Read(selected, themes);
-                if (theme.Selected != selected || theme.Custom.Length != JsonNode.Parse(themes)!.AsArray().Count) throw Invalid();
-                result["CustomThemes"] = theme.SerializeCustom();
+                var theme = ThemeSelection.Read(selected, themes.ToJsonString());
+                if (theme.Selected != selected || theme.Custom.Length != themes.Count) throw Invalid();
+                result["CustomThemes"] = JsonNode.Parse(theme.SerializeCustom());
                 break;
             case "workspace":
                 var style = result.Deserialize<WorkspaceAppearance>()!;

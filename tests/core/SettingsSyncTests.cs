@@ -19,13 +19,13 @@ static class SettingsSyncTests
 
     internal static async Task Run(string root)
     {
-        var schema = SettingsFiles.Schema([], [], (_, _) => { }, () => "{}");
+        var schema = SettingsFiles.Schema([], [], (_, _) => { });
         var groups = schema.Where(g => g.Id is "appearance" or "mouse").ToArray();
         var dir = Directory.CreateDirectory(Path.Combine(root, "cloud")).FullName;
         var repo = new SyncEndpoint("", dir, 0, SyncStore.Folder);
         var store = new SyncStore(repo, SyncState.Default);
         string a = Path.Combine(root, "alpha"), b = Path.Combine(root, "beta");
-        string Palette(string pc) => Path.Combine(pc, "WinToolsPalette.json");
+        string Palette(string pc) => Path.Combine(pc, AppSettings.FileName);
         async Task<SettingsMerge.Plan> Sync(string pc, bool manual = true)
         {
             using var gate = SettingsFiles.Lock(pc, schema);
@@ -33,14 +33,44 @@ static class SettingsSyncTests
             return await SettingsMerge.Run(pc, state, repo, groups, true, null,
                 manual ? _ => { } : null, () => { }, default);
         }
-        AtomicFile.Write(Palette(a), """{"SchemaVersion":1,"Theme":"Dark","Private":"local"}""");
+        AppSettings.Save(a, AppSettings.Launcher, """{"SchemaVersion":1,"Theme":"Dark","CustomThemes":"[]","WorkspaceOpacityPercent":80,"Private":"local"}""");
+        AppSettings.Save(a, AppSettings.Keys, """{"SchemaVersion":1,"Launch":"Alt+Q"}""");
+        AppSettings.Save(a, AppSettings.Tabs, """["Settings"]""");
+        AppSettings.Save(a, AppSettings.Workspace, """{"Monitor":"private-monitor"}""");
+        AppSettings.Save(a, AppSettings.Glaze, """{"InnerGap":9}""");
+        var config = JsonNode.Parse(File.ReadAllText(Palette(a)))!;
+        Check(config.AsObject().Count == 6 && (string?)config["Launcher"]!["Theme"] == "Dark" &&
+            (string?)config["Shortcuts"]!["Launch"] == "Alt+Q" && (string?)config["Tabs"]![0] == "Settings" &&
+            (int?)config["GlazeWM"]!["InnerGap"] == 9 && (string?)config["Workspace"]!["Monitor"] == "private-monitor",
+            "save preferences in one file");
+        Check(config["Launcher"]!["CustomThemes"] is JsonArray && config["Launcher"]!["WorkspaceOpacityPercent"] == null &&
+            (int?)config["Workspace"]!["WorkspaceOpacityPercent"] == 80, "group workspace style settings");
+        var subset = AppSettings.Parse(AppSettings.ExportLauncher(AppSettings.Get(config.AsObject(), AppSettings.Launcher)!));
+        Check(!subset.ContainsKey(AppSettings.Keys) && !subset.ToJsonString().Contains("private-monitor"), "export scope");
+        var exported = SettingsFormat.Parse(AppSettings.Get(subset, AppSettings.Launcher)!);
+        Check(Equals(exported["WorkspaceOpacityPercent"], 80) && Equals(exported["CustomThemes"], "[]"), "standalone export");
+        var update = new SettingsFiles(a);
+        var cards = schema.Single(g => g.Id == "cards");
+        var appearance = schema.Single(g => g.Id == "workspace");
+        var style = update.Export(appearance);
+        style["Width"] = 800;
+        update.Import(cards, cards.Defaults);
+        update.Import(appearance, style);
+        update.Commit();
+        var combined = JsonNode.Parse(File.ReadAllText(Palette(a)))!["Workspace"]!;
+        Check((int?)combined["WorkspaceOpacityPercent"] == 96 && (int?)combined["Width"] == 800 &&
+            (string?)combined["Monitor"] == "private-monitor", "multiple edits to a section preserve private fields");
+        var invalid = Path.Combine(root, "future");
+        AtomicFile.Write(Palette(invalid), """{"SchemaVersion":99}""");
+        await Reject<InvalidDataException>(() => Task.Run(() => AppSettings.Save(invalid, AppSettings.Tabs, "[]")));
+        Check(File.ReadAllText(Palette(invalid)).Contains("99"), "refuse to overwrite a future schema");
         await Sync(a);
         var old = await store.Read(default);
         await Sync(b);
         await Reject<IOException>(() => store.Write(old, default));
         Check(!File.ReadAllText(Palette(b)).Contains("Private"), "device-only settings");
-        AtomicFile.Write(Palette(a), """{"SchemaVersion":1,"Theme":"Forest","Private":"local"}""");
-        AtomicFile.Write(Palette(b), """{"SchemaVersion":1,"Theme":"Dark","FontSize":12}""");
+        AppSettings.Save(a, AppSettings.Launcher, """{"SchemaVersion":1,"Theme":"Forest","Private":"local"}""");
+        AppSettings.Save(b, AppSettings.Launcher, """{"SchemaVersion":1,"Theme":"Dark","FontSize":12}""");
         await Sync(a, false);
         var merge = await Sync(b, false);
         Check(merge.Download.Count == 1 && merge.Upload.Count == 1 &&
@@ -51,6 +81,10 @@ static class SettingsSyncTests
         var stable = await Sync(a, false);
         Check(stable.Download.Count + stable.Upload.Count == 0, "convergence");
         var stateA = SyncState.Load(a, schema);
+        Check(stateA.Current.Saved == null && stateA.Current.Snapshot.Count == 2, "share identical baseline");
+        var disconnected = SyncState.Load(a, schema);
+        disconnected.Update(null);
+        Check(disconnected.Current.Snapshot.Count == 2, "keep snapshot after disconnect");
         Check(SyncState.HistoryList(a, stateA.Active).Count() >= 2, "local history");
         var record = SyncState.HistoryList(a, stateA.Active).Last();
         var recovery = new SettingsFiles(a);
@@ -58,7 +92,7 @@ static class SettingsSyncTests
         stateA.Pause();
         recovery.Commit(stateA);
         Check(SyncState.Load(a, schema).Connection?.Automatic == false &&
-            (string?)JsonNode.Parse(File.ReadAllText(Palette(a)))!["Theme"] == "Dark", "history restore and pause");
+            (string?)JsonNode.Parse(File.ReadAllText(Palette(a)))!["Launcher"]!["Theme"] == "Dark", "history restore and pause");
         var doc = await store.Read(default);
         Check(doc.Devices!.Count == 2, "device list");
         doc.Devices[stateA.DeviceId] = doc.Devices[stateA.DeviceId] with { Paused = true };
@@ -73,13 +107,13 @@ static class SettingsSyncTests
 
         var pending = new Dictionary<string, object>
         {
-            ["WinToolsPalette.json"] = new { Before = "original", After = File.ReadAllText(Palette(a)) },
-            ["ToolTabs.json"] = new { Before = "old", After = "interrupted" }
+            [AppSettings.FileName] = new { Before = "original", After = File.ReadAllText(Palette(a)) },
+            ["Tools.json"] = new { Before = "old", After = "interrupted" }
         };
-        AtomicFile.Write(Path.Combine(a, "ToolTabs.json"), "subsequently edited");
+        AtomicFile.Write(Path.Combine(a, "Tools.json"), "subsequently edited");
         AtomicFile.Write(Path.Combine(a, "SettingsSync.pending.json"), JsonSerializer.Serialize(pending));
         using (SettingsFiles.Lock(a, schema)) { }
-        Check(File.ReadAllText(Palette(a)) == "original" && File.ReadAllText(Path.Combine(a, "ToolTabs.json")) == "subsequently edited",
+        Check(File.ReadAllText(Palette(a)) == "original" && File.ReadAllText(Path.Combine(a, "Tools.json")) == "subsequently edited",
             "recovery after interruption");
 
         var workspaces = schema.Single(g => g.Id == "workspaces");

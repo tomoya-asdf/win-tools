@@ -8,7 +8,6 @@ sealed class ToolTabs : IDisposable
 {
     internal static readonly string[] DefaultKinds = CommandRegistry.DefaultTabs();
     const string DragFormat = "WinTools.ToolTab.Kind";
-    static string Store => Path.Combine(Program.UserDir,"ToolTabs.json");
     internal static bool CanHost(string kind) => CommandRegistry.FindGui(kind)?.Tab == true;
     internal static string[] Normalize(IEnumerable<string> kinds) => kinds.Where(CanHost).Distinct(StringComparer.Ordinal).ToArray();
     sealed class View(Tool tool)
@@ -23,7 +22,13 @@ sealed class ToolTabs : IDisposable
     readonly TabControl tabs;
     readonly TabPage search;
     readonly Dictionary<string,View> views;
-    readonly string storePath;
+    readonly string? storePath;
+    string[] ReadLayout()
+    {
+        string? json = storePath == null ? AppSettings.Read(Program.UserDir, AppSettings.Tabs) :
+            File.Exists(storePath) ? File.ReadAllText(storePath) : null;
+        return json == null ? DefaultKinds : Normalize(JsonSerializer.Deserialize<string[]>(json) ?? DefaultKinds);
+    }
     bool sessionReady;
     string[] pinned;
     bool disposing, editing;
@@ -36,11 +41,11 @@ sealed class ToolTabs : IDisposable
 
     internal ToolTabs(Launcher owner,TabControl tabs,TabPage search,ListView list,string? layoutPath=null)
     {
-        this.owner=owner;this.tabs=tabs;this.search=search;storePath=layoutPath??Store;
+        this.owner=owner;this.tabs=tabs;this.search=search;storePath=layoutPath;
         views=Catalog.Builtins().Where(t=>CanHost(t.Kind)).ToDictionary(t=>t.Kind,t=>new View(t),StringComparer.Ordinal);
         pinned=DefaultKinds.Where(views.ContainsKey).ToArray();
-        try { if(File.Exists(storePath)) pinned=Normalize(JsonSerializer.Deserialize<string[]>(File.ReadAllText(storePath))??DefaultKinds).Where(views.ContainsKey).ToArray(); }
-        catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException) { System.Diagnostics.Trace.WriteLine(e.Message); }
+        try { pinned=ReadLayout().Where(views.ContainsKey).ToArray(); }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException) { System.Diagnostics.Trace.WriteLine(e.Message); }
         foreach(string kind in pinned) AddTab(views[kind]);
         tabs.AllowDrop=list.AllowDrop=true;
         list.ItemDrag+=(_,e)=>{if(e.Item is ListViewItem {Tag:Tool tool} && CanHost(tool.Kind)) Drag(list,tool.Kind);};
@@ -92,12 +97,17 @@ sealed class ToolTabs : IDisposable
         foreach(Control c in view.Tab.Controls.Cast<Control>().Where(c=>c!=view.Content).ToArray())c.Dispose();
         view.Tab.Controls.Add(view.Content);
     }
-    internal void Reload() => SetLayout(Normalize(JsonSerializer.Deserialize<string[]>(File.ReadAllText(storePath))!)
+    internal void Reload() => SetLayout(ReadLayout()
         .Where(views.ContainsKey).ToArray(), persist:false);
     void SetLayout(string[] next,string? moved=null,bool persist=true)
     {
         if(pinned.SequenceEqual(next))return;
-        if(persist)NativeSettings.Atomic(storePath,JsonSerializer.Serialize(next));
+        if (persist)
+        {
+            var json = JsonSerializer.Serialize(next);
+            if (storePath == null) AppSettings.Save(Program.UserDir, AppSettings.Tabs, json);
+            else NativeSettings.Atomic(storePath, json);
+        }
         bool membershipChanged=!pinned.ToHashSet(StringComparer.Ordinal).SetEquals(next);
         string? selected=moved??tabs.SelectedTab?.Tag as string;
         editing=true; tabs.SuspendLayout();
@@ -229,7 +239,7 @@ sealed class ToolTabs : IDisposable
         if(view.Window!=null||content.Parent!=view.Tab)return false;
         Unpin(view.Tool.Kind);if(view.Tab!=null||content.Parent!=null)return false;
         Pin("ClipboardHistory",0);
-        return pinned[0]=="ClipboardHistory"&&JsonSerializer.Deserialize<string[]>(File.ReadAllText(storePath))!.SequenceEqual(pinned);
+        return pinned[0]=="ClipboardHistory"&&ReadLayout().SequenceEqual(pinned);
     }
     public void Dispose(){if(disposing)return;disposing=true;foreach(var view in views.Values){view.Window?.Dispose();view.Content.Dispose();}}
 }

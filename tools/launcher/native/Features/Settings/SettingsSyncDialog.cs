@@ -131,6 +131,16 @@ static class SettingsSyncDialog
         items.Controls.Add(NativeUi.Heading("他の PC と共有する設定"));
         items.Controls.Add(NativeUi.Description("チェックを外した項目はこの PC の値を使います。同期先の既存データは残ります。"));
         var choices = LauncherSchema.Groups.ToDictionary(group => group, group => new CheckBox { Text = group.Label, AutoSize = true });
+        NativeUi.ActionRow(items).Controls.AddRange([
+            Launcher.Button("起動先を除いて選択", () =>
+            {
+                foreach (var (group, box) in choices) box.Checked = !group.Catalog;
+            }),
+            Launcher.Button("すべて外す", () =>
+            {
+                foreach (var box in choices.Values) box.Checked = false;
+            })
+        ]);
         foreach (var (group, box) in choices)
         {
             if (group.Id == "workspaces") items.Controls.Add(NativeUi.Heading("起動先を含む登録（変更時に手動確認）"));

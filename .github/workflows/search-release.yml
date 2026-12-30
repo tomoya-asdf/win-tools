@@ -4,7 +4,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
   pull_request:
-    paths: ['tools/search/**', 'tools/explorer/**', 'tools/workspace/**', 'tools/core/**', 'tools/cli/**', 'tools/mcp/**', 'tools/glazewm/**', 'tests/core/**', 'tests/integration/**', '.github/workflows/search-release.yml', 'tests/search/**', 'tools/launcher/**', 'tests/launcher/**', 'Build-WinTools.bat', 'WinToolsPalette.json']
+    paths: ['tools/search/**', 'tools/explorer/**', 'tools/workspace/**', 'tools/core/**', 'tools/cli/**', 'tools/mcp/**', 'tools/glazewm/**', 'tests/core/**', 'tests/integration/**', '.github/workflows/search-release.yml', 'tests/search/**', 'tools/launcher/**', 'tests/launcher/**', 'Build-WinTools.bat', 'WinToolsSettings.json']
 permissions:
   contents: read
 jobs:

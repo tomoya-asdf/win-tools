@@ -1,10 +1,17 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace WinTools;
 
 sealed record SyncProfile(SyncEndpoint Remote, bool Automatic, DateTimeOffset LastSync, JsonObject Ancestor);
-sealed record LocalProfile(JsonObject Snapshot, SyncProfile? Connection);
+sealed record LocalProfile(
+    [property: JsonPropertyName("Snapshot"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    JsonObject? Saved, SyncProfile? Connection)
+{
+    // Until this profile diverges, the sync baseline is also its saved configuration.
+    internal JsonObject Snapshot => Saved ?? Connection?.Ancestor ?? throw new InvalidDataException("プロファイルの設定がありません。");
+}
 
 sealed class SyncState
 {
@@ -44,12 +51,13 @@ sealed class SyncState
         return state;
     }
 
-    internal void Update(SyncProfile? next) => Profiles[Active] = Current with { Connection = next };
+    internal void Update(SyncProfile? next) => Profiles[Active] = new(next == null ? Current.Snapshot : Current.Saved, next);
     internal void SaveActive(SettingsFiles files, SettingsFiles.Group[] schema, JsonObject extra)
     {
         var groups = schema.Where(g => Current.Snapshot.ContainsKey(g.Id) ||
             Connection?.Ancestor.ContainsKey(g.Id) == true || extra.ContainsKey(g.Id));
-        Profiles[Active] = Current with { Snapshot = Capture(files, groups) };
+        var snapshot = Capture(files, groups);
+        Profiles[Active] = new(JsonNode.DeepEquals(snapshot, Connection?.Ancestor) ? null : snapshot, Connection);
     }
     internal void Pause()
     {

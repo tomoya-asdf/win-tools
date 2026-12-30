@@ -119,4 +119,7 @@ coverage*.xml
 # Inventory staging and local launcher settings
 .wintools-*.tmp
 /WinToolsPalette.psd1
+/WinToolsPalette.json
 /WinToolsPalette.json.bak
+/SettingsSync.json
+/WinToolsSettings.json.lock

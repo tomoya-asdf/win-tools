@@ -45,12 +45,9 @@ static class NativeSmoke
             single[ShortcutSettings.Id.PaletteGlobal] != (ShortcutSettings.WinModifier | Keys.E) ||
             single[ShortcutSettings.Id.AppLauncherGlobal] != (Keys.Alt | Keys.F4) ||
             ShortcutSettings.Read(single.Serialize()).Text(ShortcutSettings.Id.PaletteGlobal) != "Win+E") return Fail();
-        var migrated = ShortcutSettings.Read("{\"SchemaVersion\":1,\"Launch\":\"Ctrl+Alt+Q\"}");
-        if (migrated.Text(ShortcutSettings.Id.Launch) != "Ctrl+Alt+Q" ||
-            migrated.Text(ShortcutSettings.Id.AppLauncherGlobal) != "Alt+W") return Fail();
-        var collision = ShortcutSettings.Read("{\"SchemaVersion\":1,\"Files\":\"Alt+W\"}");
-        if (collision.Text(ShortcutSettings.Id.Files) != "Alt+W" ||
-            collision[ShortcutSettings.Id.AppLauncherGlobal] != Keys.None) return Fail();
+        var partial = ShortcutSettings.Read("{\"SchemaVersion\":1,\"Launch\":\"Ctrl+Alt+Q\"}");
+        if (partial.Text(ShortcutSettings.Id.Launch) != "Ctrl+Alt+Q" ||
+            partial.Text(ShortcutSettings.Id.AppLauncherGlobal) != "Alt+W") return Fail();
         var targetId = "tool:CustomTool:7e7be1fa-6c8c-4dc5-8152-5f838579b596";
         var targetKeys = ShortcutSettings.Create(new Dictionary<ShortcutSettings.Id,string>(),
             new Dictionary<string,string> { [targetId] = "Win+F8" });
@@ -72,11 +69,9 @@ static class NativeSmoke
     {
         string a = Path.Combine(root, "pc-a"), b = Path.Combine(root, "pc-b");
         var groups = LauncherSchema.Groups;
-        var paletteA = Path.Combine(a, "WinToolsPalette.json");
-        var paletteB = Path.Combine(b, "WinToolsPalette.json");
-        AtomicFile.Write(paletteA, """{"SchemaVersion":1,"Theme":"Dark","AltLeftMove":false,"TemporaryRetentionDays":3,"Other":"private-value"}""");
-        AtomicFile.Write(Path.Combine(a, "KeyboardShortcuts.json"), """{"SchemaVersion":1,"Launch":"Alt+Q","Target:private-value":"F9"}""");
-        AtomicFile.Write(Path.Combine(a, "WorkspaceAppearance.json"), """{"DefaultWallpaper":"private-value","Monitor":"private-value","NameSize":22}""");
+        AppSettings.Save(a, AppSettings.Launcher, """{"SchemaVersion":1,"Theme":"Dark","AltLeftMove":false,"TemporaryRetentionDays":3,"Other":"private-value"}""");
+        AppSettings.Save(a, AppSettings.Keys, """{"SchemaVersion":1,"Launch":"Alt+Q","Target:private-value":"F9"}""");
+        AppSettings.Save(a, AppSettings.Workspace, """{"DefaultWallpaper":"private-value","Monitor":"private-value","NameSize":22}""");
         AtomicFile.Write(Path.Combine(a, "search","SearchSettings.json"), """{"schemaVersion":1,"fileRoots":["private-value"],"maxResults":500,"allowContentCache":true}""");
         var first = SettingsMerge.Compare(a, groups, null, GitHubSettingsStore.Decode(null), null);
         var payload = GitHubSettingsStore.Encode(first.Document);
@@ -93,17 +88,17 @@ static class NativeSmoke
         info["private"] = false;
         try { GitHubSettingsStore.Verify(repo.Account, repo.Name, info, repo.Id); return Fail(); }
         catch (InvalidOperationException) { }
-        AtomicFile.Write(paletteB, """{"SchemaVersion":1,"TemporaryRetentionDays":14}""");
+        AppSettings.Save(b, AppSettings.Launcher, """{"SchemaVersion":1,"TemporaryRetentionDays":14}""");
         var second = SettingsMerge.Compare(b, groups, null, remote, null);
         second.Local.Commit();
-        var palette = Palette.Parse(File.ReadAllText(paletteB));
+        var palette = Palette.Parse(AppSettings.Read(b, AppSettings.Launcher)!);
         if (!Equals(palette["Theme"], "Dark") || !Equals(palette["AltLeftMove"], false) ||
             !Equals(palette["TemporaryRetentionDays"], 14) || !Directory.Exists(Path.Combine(b,"SyncBackups"))) return Fail();
         var profile = new SyncProfile(repo, true, DateTimeOffset.Now, second.After);
         var same = SettingsMerge.Compare(b, groups, profile, remote, null);
         if (same.Upload.Count != 0 || same.Download.Count != 0) return Fail();
         palette["AltLeftMove"] = true;
-        AtomicFile.Write(paletteB, Palette.Serialize(palette));
+        AppSettings.Save(b, AppSettings.Launcher, Palette.Serialize(palette));
         remote.Groups["appearance"]!["Theme"] = "Forest";
         var merge = SettingsMerge.Compare(b, groups.Where(g => g.Id is "mouse" or "appearance"), profile, remote, null);
         if (merge.Upload.Count != 1 || merge.Download.Count != 1 || !merge.Document.Groups.ContainsKey("keys") ||
@@ -116,7 +111,7 @@ static class NativeSmoke
         try { SettingsMerge.Compare(b, groups, profile, remote, null); return Fail(); }
         catch (InvalidOperationException) { }
         var resolve = SettingsMerge.Compare(b, groups, profile, remote, (_, _, _) => false);
-        AtomicFile.Write(paletteB, """{"SchemaVersion":1}""");
+        AppSettings.Save(b, AppSettings.Launcher, """{"SchemaVersion":1}""");
         try { resolve.Local.Commit(); return Fail(); }
         catch (IOException) { }
         remote.Groups["mouse"]!["Untrusted"] = "ignored";
@@ -363,8 +358,7 @@ static class NativeSmoke
         var layout=ExplorerLayout.Default() with {Columns=3,Panes=Enumerable.Range(0,6).Select(i=>ExplorerLayout.NewPane($@"C:\{i}") with {Name=$"作業 {i}"}).ToArray(),Active=5};
         var layoutRead=System.Text.Json.JsonSerializer.Deserialize<ExplorerLayout>(System.Text.Json.JsonSerializer.Serialize(layout))?.Normalize();
         if(layoutRead==null||layoutRead.Panes.Length!=6||layoutRead.Columns!=3||layoutRead.Active!=5||layoutRead.Panes[5].Tabs[0].Path!=@"C:\5")return Fail();
-        var migrated=Palette.ParseLegacy("@{\nSchemaVersion = 2\nTheme = 'Dark'\nShowInTaskbar = $true\nWindowWidth = 900\n}");
-        var parsed=Palette.Parse(Palette.Serialize(migrated));
+        var parsed=Palette.Parse("""{"SchemaVersion":1,"Theme":"Dark","ShowInTaskbar":true,"WindowWidth":900}""");
         if(!Equals(parsed["Theme"],"Dark")||!Equals(parsed["ShowInTaskbar"],true)||!Equals(parsed["WindowWidth"],900))return Fail();
         var sample = System.Text.Encoding.Unicode.GetBytes("WinTools smoke test 定型文");
         var encrypted = UserDataProtection.Transform(sample, true);
