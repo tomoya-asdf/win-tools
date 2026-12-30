@@ -1,5 +1,3 @@
-using Microsoft.Win32;
-
 namespace WinTools;
 
 // Stable IDs are independent of labels and tab text. Empty strings explicitly disable bindings.
@@ -22,7 +20,6 @@ sealed class ShortcutSettings
     ];
     internal const Keys WinModifier = (Keys)0x80000;
     internal static readonly Id[] Tabs = [Id.Tools, Id.Files, Id.Grep, Id.Clipboard, Id.History, Id.Settings];
-    internal static string PathName => Path.Combine(Program.UserDir, "KeyboardShortcuts.json");
     readonly Dictionary<Id, Keys> keys;
     internal IReadOnlyDictionary<string, Keys> TargetKeys { get; }
     const string TargetPrefix = "Target:";
@@ -36,21 +33,9 @@ sealed class ShortcutSettings
     internal string Text(Id id) => Format(keys[id]);
     internal static ShortcutSettings Defaults() => Create(Bindings.ToDictionary(b => b.Id, b => b.Default));
 
-    internal static ShortcutSettings Load()
-    {
-        if (File.Exists(PathName)) return Read(File.ReadAllText(PathName));
-        // Preserve the registered launcher key from previous versions. Missing registry value means disabled.
-        using var registry = Registry.CurrentUser.OpenSubKey(@"Software\WinTools");
-        var values = Bindings.ToDictionary(b => b.Id, b => b.Default);
-        values[Id.Launch] = registry?.GetValue("LaunchHotkey") as string ?? "";
-        // A previously configured launcher key may equal a newly introduced default local binding.
-        // Preserve the existing global registration instead of discarding all settings.
-        var launch = Parse(values[Id.Launch], true, Id.Launch);
-        if (launch != Keys.None)
-            foreach (var b in Bindings.Where(b => b.Id != Id.Launch))
-                if (Parse(values[b.Id], b.Global, b.Id) == launch) values[b.Id] = "";
-        return Create(values);
-    }
+    internal static ShortcutSettings Load() =>
+        AppSettings.Read(Program.UserDir, AppSettings.Keys) is string text ? Read(text) : Defaults();
+
     internal static ShortcutSettings Read(string json)
     {
         var data = Palette.Parse(json);
@@ -58,12 +43,6 @@ sealed class ShortcutSettings
             throw new InvalidDataException("未対応のショートカット設定バージョンです。");
         var values = Bindings.ToDictionary(b => b.Id, b => data.TryGetValue(b.Id.ToString(), out var v)
             ? v as string ?? throw new InvalidDataException("ショートカット設定値が不正です: " + b.Id) : b.Default);
-        if (!data.ContainsKey(nameof(Id.AppLauncherGlobal)))
-        {
-            var proposed = Parse(values[Id.AppLauncherGlobal], true, Id.AppLauncherGlobal);
-            if (Bindings.Any(b => b.Id != Id.AppLauncherGlobal && Parse(values[b.Id], b.Global, b.Id) == proposed))
-                values[Id.AppLauncherGlobal] = "";
-        }
         var targets = data.Where(pair => pair.Key.StartsWith(TargetPrefix, StringComparison.OrdinalIgnoreCase))
             .ToDictionary(pair => pair.Key[TargetPrefix.Length..], pair => pair.Value as string
                 ?? throw new InvalidDataException("ツールのショートカット設定値が不正です。"), StringComparer.OrdinalIgnoreCase);
@@ -79,13 +58,13 @@ sealed class ShortcutSettings
     }
     internal void Save()
     {
-        if (File.Exists(PathName))
+        if (AppSettings.Read(Program.UserDir, AppSettings.Keys) is string original)
         {
-            try { Read(File.ReadAllText(PathName)); }
+            try { Read(original); }
             catch (Exception e) when (e is System.Text.Json.JsonException or InvalidDataException or ArgumentException)
-            { File.Copy(PathName, PathName + ".invalid-" + Guid.NewGuid().ToString("N") + ".bak"); }
+            { AtomicFile.Write(Path.Combine(Program.UserDir, "Shortcuts.invalid-" + Guid.NewGuid().ToString("N") + ".bak"), original); }
         }
-        NativeSettings.Atomic(PathName, Serialize());
+        AppSettings.Save(Program.UserDir, AppSettings.Keys, Serialize());
     }
     internal static ShortcutSettings Create(IReadOnlyDictionary<Id, string> values, IReadOnlyDictionary<string, string>? targets = null)
     {

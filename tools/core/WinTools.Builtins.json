@@ -175,7 +175,7 @@
     "Icon": "image"
   },
   {
-    "Name": "GlazeWM 設定",
+    "Name": "GlazeWM-Helper 設定",
     "Kind": "GlazeSettings",
     "Keywords": "glaze wm awesome タイル 仮想デスクトップ モニター 配置 タイトルバー",
     "GuiOnly": true,

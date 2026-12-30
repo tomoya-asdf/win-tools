@@ -97,7 +97,7 @@ static class NativeUi
             button.FlatStyle=FlatStyle.Flat;button.UseVisualStyleBackColor=false;
             button.FlatAppearance.BorderColor=border;button.BackColor=surface;
             button.FlatAppearance.MouseOverBackColor=Blend(surface,accent);
-            if(button.Text is "保存" or "検索" or "開く" or "適用" or "保存（次回起動時に反映）" or "実行" or "Excel に保存"){
+            if(button.Text is "保存" or "検索" or "開く" or "適用" or "保存して反映" or "選択を保存して今すぐ同期" or "実行" or "Excel に保存"){
                 button.BackColor=primary;button.ForeColor=ThemeColors.Foreground(primary);
                 button.FlatAppearance.MouseOverBackColor=Blend(primary,button.ForeColor);
             }

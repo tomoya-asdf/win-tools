@@ -2,14 +2,14 @@ namespace WinTools;
 
 static class GlazeEditor
 {
-    static Form? help;
+    static GlazeHelp? help;
     internal static void CloseHelp() => help?.Close();
 
     static (Form Dialog, ListView List, FlowLayoutPanel Actions) Window(Launcher owner, string title, string hint)
     {
         var dialog = new Form
         {
-            Text = "Win Tools | GlazeWM — " + title, Font = owner.Font, Icon = Program.AppIcon.Value,
+            Text = "Win Tools | GlazeWM-Helper — " + title, Font = owner.Font, Icon = Program.AppIcon.Value,
             ClientSize = new Size(880, 610), MinimumSize = new Size(560, 380), KeyPreview = true,
             StartPosition = FormStartPosition.CenterScreen, Padding = new Padding(12)
         };
@@ -38,43 +38,9 @@ static class GlazeEditor
     internal static void ToggleHelp(Launcher owner, GlazeProfile.Binding[] bindings, string style)
     {
         if (help is { IsDisposed: false }) { CloseHelp(); return; }
-        var (dialog, list, actions) = Window(owner, "ショートカット一覧", $"現在の配置　{style}　　　Alt+?（Alt+Shift+/）または Esc で閉じる");
-        help = dialog;
-        dialog.FormClosed += (_, _) => help = null;
-        Columns(list);
-        var search = new TextBox { PlaceholderText = "キー・操作・コマンドで検索", Width = 360 };
-        var rows = new List<ListViewItem>();
-        void Add(string group, string keys, string label, string command = "")
-        {
-            if (keys != "") rows.Add(new ListViewItem(new[] { group, keys, label }) { ToolTipText = command });
-        }
-        foreach (var (key, label) in GlazeShortcuts.Extras)
-            Add("補助操作", key == GlazeShortcuts.Help ? "Alt+?  (Alt+Shift+/)" : ShortcutSettings.Format(key), label);
-        Add("マウス", "Alt+左 / 右ドラッグ", "移動 / サイズ変更");
-        Add("マウス", "Alt+中クリック", "窓を閉じる");
-        foreach (var item in ShortcutSettings.Bindings.Where(b => b.Global))
-            Add("Win Tools", owner.Shortcuts.Text(item.Id), item.Label);
-        foreach (var row in bindings)
-            Add(row.Mode == "" ? "GlazeWM" : row.Mode, string.Join(", ", row.Keys.Select(GlazeShortcuts.Display)),
-                GlazeShortcuts.Describe(row), string.Join(", ", row.Commands));
-        void Filter()
-        {
-            list.BeginUpdate();
-            list.Items.Clear();
-            list.Items.AddRange(rows.Where(r => r.SubItems.Cast<ListViewItem.ListViewSubItem>()
-                .Any(s => s.Text.Contains(search.Text, StringComparison.OrdinalIgnoreCase)) ||
-                r.ToolTipText.Contains(search.Text, StringComparison.OrdinalIgnoreCase)).ToArray());
-            list.EndUpdate();
-        }
-        search.TextChanged += (_, _) => Filter();
-        actions.Controls.Add(search);
-        actions.Controls.Add(Launcher.Button("閉じる", dialog.Close));
-        Filter();
-        owner.Theme(dialog);
-        dialog.TopMost = true;
-        dialog.Show();
-        dialog.Activate();
-        search.Focus();
+        help = new GlazeHelp(owner, bindings, style);
+        help.FormClosed += (_, _) => help = null;
+        help.Open();
     }
 
     internal static void Edit(Launcher owner, Form parent, bool rules)

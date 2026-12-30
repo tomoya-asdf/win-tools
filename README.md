@@ -1,21 +1,13 @@
 # win-tools
 
-[v2.13.9 のデスクトップ共通 API・実機テスト](docs/desktop-host.md) ｜ [Alt+ドラッグ操作](docs/glazewm.md)
+Windows 10 / 11 x64 用の常駐ツール集です。[Releases](https://github.com/tomoya-asdf/win-tools/releases) の ZIP を展開し、`WinTools.Launcher.exe` を起動します。
 
-Windows 10/11 x64 向けツール集（v2.13.9）。Alt+W のツリー型アプリランチャー、アイコン付きコマンドパレット、ツール・ワークスペース別のグローバルショートカット、GlazeWM と Windows 仮想デスクトップの同期・モニター別配置保存、Awesome WM 操作の連携、独立プロセスの分割エクスプローラ、カスタムテーマ、Everything連携・正規表現検索・NTFS/USN差分更新、現在のデスクトップのワークスペース登録に対応しています。対応環境と制限は[作業ワークスペース](docs/virtual-desktop.md)・[検索](docs/search.md)を参照してください。
+| 目的 | ガイド |
+| --- | --- |
+| アプリを開く | [Alt+W でアプリ一覧、Ctrl+Shift+Space で検索](docs/launcher.md) |
+| ウィンドウを操作する | [Alt+マウス](docs/launcher.md#altマウス操作)・[GlazeWM-Helper](docs/glazewm.md)・[仮想デスクトップ](docs/virtual-desktop.md) |
+| 設定を管理する | [同期・復元・プロファイル](docs/launcher.md#設定を同期する)・[起動設定・右クリック登録](docs/setup.md) |
+| ファイルを扱う | [検索・Grep](docs/search.md)・[一覧作成](docs/excel-macros.md)・[比較](docs/files.md)・[一時保存](docs/temporary-save.md)・[ログ](docs/logs.md) |
+| 自動化・開発 | [CLI](docs/cli.md)・[MCP](docs/mcp.md)・[ビルドと検証](docs/development.md)・[デスクトップ API](docs/desktop-host.md) |
 
-[Releases](https://github.com/tomoya-asdf/win-tools/releases) の ZIP を展開し、直下の `WinTools.Launcher.exe` を実行します。ソースから作る場合は Windows x64、.NET 10 SDK、Rust、Visual Studio C++ ビルドツールを用意して `Build-WinTools.bat` を実行し、`bin/WinTools.Launcher.exe` を起動します。
-
-- [ランチャー・分割エクスプローラ・常駐・クリップボード・作業ワークスペース](docs/launcher.md)
-- [スタートアップ・起動キー・右クリック登録](docs/setup.md)
-- [GlazeWM / Awesome WM 操作プロファイル](docs/glazewm.md)
-- [ファイル検索・Grep・暗号化インデックス](docs/search.md)
-- [ファイル一覧・Excel シート一覧](docs/excel-macros.md)
-- [フォルダ比較](docs/files.md)・[一時保存](docs/temporary-save.md)・[ログ表示](docs/logs.md)
-- [共通CLI・コマンドパレット](docs/cli.md)
-- [MCP Server・権限設定](docs/mcp.md)
-- [開発・検証・リリース（WinTools.Core・共通コマンド登録）](docs/development.md)
-
-更新は設定の「その他 → アップデートの確認」または通知領域から行います。v2.6.0 では旧検索キャッシュを再構築するため、[移行手順](docs/search.md#暗号化と移行) を確認してください。
-
-ライセンス: [MIT](LICENSE)
+[変更履歴](CHANGELOG.md) · [MIT ライセンス](LICENSE)

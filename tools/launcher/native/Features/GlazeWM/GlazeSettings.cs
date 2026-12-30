@@ -10,7 +10,7 @@ static class GlazeSettings
         var integration = owner.Glaze ?? throw new InvalidOperationException("常駐ランチャーから起動してください。");
         var dialog = new Form
         {
-            Text = "Win Tools | GlazeWM", Font = owner.Font, Icon = Program.AppIcon.Value,
+            Text = "Win Tools | GlazeWM-Helper", Font = owner.Font, Icon = Program.AppIcon.Value,
             StartPosition = FormStartPosition.CenterScreen, ClientSize = new Size(780, 640),
             MinimumSize = new Size(480, 400)
         };
@@ -92,7 +92,6 @@ static class GlazeSettings
         var border = Check("フォーカス中のウィンドウにカラー枠を表示する", options.FocusBorder);
         var inner = Number("ウィンドウ間隔 (px)", options.InnerGap);
         var outer = Number("画面端の余白 (px)", options.OuterGap);
-        panel.Controls.Add(NativeUi.Description("Alt+左ドラッグで窓を移動、Alt+右ドラッグでサイズ調整。タイル窓は移動開始時にフロートになります。"));
 
         Heading("モニター・ワークスペース別の配置");
         var autoSave = Check("配置を自動保存する", options.AutoSaveLayouts);

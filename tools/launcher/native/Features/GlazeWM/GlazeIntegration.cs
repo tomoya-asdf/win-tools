@@ -11,7 +11,7 @@ sealed class GlazeIntegration : IDisposable
     internal const string HelperName = "wintools-glazewm.exe";
     internal const string ConfigName = "WinTools.GlazeWM.yaml";
     static string EnabledPath => Path.Combine(Program.UserDir, "GlazeWM.enabled");
-    static string OptionsPath => Path.Combine(Program.UserDir, "GlazeWM.Settings.json");
+    static string? SavedOptions() => AppSettings.Read(Program.UserDir, AppSettings.Glaze);
     static string UserConfig => Path.Combine(Program.UserDir, ConfigName);
     static string ActiveConfig => Path.Combine(Program.UserDir, "WinTools.GlazeWM.Active.yaml");
     static string HelperPath => Path.Combine(Program.SupportDir, HelperName);
@@ -108,8 +108,8 @@ sealed class GlazeIntegration : IDisposable
         this.owner = owner;
         try
         {
-            Options = File.Exists(OptionsPath)
-                ? JsonSerializer.Deserialize<GlazeProfile.Options>(File.ReadAllText(OptionsPath), Program.Json) ?? new()
+            Options = SavedOptions() is string text
+                ? JsonSerializer.Deserialize<GlazeProfile.Options>(text, Program.Json) ?? new()
                 : GlazeProfile.Defaults(File.ReadAllText(File.Exists(UserConfig) ? UserConfig : Path.Combine(Program.SupportDir, ConfigName)));
         }
         catch (Exception e) { Trace.WriteLine(e.Message); Options = new(); }
@@ -119,6 +119,13 @@ sealed class GlazeIntegration : IDisposable
             if (dirty) await Tick();
         };
         timer.Tick += async (_, _) => await Tick();
+    }
+
+    internal async Task ReloadOptions()
+    {
+        var next = JsonSerializer.Deserialize<GlazeProfile.Options>(SavedOptions()!, Program.Json)!;
+        if (Enabled) await Apply(next, explicitApply: false);
+        else Options = next;
     }
 
     internal async void Restore()
@@ -208,7 +215,7 @@ sealed class GlazeIntegration : IDisposable
         try
         {
             if (disposed) return;
-            if (!File.Exists(HelperPath)) throw new FileNotFoundException("GlazeWM 補助ツールを含む最新の配布 ZIP を展開してください。", HelperPath);
+            if (!File.Exists(HelperPath)) throw new FileNotFoundException("GlazeWM-Helperを含む最新の配布 ZIP を展開してください。", HelperPath);
             string executable = FindGlaze();
             bool synchronize = options.SyncDesktops && await VirtualDesktopControl.EnsureAsync() && VirtualDesktopControl.WritesAllowed;
             if (options.SyncDesktops && !synchronize && explicitApply)
@@ -283,7 +290,7 @@ sealed class GlazeIntegration : IDisposable
             syncConfigured = synchronize && recognized;
             mapping = syncConfigured ? nextMapping : new(StringComparer.Ordinal);
             Options = options;
-            NativeSettings.Atomic(OptionsPath, JsonSerializer.Serialize(Options, new JsonSerializerOptions { WriteIndented = true }));
+            AppSettings.Save(Program.UserDir, AppSettings.Glaze, JsonSerializer.Serialize(Options));
             NativeSettings.Atomic(EnabledPath, recognized && !synchronize ? GlazeInstance() ?? "enabled" : "enabled");
             StartHelper();
             ResetObservation(keepRestored: running && recognized);
@@ -336,7 +343,7 @@ sealed class GlazeIntegration : IDisposable
         start.ArgumentList.Add("--parent");
         start.ArgumentList.Add(Environment.ProcessId.ToString());
         if (follow) start.ArgumentList.Add("--focus-follows-cursor");
-        helper = Process.Start(start) ?? throw new IOException("GlazeWM 補助ツールを起動できません。");
+        helper = Process.Start(start) ?? throw new IOException("GlazeWM-Helperを起動できません。");
         helperFollowsCursor = follow;
     }
 

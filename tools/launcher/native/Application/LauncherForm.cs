@@ -2,18 +2,18 @@ using System.Diagnostics;
 using System.Text.Json;
 
 namespace WinTools;
-sealed class Launcher : Form, IMessageFilter
+sealed class Launcher : LauncherWindow
 {
-    readonly Palette palette=new(); readonly TabControl tabs=new(){Dock=DockStyle.Fill,DrawMode=TabDrawMode.OwnerDrawFixed,SizeMode=TabSizeMode.Normal,Multiline=true}; readonly TextBox input=new(){Dock=DockStyle.Fill}; readonly ListView list=new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly ComboBox category=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=145}; readonly Label status=new(){AutoSize=true}; readonly Button back=new(){Text="上の階層へ",AutoSize=true};
+    Palette palette => Settings; readonly TabControl tabs=new(){Dock=DockStyle.Fill,DrawMode=TabDrawMode.OwnerDrawFixed,SizeMode=TabSizeMode.Normal,Multiline=true}; readonly TextBox input=new(){Dock=DockStyle.Fill}; readonly ListView list=new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly ComboBox category=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=145}; readonly Label status=new(){AutoSize=true}; readonly Button back=new(){Text="上の階層へ",AutoSize=true};
     readonly System.Windows.Forms.Timer workspaceStatusTimer = new() { Interval = 5000 };
     readonly ToolIcons.Renderer toolIcons = new();
     bool workspaceStatusBusy;
     Dictionary<Guid, WorkspaceStore.DesktopBinding>? workspaceBindings;
     HashSet<Guid>? workspaceDesktops;
-    readonly int configuredWidth, configuredHeight;
+    int configuredWidth, configuredHeight;
     Rectangle? restoredBounds;
     bool expanded;
-    List<Tool> items=[]; string? folder; int revision; bool busy; readonly bool dark; readonly System.Windows.Forms.Timer dismiss=new(){Interval=220};
+    List<Tool> items=[]; string? folder; int revision; bool busy; bool dark;
     readonly Dictionary<string, DateTimeOffset> latest = new(StringComparer.OrdinalIgnoreCase);
     readonly ToolTabs toolTabs;
     internal Control ClipboardPage => toolTabs.ClipboardContent;
@@ -33,59 +33,64 @@ sealed class Launcher : Form, IMessageFilter
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal GlazeIntegration? Glaze { get; set; }
     internal Action? RefreshTemporaryCopies;
+    internal event Action? SyncedSettings;
+    internal Func<bool>? HasUnsavedSettings;
+    internal event Action<Palette>? PaletteChanged;
+    internal void ReloadPalette()
+    {
+        var next = new Palette();
+        NativeUi.ActiveTheme = next.Colors;
+        dark = next.Dark;
+        dragEnabled = next.Bool("DragToMove", true);
+        ApplyPalette(next);
+        int width = next.Int("WindowWidth",1300,700,2400), height = next.Int("WindowHeight",800,460,1600);
+        if (width != configuredWidth || height != configuredHeight)
+        {
+            configuredWidth = width;
+            configuredHeight = height;
+            if (expanded) ToggleExpanded();
+            ClientSize = new(width,height);
+            NativeUi.FitToArea(this, Screen.FromControl(this).WorkingArea);
+        }
+        Round();
+        PaletteChanged?.Invoke(next);
+        SyncedSettings?.Invoke();
+        WorkspaceCard.RefreshAppearance();
+    }
+    internal async Task RefreshSyncedSettings(IEnumerable<SettingsFiles.Group> changed)
+    {
+        var ids = changed.Select(g => g.Id).ToHashSet();
+        if (ids.Overlaps(["window","appearance","mouse","cards"])) ReloadPalette();
+        if (ids.Contains("tabs")) toolTabs.Reload();
+        if (ids.Contains("workspace")) WorkspaceCard.RefreshAppearance();
+        if (ids.Contains("search")) ResetSearchViews();
+        if (ids.Overlaps(["tools","workspaces"])) ReloadCatalog();
+        if (ids.Contains("keys"))
+        {
+            Shortcuts = ShortcutSettings.Load();
+            if (GlobalHotkeys?.Restore(Shortcuts) is { } error) throw new InvalidOperationException(error);
+            ShortcutsReloaded?.Invoke();
+        }
+        if (ids.Contains("glaze") && Glaze != null) await Glaze.ReloadOptions();
+    }
+    internal event Action? ShortcutsReloaded;
     internal void RequestExit() => ExitRequested?.Invoke();
     internal void RequestRestart() => RestartRequested?.Invoke();
-    internal void HideToTray(){ dismiss.Stop(); Hide(); }
-    internal async void Reveal(){
-        if (!Visible)
-        {
-            var startLocation = palette.Choice("StartLocation", "Cursor", "Center", "Cursor", "Last");
-            if (startLocation is "Cursor" or "Center")
-            {
-                var point = Cursor.Position;
-                var area = Screen.FromPoint(point).WorkingArea;
-                if (expanded) ToggleExpanded();
-                NativeUi.FitToArea(this, area);
-                Location = startLocation == "Center"
-                    ? new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2)
-                    : new Point(Math.Clamp(point.X, area.Left, Math.Max(area.Left, area.Right - Width)),
-                        Math.Clamp(point.Y, area.Top, Math.Max(area.Top, area.Bottom - Height)));
-            }
-            else NativeUi.KeepInArea(this,Screen.FromRectangle(Bounds).WorkingArea);
-            Show();
-        }
-        try
-        {
-            if (Enabled && !OwnedForms.Any(f => f.Visible) && !WorkspaceDesktop.IsCurrent(Handle))
-            {
-                Guid current;
-                try { current = WorkspaceDesktop.Current(); }
-                catch (InvalidOperationException) when (VirtualDesktopControl.IsSupported) { current = await VirtualDesktopControl.CurrentAsync(); }
-                if (!IsDisposed && Visible && Enabled && !OwnedForms.Any(f => f.Visible)) WorkspaceDesktop.MoveOwnWindow(Handle, current);
-            }
-        }
-        catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidOperationException or InvalidCastException)
-        { Trace.WriteLine(e.Message); }
-        if (IsDisposed || !Visible) return;
-        if(WindowState==FormWindowState.Minimized) WindowState=FormWindowState.Normal;
-        var active = OwnedForms.LastOrDefault(f => f.Visible) ?? this;
-        active.Activate();
+    protected override bool Busy => busy;
+    internal void HideToTray() => Hide();
+    internal void Reveal()
+    {
+        if (!Visible && expanded && StartLocation != "Last") ToggleExpanded();
+        Present();
     }
     bool shown;
-    readonly bool dragEnabled;
-    bool dragFilterRegistered;
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint processId);
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd,uint flags);
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ReleaseCapture();
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam);
+    bool dragEnabled;
     public Launcher(string? tabLayoutPath=null)
     {
-        Icon = Program.AppIcon.Value;
         dragEnabled=palette.Bool("DragToMove",true);
         NativeUi.ActiveTheme=palette.Colors;
         dark=palette.Dark;
-        Text="Win Tools"; Font=new Font("Yu Gothic UI",palette.Int("FontSize",10,9,18)); AutoScaleMode=AutoScaleMode.Font; FormBorderStyle=FormBorderStyle.None; ControlBox=false; MinimizeBox=false; MaximizeBox=false; ShowInTaskbar=palette.Bool("ShowInTaskbar",false); TopMost=palette.Bool("AlwaysOnTop",false); Opacity=WindowOpacity; Padding=new Padding(12); KeyPreview=true; DoubleBuffered=true; SuspendLayout();
+        Text="Win Tools"; AutoScaleMode=AutoScaleMode.Font; Padding=new Padding(12); KeyPreview=true; DoubleBuffered=true; SuspendLayout();
         var area=Screen.FromPoint(Cursor.Position).WorkingArea;
         configuredWidth=palette.Int("WindowWidth",1300,700,2400); configuredHeight=palette.Int("WindowHeight",800,460,1600);
         MinimumSize=new Size(Math.Min(700,area.Width),Math.Min(460,area.Height));
@@ -109,11 +114,7 @@ sealed class Launcher : Form, IMessageFilter
         }
         area = Screen.FromPoint(point).WorkingArea;
         ClientSize = initial;
-        NativeUi.FitToArea(this, area);
-        StartPosition = FormStartPosition.Manual;
-        Location = center
-            ? new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2)
-            : new Point(Math.Clamp(point.X, area.Left, area.Right - Width), Math.Clamp(point.Y, area.Top, area.Bottom - Height));
+        Place(this, area, center ? null : point);
         tabs.DrawItem+=(_,e)=>NativeUi.DrawTab(tabs,e,dark);
         var page=new TabPage("ツール検索"); tabs.TabPages.Add(page);
         var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(12)};grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.Controls.Add(grid);
@@ -177,30 +178,16 @@ sealed class Launcher : Form, IMessageFilter
         input.TextChanged+=(_,_)=>Filter();category.SelectedIndexChanged+=(_,_)=>Filter();list.ItemActivate+=(_,_)=>OpenTool();back.Click+=(_,_)=>{var parent=folder==null?null:Path.GetDirectoryName(folder);folder=string.Equals(parent,Program.UserTools,StringComparison.OrdinalIgnoreCase)?null:parent;items=[];input.Clear();_=LoadTools();};
         input.KeyDown+=(_,e)=>{if(e.Modifiers==Keys.None && e.KeyCode==Keys.Enter){OpenTool();e.SuppressKeyPress=true;}else if(e.Modifiers==Keys.None && (e.KeyCode is Keys.Up or Keys.Down) && list.Items.Count>0){int i=list.SelectedIndices.Count>0?list.SelectedIndices[0]:0;i=Math.Clamp(i+(e.KeyCode==Keys.Down?1:-1),0,list.Items.Count-1);list.Items[i].Selected=true;list.Items[i].EnsureVisible();e.SuppressKeyPress=true;}};
         tabs.SelectedIndexChanged+=(_,_)=>{InitTab(); _ = RefreshWorkspaceIndicators();};
-        Shown+=(_,_)=>{shown=true;if(dragEnabled){Application.AddMessageFilter(this);dragFilterRegistered=true;}FitTabMetrics();input.Focus();if(Environment.GetEnvironmentVariable("WINTOOLS_STARTUP_TRACE")=="1")Debug.WriteLine($"[WinTools startup] Window shown: {Program.Startup.ElapsedMilliseconds} ms");_=LoadTools();};
-        dismiss.Tick+=(_,_)=>CheckDismiss();
-        Deactivate+=(_,_)=>{if(shown&&palette.Bool("CloseOnDeactivate",false))dismiss.Start();};
+        Shown+=(_,_)=>{shown=true;FitTabMetrics();input.Focus();if(Environment.GetEnvironmentVariable("WINTOOLS_STARTUP_TRACE")=="1")Debug.WriteLine($"[WinTools startup] Window shown: {Program.Startup.ElapsedMilliseconds} ms");_=LoadTools();};
         DateTime workspaceStamp=File.GetLastWriteTimeUtc(Path.Combine(Program.UserDir,"Workspaces.json"));
-        Activated+=(_,_)=>{dismiss.Stop();
+        Activated+=(_,_)=>{
             var stamp=File.GetLastWriteTimeUtc(Path.Combine(Program.UserDir,"Workspaces.json"));
             if(stamp!=workspaceStamp){workspaceStamp=stamp;ReloadCatalog();}
             _ = RefreshWorkspaceIndicators();};
-        FormClosed+=(_,_)=>{RemoveDragFilter();if(!shown)return;try{Directory.CreateDirectory(Program.UserDir);File.WriteAllText(Path.Combine(Program.UserDir,"WindowState.json"),JsonSerializer.Serialize(new{X=(restoredBounds??Bounds).X,Y=(restoredBounds??Bounds).Y,Width=(restoredBounds??Bounds).Width,Height=(restoredBounds??Bounds).Height,ConfiguredWidth=configuredWidth,ConfiguredHeight=configuredHeight}));}catch{}};
-        SizeChanged+=(_,_)=>Round();DpiChanged+=(_,_)=>Round();list.ClientSizeChanged+=(_,_)=>FitToolColumns();FitToolColumns();Round();Theme(this);if(dragEnabled)AttachDragTree(this);ResumeLayout(true);
+        FormClosed+=(_,_)=>{if(!shown)return;try{Directory.CreateDirectory(Program.UserDir);File.WriteAllText(Path.Combine(Program.UserDir,"WindowState.json"),JsonSerializer.Serialize(new{X=(restoredBounds??Bounds).X,Y=(restoredBounds??Bounds).Y,Width=(restoredBounds??Bounds).Width,Height=(restoredBounds??Bounds).Height,ConfiguredWidth=configuredWidth,ConfiguredHeight=configuredHeight}));}catch{}};
+        SizeChanged+=(_,_)=>Round();DpiChanged+=(_,_)=>Round();list.ClientSizeChanged+=(_,_)=>FitToolColumns();FitToolColumns();Round();Theme(this);AttachDragTree(this);ResumeLayout(true);
     }
     internal static Button Button(string text,Action? action=null)=>NativeUi.Button(text,action);
-    // A deactivation can be temporary (owned dialog, native file picker or UAC).
-    // Keep checking until external focus is stable; never close an active modal operation.
-    void CheckDismiss(){
-        if(IsDisposed||!Visible||!shown||!palette.Bool("CloseOnDeactivate",false)){dismiss.Stop();return;}
-        if(ContainsFocus||Form.ActiveForm==this){dismiss.Stop();return;}
-        if(busy||!Enabled||WindowState==FormWindowState.Minimized||NativeUi.HasOpenCombo(this))return;
-        var foreground=GetForegroundWindow();if(foreground==IntPtr.Zero)return;
-        if(GetAncestor(foreground,3)==Handle)return;
-        GetWindowThreadProcessId(foreground,out uint processId);
-        if(processId==(uint)Environment.ProcessId)return;
-        HideToTray();
-    }
     void FitToolColumns()
     {
         if (list.Columns.Count != 3) return;
@@ -223,17 +210,15 @@ sealed class Launcher : Form, IMessageFilter
     }
     protected override CreateParams CreateParams { get { var cp=base.CreateParams; cp.Style|=0x00040000; return cp; } }
     void Round() => NativeUi.RoundWindow(this, expanded ? 0 : palette.Int("CornerRadius", 24, 0, 32));
-    double WindowOpacity => palette.Int("OpacityPercent", 96, 50, 100) / 100d;
     internal bool DarkTheme => dark;
-    internal void StyleCommandPalette(Form form)
+    internal void StylePopup(Form form)
     {
-        form.Font = Font;
-        form.Opacity = WindowOpacity;
         NativeUi.Apply(form, dark);
         void RoundPalette() => NativeUi.RoundWindow(form, palette.Int("CornerRadius", 24, 0, 32));
         form.SizeChanged += (_, _) => RoundPalette();
         form.DpiChanged += (_, _) => RoundPalette();
         RoundPalette();
+        AttachDragTree(form);
     }
     void FitTabMetrics()
     {
@@ -250,23 +235,12 @@ sealed class Launcher : Form, IMessageFilter
     void Drag(Control c)
     {
         Point? anchor=null;Point start=default;
-        c.MouseDown+=(_,e)=>{if(!expanded&&e.Button==MouseButtons.Left){anchor=Cursor.Position;start=Location;c.Capture=true;}};
-        c.MouseMove+=(_,_)=>{if(anchor is Point p&&c.Capture)Location=new(start.X+Cursor.Position.X-p.X,start.Y+Cursor.Position.Y-p.Y);};
+        c.MouseDown+=(_,e)=>{if(dragEnabled && c.FindForm() is { } form && (form!=this||!expanded) && e.Button==MouseButtons.Left && ModifierKeys==Keys.None){anchor=Cursor.Position;start=form.Location;c.Capture=true;}};
+        c.MouseMove+=(_,_)=>{if(anchor is Point p&&c.Capture&&c.FindForm() is { } form)form.Location=new(start.X+Cursor.Position.X-p.X,start.Y+Cursor.Position.Y-p.Y);};
         c.MouseUp+=(_,_)=>{if(anchor!=null){anchor=null;c.Capture=false;}};
         c.MouseCaptureChanged+=(_,_)=>{if(!c.Capture)anchor=null;};
     }
-    // Alt+left-drag can start on any client control without stealing normal click/selection gestures.
-    public bool PreFilterMessage(ref Message m)
-    {
-        if(m.Msg!=0x0201||expanded||IsDisposed||!Enabled||(ModifierKeys&Keys.Alt)==0)return false;
-        var target=Control.FromChildHandle(m.HWnd);
-        if(target==null||target.FindForm()!=this)return false;
-        var p=Cursor.Position;ReleaseCapture();
-        SendMessage(Handle,0x00A1,(IntPtr)2,(IntPtr)(((int)(ushort)p.Y<<16)|(ushort)p.X));
-        return true;
-    }
-    void RemoveDragFilter(){if(dragFilterRegistered){Application.RemoveMessageFilter(this);dragFilterRegistered=false;}}
-    protected override void Dispose(bool disposing){if(disposing){RemoveDragFilter();dismiss.Dispose();toolTabs?.Dispose();}base.Dispose(disposing);}
+    protected override void Dispose(bool disposing){if(disposing){toolTabs?.Dispose();}base.Dispose(disposing);}
     internal void Theme(Control c)
     {
         NativeUi.Apply(c,dark);

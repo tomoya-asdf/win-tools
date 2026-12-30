@@ -1,0 +1,45 @@
+{
+  "SchemaVersion": 1,
+  "Launcher": {
+    "Theme": "System",
+    "CornerRadius": 24,
+    "OpacityPercent": 96,
+    "StartLocation": "Cursor",
+    "AlwaysOnTop": false,
+    "DragToMove": true,
+    "AltLeftMove": true,
+    "AltRightResize": true,
+    "AltMiddleClose": true,
+    "WindowWidth": 1300,
+    "WindowHeight": 800,
+    "FontSize": 10,
+    "CloseOnDeactivate": false,
+    "ShowInTaskbar": false,
+    "TemporaryRetentionDays": 7,
+    "CustomThemes": [],
+    "FollowVirtualDesktop": true
+  },
+  "Tabs": [
+    "FilesSearch",
+    "GrepSearch",
+    "ClipboardHistory",
+    "ExecutionHistory",
+    "Settings"
+  ],
+  "Shortcuts": {
+    "PaletteGlobal": "Ctrl+Shift+Space",
+    "AppLauncherGlobal": "Alt+W"
+  },
+  "GlazeWM": {
+    "InnerGap": 6,
+    "OuterGap": 6
+  },
+  "Workspace": {
+    "WorkspaceCornerRadius": 16,
+    "WorkspaceOpacityPercent": 96,
+    "Corner": "TL",
+    "TopMost": true,
+    "Width": 600,
+    "Height": 460
+  }
+}

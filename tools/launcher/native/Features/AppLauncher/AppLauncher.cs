@@ -1,10 +1,6 @@
-using System.Diagnostics;
-using System.Runtime.InteropServices;
-
 namespace WinTools;
 
-// A transient, cursor-anchored tree, independent of the command palette.
-sealed class AppLauncher : Form
+sealed class AppLauncher : LauncherWindow
 {
     readonly Launcher owner;
     readonly LaunchEntries catalog;
@@ -12,21 +8,17 @@ sealed class AppLauncher : Form
     readonly ImageList images = new() { ColorDepth = ColorDepth.Depth32Bit };
     readonly ToolIcons.Renderer renderer = new();
     bool executing;
-    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
 
-    internal AppLauncher(Launcher owner, LaunchEntries catalog)
+    internal AppLauncher(Launcher owner, LaunchEntries catalog) : base(owner)
     {
         this.owner = owner;
         this.catalog = catalog;
         Text = "Win Tools | アプリランチャー";
-        Icon = Program.AppIcon.Value;
         AutoScaleMode = AutoScaleMode.Font;
-        FormBorderStyle = FormBorderStyle.None;
-        ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual;
         ClientSize = new Size(420, 480);
         var panel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10) };
         panel.Controls.Add(tree); Controls.Add(panel);
-        owner.StyleCommandPalette(this);
+        owner.StylePopup(this);
         tree.BackColor = BackColor; tree.ForeColor = ForeColor;
         images.ImageSize = new Size(20 * DeviceDpi / 96, 20 * DeviceDpi / 96);
         tree.ImageList = images;
@@ -39,8 +31,6 @@ sealed class AppLauncher : Form
         catalog.LocalChanged += Populate;
         Disposed += (_, _) => { catalog.LocalChanged -= Populate; images.Dispose(); renderer.Dispose(); };
         Populate();
-        Deactivate += (_, _) => Hide();
-        FormClosing += (_, e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } };
         tree.NodeMouseClick += (_, e) =>
         {
             if (e.Button != MouseButtons.Left || e.Node is not { } node) return;
@@ -63,17 +53,7 @@ sealed class AppLauncher : Form
     internal void Reveal()
     {
         if (executing || IsDisposed || !owner.CanOpenPalette) return;
-        if (Visible) Hide(); // Always reopen at the current cursor rather than toggling.
-        var cursor = Cursor.Position;
-        var area = Screen.FromPoint(cursor).WorkingArea;
-        ClientSize = new Size(Math.Min(area.Width, 420 * DeviceDpi / 96), Math.Min(area.Height, 480 * DeviceDpi / 96));
-        NativeUi.FitToArea(this, area);
-        Location = new Point(Math.Clamp(cursor.X, area.Left, Math.Max(area.Left, area.Right - Width)),
-            Math.Clamp(cursor.Y, area.Top, Math.Max(area.Top, area.Bottom - Height)));
-        // Move before showing if the reusable handle belongs to a different desktop.
-        try { if (!WorkspaceDesktop.IsCurrent(Handle)) WorkspaceDesktop.MoveOwnWindow(Handle, WorkspaceDesktop.Current()); }
-        catch (Exception e) { Trace.WriteLine(e.Message); }
-        Show(); Activate(); SetForegroundWindow(Handle); tree.Focus();
+        Present(tree, new Size(420, 480));
     }
     void Populate()
     {

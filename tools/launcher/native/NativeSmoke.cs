@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json.Nodes;
 
 namespace WinTools;
 static class NativeSmoke
@@ -44,12 +45,9 @@ static class NativeSmoke
             single[ShortcutSettings.Id.PaletteGlobal] != (ShortcutSettings.WinModifier | Keys.E) ||
             single[ShortcutSettings.Id.AppLauncherGlobal] != (Keys.Alt | Keys.F4) ||
             ShortcutSettings.Read(single.Serialize()).Text(ShortcutSettings.Id.PaletteGlobal) != "Win+E") return Fail();
-        var migrated = ShortcutSettings.Read("{\"SchemaVersion\":1,\"Launch\":\"Ctrl+Alt+Q\"}");
-        if (migrated.Text(ShortcutSettings.Id.Launch) != "Ctrl+Alt+Q" ||
-            migrated.Text(ShortcutSettings.Id.AppLauncherGlobal) != "Alt+W") return Fail();
-        var collision = ShortcutSettings.Read("{\"SchemaVersion\":1,\"Files\":\"Alt+W\"}");
-        if (collision.Text(ShortcutSettings.Id.Files) != "Alt+W" ||
-            collision[ShortcutSettings.Id.AppLauncherGlobal] != Keys.None) return Fail();
+        var partial = ShortcutSettings.Read("{\"SchemaVersion\":1,\"Launch\":\"Ctrl+Alt+Q\"}");
+        if (partial.Text(ShortcutSettings.Id.Launch) != "Ctrl+Alt+Q" ||
+            partial.Text(ShortcutSettings.Id.AppLauncherGlobal) != "Alt+W") return Fail();
         var targetId = "tool:CustomTool:7e7be1fa-6c8c-4dc5-8152-5f838579b596";
         var targetKeys = ShortcutSettings.Create(new Dictionary<ShortcutSettings.Id,string>(),
             new Dictionary<string,string> { [targetId] = "Win+F8" });
@@ -67,6 +65,83 @@ static class NativeSmoke
             WorkspaceStatusDrawing.MarkerColor("stopped") == Color.FromArgb(234, 179, 8) &&
             WorkspaceStatusDrawing.MarkerColor("unknown") == Color.Gray && WorkspaceStatusDrawing.MarkerColor("") == null) || Fail();
     }
+    static bool SettingsSyncSmoke(string root)
+    {
+        string a = Path.Combine(root, "pc-a"), b = Path.Combine(root, "pc-b");
+        var groups = LauncherSchema.Groups;
+        AppSettings.Save(a, AppSettings.Launcher, """{"SchemaVersion":1,"Theme":"Dark","AltLeftMove":false,"TemporaryRetentionDays":3,"Other":"private-value"}""");
+        AppSettings.Save(a, AppSettings.Keys, """{"SchemaVersion":1,"Launch":"Alt+Q","Target:private-value":"F9"}""");
+        AppSettings.Save(a, AppSettings.Workspace, """{"DefaultWallpaper":"private-value","Monitor":"private-value","NameSize":22}""");
+        AtomicFile.Write(Path.Combine(a, "search","SearchSettings.json"), """{"schemaVersion":1,"fileRoots":["private-value"],"maxResults":500,"allowContentCache":true}""");
+        var first = SettingsMerge.Compare(a, groups, null, GitHubSettingsStore.Decode(null), null);
+        var payload = GitHubSettingsStore.Encode(first.Document);
+        if (first.Upload.Count != groups.Length || payload.ContainsKey("sha") ||
+            first.Document.Groups.ToJsonString().Contains("private-value") || first.Document.Groups.ToJsonString().Contains("allowContentCache"))
+            return Fail();
+        var remote = GitHubSettingsStore.Decode(new JsonObject
+        {
+            ["content"] = payload["content"]!.DeepClone(), ["encoding"] = "base64", ["type"] = "file", ["size"] = 123, ["sha"] = "revision"
+        });
+        var repo = new SyncEndpoint("test", "private-settings", 123);
+        var info = JsonNode.Parse("""{"owner":{"login":"test"},"name":"private-settings","private":true,"visibility":"private","id":123,"fork":false}""")!.AsObject();
+        if (GitHubSettingsStore.Verify(repo.Account, repo.Name, info, repo.Id) != repo) return Fail();
+        info["private"] = false;
+        try { GitHubSettingsStore.Verify(repo.Account, repo.Name, info, repo.Id); return Fail(); }
+        catch (InvalidOperationException) { }
+        AppSettings.Save(b, AppSettings.Launcher, """{"SchemaVersion":1,"TemporaryRetentionDays":14}""");
+        var second = SettingsMerge.Compare(b, groups, null, remote, null);
+        second.Local.Commit();
+        var palette = Palette.Parse(AppSettings.Read(b, AppSettings.Launcher)!);
+        if (!Equals(palette["Theme"], "Dark") || !Equals(palette["AltLeftMove"], false) ||
+            !Equals(palette["TemporaryRetentionDays"], 14) || !Directory.Exists(Path.Combine(b,"SyncBackups"))) return Fail();
+        var profile = new SyncProfile(repo, true, DateTimeOffset.Now, second.After);
+        var same = SettingsMerge.Compare(b, groups, profile, remote, null);
+        if (same.Upload.Count != 0 || same.Download.Count != 0) return Fail();
+        palette["AltLeftMove"] = true;
+        AppSettings.Save(b, AppSettings.Launcher, Palette.Serialize(palette));
+        remote.Groups["appearance"]!["Theme"] = "Forest";
+        var merge = SettingsMerge.Compare(b, groups.Where(g => g.Id is "mouse" or "appearance"), profile, remote, null);
+        if (merge.Upload.Count != 1 || merge.Download.Count != 1 || !merge.Document.Groups.ContainsKey("keys") ||
+            GitHubSettingsStore.Encode(merge.Document)["sha"]!.GetValue<string>() != "revision") return Fail();
+        merge.Local.Commit();
+        remote.Groups["mouse"]!["AltRightResize"] = false;
+        var combined = SettingsMerge.Compare(b, groups, profile, remote, null);
+        if ((bool?)combined.After["mouse"]!["AltRightResize"] != false || (bool?)combined.After["mouse"]!["AltLeftMove"] != true) return Fail();
+        remote.Groups["appearance"]!["Theme"] = "Sand";
+        try { SettingsMerge.Compare(b, groups, profile, remote, null); return Fail(); }
+        catch (InvalidOperationException) { }
+        var resolve = SettingsMerge.Compare(b, groups, profile, remote, (_, _, _) => false);
+        AppSettings.Save(b, AppSettings.Launcher, """{"SchemaVersion":1}""");
+        try { resolve.Local.Commit(); return Fail(); }
+        catch (IOException) { }
+        remote.Groups["mouse"]!["Untrusted"] = "ignored";
+        try { SettingsMerge.Compare(b, groups, profile, remote, (_, _, _) => false); return Fail(); }
+        catch (InvalidDataException) { }
+        return true;
+    }
+
+    static bool MouseSmoke()
+    {
+        using var move = new WindowDrag(true, false, false);
+        using var resize = new WindowDrag(false, true, false);
+        using var close = new WindowDrag(false, false, true);
+        if (!move.Accepts(0x201, 1) || move.Accepts(0x204, 0) || move.Accepts(0x207, 0) ||
+            !resize.Accepts(0x204, 1) || resize.Accepts(0x201, 0) || resize.Accepts(0x204, 3) ||
+            !close.Accepts(0x207, 0) || close.Accepts(0x207, 1) || close.Accepts(0x201, 0)) return Fail();
+        var r = new Rectangle(-800, 100, 600, 400);
+        if (DragCursor.Resource(Point.Empty) != 32646 ||
+            DragCursor.Resource(WindowDrag.Axes(r, new(-790, 300))) != 32644 ||
+            DragCursor.Resource(WindowDrag.Axes(r, new(-500, 110))) != 32645 ||
+            DragCursor.Resource(WindowDrag.Axes(r, new(-780, 120))) != 32642 ||
+            DragCursor.Resource(WindowDrag.Axes(r, new(-210, 110))) != 32643) return Fail();
+        if (WindowDrag.Bounds(r, Point.Empty, -100, 40) != new Rectangle(-900, 140, 600, 400) ||
+            WindowDrag.Bounds(r, WindowDrag.Axes(r, new(-790, 300)), 590, 120) != new Rectangle(-300, 100, 100, 400) ||
+            WindowDrag.Bounds(r, WindowDrag.Axes(r, new(-500, 110)), 290, 490) != new Rectangle(-800, 420, 600, 80) ||
+            WindowDrag.Bounds(r, WindowDrag.Axes(r, new(-780, 120)), 200, 70) != new Rectangle(-600, 170, 400, 330) ||
+            WindowDrag.Axes(r, new(-210, 110)) != new Point(1, -1)) return Fail();
+        return true;
+    }
+
     static bool GlazeSmoke()
     {
         GlazeProfile.Binding[] bindings = [
@@ -121,6 +196,7 @@ static class NativeSmoke
             if (snapshot.Monitors.Length == 0 || snapshot.Workspaces.Any(w => !Guid.TryParse(w.Container.Id, out _))) return Fail();
             Console.Error.WriteLine($"GlazeWM read-only IPC passed ({snapshot.Monitors.Length} monitor(s)).");
         }
+        Console.Error.WriteLine("Testing launcher windows and mouse settings.");
         using (var owner = new Launcher())
         using (var catalog = new LaunchEntries(owner))
         using (var appLauncher = new AppLauncher(owner, catalog))
@@ -128,18 +204,44 @@ static class NativeSmoke
         {
             _ = appLauncher.Handle;
             _ = palette.Handle;
+            owner.PaletteChanged += next => { appLauncher.ApplyPalette(next); palette.ApplyPalette(next); };
+            owner.ReloadPalette();
+            if (owner.Settings != palette.Settings || appLauncher.Settings != owner.Settings) return Fail();
+            if (!MouseSmoke() || new Form[] { appLauncher, palette }.Any(f => f.TopMost != owner.TopMost ||
+                f.ShowInTaskbar != owner.ShowInTaskbar || f.Opacity != owner.Opacity)) return Fail();
+            Console.Error.WriteLine("Testing GlazeWM-Helper navigation.");
+            using var help = new GlazeHelp(owner, [], "left");
+            _ = help.Handle;
+            var helpList = help.Controls[0].Controls.OfType<ListView>().Single();
+            _ = helpList.Handle;
+            if (help.ShowInTaskbar || help.FormBorderStyle != FormBorderStyle.None ||
+                !help.Navigate(Keys.J) || help.Index != 1 || !help.Navigate(Keys.K) || help.Index != 0 ||
+                !help.Navigate(Keys.Control | Keys.F) || help.Index == 0 ||
+                !help.Navigate(Keys.Shift | Keys.G) || help.Index != helpList.Items.Count - 1 ||
+                !help.Navigate(Keys.G) || !help.Navigate(Keys.G) || help.Index != 0) return Fail();
+            var search = help.Controls[0].Controls.OfType<TextBox>().Single();
+            int total = helpList.Items.Count;
+            search.Text = "no matching command";
+            if (helpList.Items.Count != 0 || !help.Navigate(Keys.Control | Keys.B)) return Fail();
+            search.Clear();
+            if (helpList.Items.Count != total) return Fail();
+            // Exercise scrollbar changes while the native list columns are being destroyed.
+            help.Size = new Size(1024, 682);
+            help.PerformLayout();
+            help.Dispose();
             if (catalog.Local.Count == 0 || catalog.Local.Any(entry => entry.Id.StartsWith("app:"))) return Fail();
+            Console.Error.WriteLine("Testing palette placement.");
             using var largeFont = new Font(palette.Font.FontFamily, 18);
             palette.Font = largeFont;
             var paletteLayout = palette.Controls.OfType<TableLayoutPanel>().Single();
             var hint = paletteLayout.Controls.OfType<Label>().Single();
             foreach (var area in new[] { new Rectangle(-480, -800, 480, 800), new Rectangle(0, 0, 1920, 1080) })
             {
-                var cursor = new Point(area.Right - 1, area.Bottom - 1);
-                palette.PlaceAtCursor(cursor, area);
+                palette.PlaceCentered(area);
                 palette.PerformLayout();
                 paletteLayout.PerformLayout();
-                if (!area.Contains(palette.Bounds) || !palette.Bounds.Contains(cursor) ||
+                if (!area.Contains(palette.Bounds) || palette.Left != area.Left + (area.Width - palette.Width) / 2 ||
+                    palette.Top != area.Top + (area.Height - palette.Height) / 2 ||
                     paletteLayout.Controls.Cast<Control>().Any(c => c.Right > paletteLayout.ClientSize.Width - paletteLayout.Padding.Right) ||
                     hint.Height < hint.GetPreferredSize(new Size(hint.Width, 0)).Height)
                 {
@@ -148,6 +250,7 @@ static class NativeSmoke
                 }
             }
         }
+        Console.Error.WriteLine("Testing catalog and desktop compatibility.");
         if (ToolIcons.Default(new("OCR", "Ocr", "Ocr")) != "image" || ToolIcons.TargetDefault("cmd: dir") != "terminal") return Fail();
         var oldTool = System.Text.Json.JsonSerializer.Deserialize<Tool>("{\"Name\":\"Legacy\",\"Kind\":\"CustomTool\",\"Path\":\"https://example.invalid/\"}");
         if (oldTool is not { IconId: null } || System.Text.Json.JsonSerializer.Deserialize<Tool>(
@@ -255,8 +358,7 @@ static class NativeSmoke
         var layout=ExplorerLayout.Default() with {Columns=3,Panes=Enumerable.Range(0,6).Select(i=>ExplorerLayout.NewPane($@"C:\{i}") with {Name=$"作業 {i}"}).ToArray(),Active=5};
         var layoutRead=System.Text.Json.JsonSerializer.Deserialize<ExplorerLayout>(System.Text.Json.JsonSerializer.Serialize(layout))?.Normalize();
         if(layoutRead==null||layoutRead.Panes.Length!=6||layoutRead.Columns!=3||layoutRead.Active!=5||layoutRead.Panes[5].Tabs[0].Path!=@"C:\5")return Fail();
-        var migrated=Palette.ParseLegacy("@{\nSchemaVersion = 2\nTheme = 'Dark'\nShowInTaskbar = $true\nWindowWidth = 900\n}");
-        var parsed=Palette.Parse(Palette.Serialize(migrated));
+        var parsed=Palette.Parse("""{"SchemaVersion":1,"Theme":"Dark","ShowInTaskbar":true,"WindowWidth":900}""");
         if(!Equals(parsed["Theme"],"Dark")||!Equals(parsed["ShowInTaskbar"],true)||!Equals(parsed["WindowWidth"],900))return Fail();
         var sample = System.Text.Encoding.Unicode.GetBytes("WinTools smoke test 定型文");
         var encrypted = UserDataProtection.Transform(sample, true);
@@ -273,7 +375,10 @@ static class NativeSmoke
         var root=Path.Combine(Path.GetTempPath(),"WinToolsNativeSmoke-"+Guid.NewGuid().ToString("N"));
         Exception? failure=null;
         try{
+            Console.Error.WriteLine("Testing settings sync with two local profiles.");
+            if (!SettingsSyncSmoke(root)) return Fail();
             if (!CompatibilityCache(root)) return Fail();
+            Console.Error.WriteLine("Testing tab layout.");
             if (!Launcher.TabLayoutSmoke(Path.Combine(root,"tool-tabs.json"))) return Fail();
             var layoutStore = Path.Combine(root, "glaze-layouts.json");
             var glazeLayouts = new GlazeLayouts(layoutStore);
@@ -284,6 +389,12 @@ static class NativeSmoke
             var noSync = new Dictionary<string, GlazeProfile.Workspace>();
             var ids = new Dictionary<nint, Guid>();
             glazeLayouts.Capture([glazeWorkspace], noSync, ids, automatic: false, style: "left");
+            var duringDrag = new GlazeWorkspace(monitor, new GlazeContainer { Name = "1", Children = [
+                new GlazeContainer { Type = "window", Id = "1", State = new("floating"), Width = 700, Height = 500,
+                    ActiveDrag = System.Text.Json.JsonSerializer.SerializeToElement(new { isFromFloating = false }) }
+            ] });
+            glazeLayouts.Capture([duringDrag], noSync, ids, automatic: true);
+            if (glazeLayouts.Find(glazeWorkspace, noSync)?.Windows.Single().State != "tiling") return Fail();
             glazeLayouts.Capture([glazeWorkspace], noSync, ids, automatic: true);
             if (new GlazeLayouts(layoutStore).Find(glazeWorkspace, noSync)?.Style != "left") return Fail();
             glazeLayouts.Capture([glazeWorkspace], noSync, ids, automatic: false, style: "horizontal");
@@ -313,8 +424,10 @@ static class NativeSmoke
                 try { FolderComparison.Compare(left, right, new(false, false, 0, false, false), cancelled.Token); return Fail(); }
                 catch (OperationCanceledException) { }
             }
+            Console.Error.WriteLine("Testing temporary copies and inventory.");
             if (!TemporaryCopies(root, left, src)) return Fail();
             if (!NativeInventory.Smoke(root)) return Fail();
+            Console.Error.WriteLine("Testing update rollback.");
             if (!UpdateRollback(root)) return Fail();
             return true;
         }
