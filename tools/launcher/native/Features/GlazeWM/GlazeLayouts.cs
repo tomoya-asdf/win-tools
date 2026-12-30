@@ -118,7 +118,7 @@ sealed class GlazeLayouts
 
     internal async Task<int> Restore(GlazeClient client, GlazeWorkspace workspace,
         IReadOnlyDictionary<string, GlazeProfile.Workspace> mapping, IReadOnlyDictionary<nint, Guid> nativeIds,
-        HashSet<string>? newWindows = null)
+        HashSet<string>? newWindows = null, bool arrangeTiles = false)
     {
         var layout = Find(workspace, mapping);
         if (layout == null || layout.Width <= 0 || layout.Height <= 0) return 0;
@@ -126,33 +126,54 @@ sealed class GlazeLayouts
             nativeIds.GetValueOrDefault((nint)w.Handle) == mapped.Desktop).ToArray();
         var pairs = Match(layout, candidates).Where(pair => newWindows == null || newWindows.Contains(pair.Window.Id)).ToArray();
         if (pairs.Length == 0) return 0;
-        if (workspace.Container.TilingDirection != layout.Direction)
-            await client.Command("set-tiling-direction " + (layout.Direction == "vertical" ? "vertical" : "horizontal"), workspace.Container.Id);
-        var monitor = workspace.Monitor;
-        foreach (var (previous, window) in pairs)
+        // A named master layout owns both the split direction and tile sizes.
+        // Restoring pixel sizes against GlazeWM's initial tree first resizes
+        // unrelated siblings and can briefly collapse the master area.
+        bool managed = arrangeTiles && GlazeTiling.Master(layout.Style);
+        int changes = 0;
+        if (!managed && workspace.Container.TilingDirection != layout.Direction)
         {
-            int x = monitor.X + (int)Math.Round(previous.X * (double)monitor.Width / layout.Width);
-            int y = monitor.Y + (int)Math.Round(previous.Y * (double)monitor.Height / layout.Height);
-            int width = Math.Max(100, (int)Math.Round(previous.Width * (double)monitor.Width / layout.Width));
-            int height = Math.Max(80, (int)Math.Round(previous.Height * (double)monitor.Height / layout.Height));
-            string size = $"--width {width}px --height {height}px";
-            switch (previous.State)
-            {
-                case "tiling":
-                    if (window.State?.Type != "tiling") await client.Command("set-tiling", window.Id);
-                    await client.Command("size " + size, window.Id);
-                    break;
-                case "floating":
-                    await client.Command($"set-floating --centered=false --shown-on-top={previous.OnTop.ToString().ToLowerInvariant()} --x-pos {x} --y-pos {y} {size}", window.Id);
-                    break;
-                case "fullscreen":
-                    await client.Command($"set-fullscreen --maximized={previous.Maximized.ToString().ToLowerInvariant()}", window.Id);
-                    break;
-                case "minimized":
-                    if (window.State?.Type != "minimized") await client.Command("set-minimized", window.Id);
-                    break;
-            }
+            changes++;
+            await client.Command("set-tiling-direction " + (layout.Direction == "vertical" ? "vertical" : "horizontal"), workspace.Container.Id);
         }
-        return pairs.Length;
+        foreach (var (previous, window) in pairs)
+            foreach (var command in RestoreCommands(layout, workspace.Monitor, previous, window, managed))
+            {
+                await client.Command(command, window.Id);
+                changes++;
+            }
+        // Explicit restore reports matched windows even when the layout already
+        // matches. Automatic callers only need a new snapshot after a command.
+        return newWindows == null ? pairs.Length : changes;
+    }
+
+    internal static IEnumerable<string> RestoreCommands(SavedLayout layout, GlazeContainer monitor,
+        SavedWindow previous, GlazeContainer window, bool managed)
+    {
+        int x = monitor.X + (int)Math.Round(previous.X * (double)monitor.Width / layout.Width);
+        int y = monitor.Y + (int)Math.Round(previous.Y * (double)monitor.Height / layout.Height);
+        int width = Math.Max(100, (int)Math.Round(previous.Width * (double)monitor.Width / layout.Width));
+        int height = Math.Max(80, (int)Math.Round(previous.Height * (double)monitor.Height / layout.Height));
+        string size = $"--width {width}px --height {height}px";
+        var state = window.State;
+        switch (previous.State)
+        {
+            case "tiling":
+                if (state?.Type != "tiling") yield return "set-tiling";
+                if (!managed && (state?.Type != "tiling" || window.Width != width || window.Height != height))
+                    yield return "size " + size;
+                break;
+            case "floating":
+                if (state?.Type != "floating" || state.ShownOnTop != previous.OnTop || window.Bounds != new Rectangle(x, y, width, height))
+                    yield return $"set-floating --centered=false --shown-on-top={previous.OnTop.ToString().ToLowerInvariant()} --x-pos {x} --y-pos {y} {size}";
+                break;
+            case "fullscreen":
+                if (state?.Type != "fullscreen" || state.Maximized != previous.Maximized)
+                    yield return $"set-fullscreen --maximized={previous.Maximized.ToString().ToLowerInvariant()}";
+                break;
+            case "minimized":
+                if (state?.Type != "minimized") yield return "set-minimized";
+                break;
+        }
     }
 }

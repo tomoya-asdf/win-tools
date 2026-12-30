@@ -501,6 +501,23 @@ sealed partial class GlazeIntegration : IDisposable
         }
         if (moved) snapshot = await client.Snapshot();
         if (PopupVisible) { syncReady = false; return snapshot; }
+        // A Windows switch can re-manage several windows in the default split.
+        // Finish the destination's layout while GlazeWM still has it cloaked.
+        if (activeConfigRunning && !mouseMode)
+        {
+            var hidden = snapshot.Workspaces.Where(w => !w.Container.IsDisplayed &&
+                Target(native.Current, w.Monitor.MonitorDevice)?.Name == w.Name && w.Windows.Any()).ToArray();
+            if (hidden.Length > 0)
+            {
+                try { snapshot = await PrepareLayouts(client, snapshot, latest, hidden, ids); }
+                catch (InvalidOperationException e)
+                {
+                    // A disappearing window or unsupported split must not prevent focus.
+                    Trace.WriteLine(e.Message);
+                    snapshot = await client.Snapshot();
+                }
+            }
+        }
         var final = await FocusDesktop(client, snapshot, native.Current) ? await client.Snapshot() : snapshot;
         observed = final.Workspaces.Where(w => mapping.ContainsKey(w.Name)).SelectMany(w => w.Windows
             .Where(window => ids.ContainsKey((nint)window.Handle)).Select(window => (window.Id, Native: ids[(nint)window.Handle], Glaze: mapping[w.Name].Desktop)))
@@ -556,31 +573,48 @@ sealed partial class GlazeIntegration : IDisposable
     async Task UpdateLayouts(GlazeClient client, GlazeSnapshot snapshot, GlazeSnapshot? previous)
     {
         if (mouseMode) { await MouseWindows(client, snapshot, true); return; }
-        var windows = snapshot.Displayed.SelectMany(w => w.Windows).ToArray();
-        var fresh = windows.Select(w => w.Id).Where(id => !restored.Contains(id)).ToHashSet(StringComparer.Ordinal);
-        bool restore = Options.RestoreLayouts && fresh.Count > 0;
         bool capture = Options.AutoSaveLayouts && DateTime.UtcNow >= nextCapture;
+        var displayed = snapshot.Displayed.ToArray();
+        bool restore = Options.RestoreLayouts && displayed.Any(w => w.Windows.Any(window => !restored.Contains(window.Id)));
         var ids = mapping.Count > 0 && (restore || capture) ? await NativeIds(snapshot) : new Dictionary<nint, Guid>();
-        if (restore)
+        latest = await PrepareLayouts(client, snapshot, previous, displayed, ids);
+        if (capture && DateTime.UtcNow >= nextCapture)
+        {
+            layouts.Capture(latest.Displayed, mapping, ids, automatic: true);
+            nextCapture = DateTime.UtcNow.AddSeconds(3);
+        }
+    }
+
+    async Task<GlazeSnapshot> PrepareLayouts(GlazeClient client, GlazeSnapshot snapshot, GlazeSnapshot? previous,
+        GlazeWorkspace[] selected, IReadOnlyDictionary<nint, Guid> ids)
+    {
+        var windows = selected.Where(w => !w.Windows.Any(window => window.ActiveDrag != null)).SelectMany(w => w.Windows);
+        var fresh = windows.Select(w => w.Id).Where(id => !restored.Contains(id)).ToHashSet(StringComparer.Ordinal);
+        if (Options.RestoreLayouts && fresh.Count > 0)
         {
             int count = 0;
-            foreach (var workspace in snapshot.Displayed)
-                count += await layouts.Restore(client, workspace, mapping, ids, fresh);
-            if (count > 0) snapshot = await client.Snapshot();
+            foreach (var workspace in selected)
+                count += await layouts.Restore(client, workspace, mapping, ids, fresh, arrangeTiles: activeConfigRunning);
+            if (count > 0)
+            {
+                snapshot = await client.Snapshot();
+                var targets = selected.Select(w => (w.Container.Id, w.Container.IsDisplayed)).ToHashSet();
+                selected = snapshot.Workspaces.Where(w => targets.Contains((w.Container.Id, w.Container.IsDisplayed))).ToArray();
+            }
             nextCapture = DateTime.UtcNow.AddSeconds(2);
         }
-        foreach (var window in windows) restored.Add(window.Id);
         var currentIds = snapshot.Workspaces.SelectMany(w => w.Windows).Select(w => w.Id).ToHashSet(StringComparer.Ordinal);
+        restored.UnionWith(fresh);
         restored.IntersectWith(currentIds);
         pinned.IntersectWith(currentIds);
         floatedByCycle.IntersectWith(currentIds);
-        if (activeConfigRunning && DateTime.UtcNow >= nextArrange)
+        if (activeConfigRunning && (fresh.Count > 0 || DateTime.UtcNow >= nextArrange))
         {
-            foreach (var workspace in snapshot.Displayed)
+            foreach (var workspace in selected)
             {
                 var saved = layouts.Find(workspace, mapping);
                 if (saved?.Style is not { } style || workspace.Windows.Any(w => w.ActiveDrag != null)) continue;
-                var before = previous?.Displayed.FirstOrDefault(w => w.Container.Id == workspace.Container.Id);
+                var before = previous?.Workspaces.FirstOrDefault(w => w.Container.Id == workspace.Container.Id);
                 if (style == "floating")
                 {
                     bool changed = false;
@@ -597,20 +631,14 @@ sealed partial class GlazeIntegration : IDisposable
                 var tile = (saved.Tile ?? new()).Change(null);
                 var order = GlazeTiling.Order(workspace.Container, style, tile);
                 var target = GlazeTiling.Layout(order, style, tile);
-                bool applyRatio = target.Main >= 0 && (before == null ||
-                    before.Windows.Count(w => w.State?.Type == "tiling") != order.Length);
+                bool applyRatio = GlazeTiling.NeedsRatio(workspace.Container, target, before?.Container, fresh);
                 if (!applyRatio && GlazeTiling.Plan(workspace.Container, target) == null) continue;
                 nextArrange = DateTime.UtcNow.AddSeconds(3);
                 if (await GlazeTiling.Arrange(client, workspace, target, applyRatio)) snapshot = await client.Snapshot();
                 nextArrange = DateTime.UtcNow.AddMilliseconds(100);
             }
         }
-        latest = snapshot;
-        if (capture && DateTime.UtcNow >= nextCapture)
-        {
-            layouts.Capture(snapshot.Displayed, mapping, ids, automatic: true);
-            nextCapture = DateTime.UtcNow.AddSeconds(3);
-        }
+        return snapshot;
     }
 
     async Task Tick()

@@ -131,6 +131,22 @@ static class GlazeTiling
         return null;
     }
 
+    // A workspace that was merely hidden retains its live split proportions.
+    internal static bool NeedsRatio(GlazeContainer root, Target target, GlazeContainer? before, HashSet<string> fresh)
+    {
+        if (target.Main < 0) return false;
+        var nodes = Tiles(root);
+        if (nodes.Length == target.Groups.Length && nodes[target.Main].TilingSize is double actual &&
+            Math.Abs(actual - target.Ratio) < .0005) return false;
+        if (before is { IsDisplayed: false } && root.IsDisplayed && nodes.Length == target.Groups.Length)
+        {
+            var previous = Tiles(before);
+            if (previous.Length == nodes.Length && previous[target.Main].TilingSize != nodes[target.Main].TilingSize) return true;
+        }
+        return before == null || target.Groups.SelectMany(g => g).Any(fresh.Contains) ||
+            before.Windows().Count(w => w.State?.Type == "tiling") != target.Groups.Sum(g => g.Length);
+    }
+
     // Glaze redistributes the remainder proportionally. A second pass
     // reduces rounding and redistribution error when there are 3+ siblings.
     static async Task Sizes(GlazeClient client, GlazeContainer root, Target target)
@@ -141,6 +157,8 @@ static class GlazeTiling
             if (nodes.Length < 2) return;
             string dimension = axis == "horizontal" ? "width" : "height";
             double share = main < 0 ? 1d / nodes.Length : (1 - target.Ratio) / (nodes.Length - 1);
+            if (nodes.Select((node, i) => node.TilingSize is double current &&
+                Math.Abs(current - (i == main ? target.Ratio : share)) < .0005).All(matches => matches)) return;
             for (int pass = 0; pass < (nodes.Length > 2 ? 2 : 1); pass++)
             {
                 foreach (var i in Enumerable.Range(0, nodes.Length).OrderBy(i => i == main))
@@ -173,12 +191,13 @@ static class GlazeTiling
                 throw new InvalidOperationException("分割構成を変更できませんでした。");
             await client.Command(step.Command, step.Id);
             changed = true;
-            var current = (await client.Snapshot()).Displayed.FirstOrDefault(w => w.Container.Id == root.Id);
+            var current = (await client.Snapshot()).Workspaces.FirstOrDefault(w => w.Container.Id == root.Id &&
+                w.Container.IsDisplayed == workspace.Container.IsDisplayed);
             if (current == null) return true;
             root = current.Container;
         }
         if (reset || changed && target.Main >= 0) await Sizes(client, root, target);
-        if (changed) await client.Command("wm-redraw");
+        if (changed && root.IsDisplayed) await client.Command("wm-redraw");
         return changed || reset;
     }
 }

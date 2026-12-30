@@ -120,6 +120,11 @@ static class NativeSmoke
         return true;
     }
 
+    sealed class DragTestWindow : Form
+    {
+        protected override bool ShowWithoutActivation => true;
+    }
+
     static bool MouseSmoke()
     {
         using var move = new WindowDrag(true, false, false);
@@ -129,13 +134,38 @@ static class NativeSmoke
             !resize.Accepts(0x204, 1) || resize.Accepts(0x201, 0) || resize.Accepts(0x204, 3) ||
             !close.Accepts(0x207, 0) || close.Accepts(0x207, 1) || close.Accepts(0x201, 0)) return Fail();
         var r = new Rectangle(-800, 100, 600, 400);
-        if (WindowDrag.Command(Point.Empty) != 0xF012 ||
-            WindowDrag.Command(WindowDrag.Axes(r, new(-790, 300))) != 0xF001 ||
+        if (WindowDrag.Command(WindowDrag.Axes(r, new(-790, 300))) != 0xF001 ||
             WindowDrag.Command(WindowDrag.Axes(r, new(-500, 110))) != 0xF003 ||
             WindowDrag.Command(WindowDrag.Axes(r, new(-780, 120))) != 0xF004 ||
             WindowDrag.Command(WindowDrag.Axes(r, new(-210, 110))) != 0xF005 ||
             WindowDrag.Command(WindowDrag.Axes(r, new(-210, 480))) != 0xF008 ||
             WindowDrag.Packed(new(-1, -2)) != -65537) return Fail();
+
+        // Complete a quick drag before the first timer tick. No desktop input is sent.
+        using var target = new DragTestWindow { ShowInTaskbar = false, Opacity = 0, FormBorderStyle = FormBorderStyle.None,
+            StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(100, 100, 300, 200) };
+        target.Show();
+        var before = target.Bounds;
+        var start = new Point(before.Left + 50, before.Top + 50);
+        var data = System.Runtime.InteropServices.Marshal.AllocHGlobal(32);
+        try
+        {
+            bool Release(int dx, int dy)
+            {
+                System.Runtime.InteropServices.Marshal.WriteInt32(data, 0, start.X + dx);
+                System.Runtime.InteropServices.Marshal.WriteInt32(data, 4, start.Y + dy);
+                System.Runtime.InteropServices.Marshal.WriteInt32(data, 12, 1);
+                return move.Handle(0x202, data, false);
+            }
+            move.BeginMove(target.Handle, before.Location, start);
+            if (!Release(1, 2) || target.Bounds != before) return Fail();
+            move.BeginMove(target.Handle, before.Location, start);
+            if (!move.Stop() || !Release(30, 40) || target.Bounds != before) return Fail();
+            move.BeginMove(target.Handle, before.Location, start);
+            if (!Release(-15, 20) || target.Bounds != new Rectangle(before.X - 15, before.Y + 20, before.Width, before.Height)) return Fail();
+            move.Stop();
+        }
+        finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(data); }
         return true;
     }
 
@@ -229,6 +259,14 @@ static class NativeSmoke
             GlazeTiling.Plan(Root("horizontal", a, stack), left) != null ||
             GlazeTiling.Plan(Root("horizontal", stack, a), GlazeTiling.Layout(["a","b","c"], "right", tile)) != null ||
             GlazeTiling.Next("horizontal", 1) != "left" || GlazeTiling.Next("left", -1) != "floating") return Fail();
+        var live = Root("horizontal", a, stack);
+        var matching = Root("horizontal", new() { Id = "a", Type = "window", State = new("tiling"), TilingSize = .5001 }, stack);
+        var revealed = new GlazeContainer { IsDisplayed = true, Type = "workspace", TilingDirection = "horizontal",
+            Children = [new() { Id = "a", Type = "window", State = new("tiling"), TilingSize = .6 }, stack] };
+        if (GlazeTiling.NeedsRatio(live, left, live, []) ||
+            !GlazeTiling.NeedsRatio(revealed, left, matching, []) ||
+            GlazeTiling.NeedsRatio(matching, left, null, ["a"]) ||
+            !GlazeTiling.NeedsRatio(live, left, Root("horizontal", a), ["b", "c"])) return Fail();
         if (!GlazeIntegration.NeedsFrameUpdate(0xC80000, true) || !GlazeIntegration.NeedsFrameUpdate(0x880000, false) ||
             GlazeIntegration.NeedsFrameUpdate(0xC80000, false) || GlazeIntegration.NeedsFrameUpdate(0x880000, true) ||
             GlazeIntegration.NeedsFrameUpdate(0, false)) return Fail();
@@ -239,6 +277,13 @@ static class NativeSmoke
         if (!ShortcutSmoke() || !GlazeSmoke() || !GlazeActionsSmoke()) return Fail();
         var savedWindow = new GlazeLayouts.SavedWindow("previous", "editor", "Editor", "notes", 0, 0, 800, 600, "tiling", false, false);
         var savedLayout = new GlazeLayouts.SavedLayout("desktop", "monitor", "desktop", "horizontal", 1920, 1080, DateTimeOffset.Now, [savedWindow]);
+        var restoreMonitor = new GlazeContainer { Width = 1920, Height = 1080 };
+        var resized = new GlazeContainer { State = new("tiling"), Width = 960, Height = 1080 };
+        var same = new GlazeContainer { State = new("tiling"), Width = 800, Height = 600 };
+        if (GlazeLayouts.RestoreCommands(savedLayout, restoreMonitor, savedWindow, resized, true).Any() ||
+            GlazeLayouts.RestoreCommands(savedLayout, restoreMonitor, savedWindow, same, false).Any() ||
+            GlazeLayouts.RestoreCommands(savedLayout, restoreMonitor, savedWindow, resized, false).Single() != "size --width 800px --height 600px" ||
+            GlazeLayouts.RestoreCommands(savedLayout, restoreMonitor, savedWindow, new() { State = new("floating") }, true).Single() != "set-tiling") return Fail();
         var reopened = new GlazeContainer { Id = "new", ProcessName = "editor", ClassName = "Editor", Title = "notes" };
         var ambiguous = new GlazeContainer { Id = "other", ProcessName = "editor", ClassName = "Editor", Title = "notes" };
         if (GlazeLayouts.Match(savedLayout, [reopened]).Single().Window != reopened ||

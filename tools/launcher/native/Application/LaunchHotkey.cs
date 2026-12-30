@@ -229,7 +229,7 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
                     }
                     else
                     {
-                        if (vk == (int)Keys.Escape) drag.Stop();
+                        if (vk == (int)Keys.Escape && drag.Stop()) { suppressed.Add(vk); return 1; }
                         var chord = (Keys)vk | Modifiers() | ((flags & 0x20) != 0 ? Keys.Alt : Keys.None);
                         if (capture != null && !capturePending && GetForegroundWindow() == captureWindow)
                         {

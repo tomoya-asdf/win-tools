@@ -12,7 +12,7 @@ sealed class Launcher : LauncherWindow
     HashSet<Guid>? workspaceDesktops;
     int configuredWidth, configuredHeight;
     Rectangle? restoredBounds;
-    bool expanded;
+    bool expanded, interactiveResize, layoutDeferred;
     (Tool Tool,string Search)[] items=[]; string? folder; int revision; bool busy; bool dark;
     readonly Dictionary<string, DateTimeOffset> latest = new(StringComparer.OrdinalIgnoreCase);
     readonly ToolTabs toolTabs;
@@ -198,13 +198,47 @@ sealed class Launcher : LauncherWindow
         SizeChanged+=(_,_)=>Round();DpiChanged+=(_,_)=>Round();list.ClientSizeChanged+=(_,_)=>FitToolColumns();FitToolColumns();Round();Theme(this);AttachDragTree(this);ResumeLayout(true);
     }
     internal static Button Button(string text,Action? action=null)=>NativeUi.Button(text,action);
+    protected override void OnResizeBegin(EventArgs e)
+    {
+        interactiveResize = true;
+        base.OnResizeBegin(e);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        // WM_ENTERSIZEMOVE also covers moving the window. Defer the docked
+        // control tree only once a size actually changes, before WinForms layout.
+        if (interactiveResize && !layoutDeferred)
+        {
+            layoutDeferred = true;
+            SuspendLayout();
+            Region = null; // The original rounded region would clip a growing window.
+        }
+        base.OnResize(e);
+    }
+
+    protected override void OnResizeEnd(EventArgs e)
+    {
+        interactiveResize = false;
+        if (layoutDeferred)
+        {
+            layoutDeferred = false;
+            ResumeLayout(true);
+            Round();
+        }
+        base.OnResizeEnd(e);
+    }
+
     void FitToolColumns()
     {
-        if (list.Columns.Count != 3) return;
+        if (layoutDeferred || list.Columns.Count != 3) return;
         int available = Math.Max(0, list.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 4);
-        list.Columns[1].Width = Math.Max(TextRenderer.MeasureText("作業ワークスペース", list.Font).Width + 24, available / 5);
-        list.Columns[2].Width = Math.Max(TextRenderer.MeasureText("0000-00-00 00:00:00", list.Font).Width + 24, available / 5);
-        list.Columns[0].Width = Math.Max(120, available - list.Columns[1].Width - list.Columns[2].Width);
+        int categoryWidth = Math.Max(TextRenderer.MeasureText("作業ワークスペース", list.Font).Width + 24, available / 5);
+        int dateWidth = Math.Max(TextRenderer.MeasureText("0000-00-00 00:00:00", list.Font).Width + 24, available / 5);
+        int nameWidth = Math.Max(120, available - categoryWidth - dateWidth);
+        if (list.Columns[1].Width != categoryWidth) list.Columns[1].Width = categoryWidth;
+        if (list.Columns[2].Width != dateWidth) list.Columns[2].Width = dateWidth;
+        if (list.Columns[0].Width != nameWidth) list.Columns[0].Width = nameWidth;
     }
     void ToggleExpanded(){if(expanded){expanded=false;if(restoredBounds is Rectangle r){Bounds=r;NativeUi.KeepInArea(this,Screen.FromRectangle(r).WorkingArea);}restoredBounds=null;}else{restoredBounds=Bounds;expanded=true;Bounds=Screen.FromControl(this).WorkingArea;}Round();}
     protected override void WndProc(ref Message m)
@@ -219,7 +253,10 @@ sealed class Launcher : LauncherWindow
         m.Result=(IntPtr)hit;
     }
     protected override CreateParams CreateParams { get { var cp=base.CreateParams; cp.Style|=0x00040000; return cp; } }
-    void Round() => NativeUi.RoundWindow(this, expanded ? 0 : palette.Int("CornerRadius", 24, 0, 32));
+    void Round()
+    {
+        if (!layoutDeferred) NativeUi.RoundWindow(this, expanded ? 0 : palette.Int("CornerRadius", 24, 0, 32));
+    }
     internal bool DarkTheme => dark;
     internal void StylePopup(Form form)
     {
@@ -475,6 +512,16 @@ sealed class Launcher : LauncherWindow
             return width>=textWidth+12*form.tabs.DeviceDpi/96;
         }
         if(!Fits())return false;
+        var shell = form.Controls.OfType<TableLayoutPanel>().Single();
+        var original = shell.Size;
+        int layouts = 0;
+        shell.SizeChanged += (_, _) => layouts++;
+        form.OnResizeBegin(EventArgs.Empty);
+        for (int i = 0; i < 30; i++) form.Size += new Size(2, 1);
+        if (layouts != 0 || form.Region != null) return false;
+        form.OnResizeEnd(EventArgs.Empty);
+        Console.Error.WriteLine($"Launcher resize: {layouts} layout change(s) for 30 steps.");
+        if (layouts != 1 || shell.Size != original + new Size(60, 30)) return false;
         using (var sample = new ThemedTabs { Size = new Size(520, 150), DrawMode = TabDrawMode.OwnerDrawFixed })
         using (var image = new Bitmap(520, 150))
         {
