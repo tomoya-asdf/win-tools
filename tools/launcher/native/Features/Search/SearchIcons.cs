@@ -18,10 +18,11 @@ sealed class SearchIcons : IDisposable
     [DllImport("shell32.dll",CharSet=CharSet.Unicode)]
     static extern IntPtr SHGetFileInfo(string path,uint attributes,out FileInfoNative info,uint size,uint flags);
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
+    readonly Dictionary<string,string> keys = new(StringComparer.OrdinalIgnoreCase);
     internal string Key(string? extension,bool folder)
     {
-        string key=folder?"folder":string.IsNullOrEmpty(extension)?"file":extension.ToLowerInvariant();
-        if(Images.Images.ContainsKey(key))return key;
+        string key=folder?"folder":string.IsNullOrEmpty(extension)?"file":extension;
+        if(keys.TryGetValue(key,out var cached))return cached;
         if(Images.Images.Count>=256 && key!="file")return Key(null,false);
         var result=SHGetFileInfo(folder?"folder":"file"+extension,folder?0x10u:0x80u,out var info,(uint)Marshal.SizeOf<FileInfoNative>(),0x100|0x1|0x10);
         if(result!=IntPtr.Zero && info.Icon!=IntPtr.Zero)
@@ -30,7 +31,7 @@ sealed class SearchIcons : IDisposable
             finally { DestroyIcon(info.Icon); }
         }
         else Images.Images.Add(key,SystemIcons.Application);
-        return key;
+        return keys[key] = key;
     }
     public void Dispose()=>Images.Dispose();
 }

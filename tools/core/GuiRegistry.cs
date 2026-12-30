@@ -11,7 +11,13 @@ internal sealed record GuiSpec(string Kind, string Name, string Category, string
 
 public static partial class CommandRegistry
 {
-    internal static IReadOnlyList<GuiSpec> Gui { get; } = LoadGui();
+    // CLI and MCP can run non-GUI commands without reading the GUI manifest.
+    static class GuiCatalog
+    {
+        internal static readonly IReadOnlyList<GuiSpec> Entries = LoadGui();
+        internal static readonly Dictionary<string,GuiSpec> ByKind = Entries.ToDictionary(g=>g.Kind,StringComparer.Ordinal);
+    }
+    internal static IReadOnlyList<GuiSpec> Gui => GuiCatalog.Entries;
     static IReadOnlyList<GuiSpec> LoadGui()
     {
         using var stream=typeof(CommandRegistry).Assembly.GetManifestResourceStream("WinTools.Builtins.json")
@@ -36,7 +42,7 @@ public static partial class CommandRegistry
             throw new InvalidDataException("Duplicate GUI command kind.");
         return Array.AsReadOnly(all);
     }
-    internal static GuiSpec? FindGui(string kind) => Gui.SingleOrDefault(g=>g.Kind==kind);
+    internal static GuiSpec? FindGui(string kind) => kind == null ? null : GuiCatalog.ByKind.GetValueOrDefault(kind);
     internal static GuiSpec GetGui(string kind) => FindGui(kind) ?? throw new ArgumentException("Unknown GUI command: "+kind);
     internal static string GuiCategory(string kind) => FindGui(kind)?.Category ?? "Windows ツール";
     internal static string[] DefaultTabs() => Gui.Where(g=>g.Tab && g.DefaultOrder.HasValue).OrderBy(g=>g.DefaultOrder).Select(g=>g.Kind).ToArray();

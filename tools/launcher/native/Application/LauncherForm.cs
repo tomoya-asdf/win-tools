@@ -13,7 +13,7 @@ sealed class Launcher : LauncherWindow
     int configuredWidth, configuredHeight;
     Rectangle? restoredBounds;
     bool expanded;
-    List<Tool> items=[]; string? folder; int revision; bool busy; bool dark;
+    (Tool Tool,string Search)[] items=[]; string? folder; int revision; bool busy; bool dark;
     readonly Dictionary<string, DateTimeOffset> latest = new(StringComparer.OrdinalIgnoreCase);
     readonly ToolTabs toolTabs;
     internal Control ClipboardPage => toolTabs.ClipboardContent;
@@ -36,6 +36,19 @@ sealed class Launcher : LauncherWindow
     internal event Action? SyncedSettings;
     internal Func<bool>? HasUnsavedSettings;
     internal event Action<Palette>? PaletteChanged;
+    internal void RefreshColors(ThemeColors theme)
+    {
+        dark = theme.Dark;
+        NativeUi.Apply(this,theme);
+        RefreshToolColors(theme);
+    }
+    void RefreshToolColors(ThemeColors theme)
+    {
+        foreach (var window in toolTabs.Windows) NativeUi.Apply(window, theme);
+        if (GlazeSettings.Current is { } glaze) NativeUi.Apply(glaze,theme);
+        foreach (var help in Application.OpenForms.OfType<GlazeHelp>().ToArray()) NativeUi.Apply(help,theme);
+        Invalidate(true);
+    }
     internal void ReloadPalette()
     {
         var next = new Palette();
@@ -43,6 +56,7 @@ sealed class Launcher : LauncherWindow
         dark = next.Dark;
         dragEnabled = next.Bool("DragToMove", true);
         ApplyPalette(next);
+        RefreshToolColors(next.Colors);
         int width = next.Int("WindowWidth",1300,700,2400), height = next.Int("WindowHeight",800,460,1600);
         if (width != configuredWidth || height != configuredHeight)
         {
@@ -95,23 +109,19 @@ sealed class Launcher : LauncherWindow
         configuredWidth=palette.Int("WindowWidth",1300,700,2400); configuredHeight=palette.Int("WindowHeight",800,460,1600);
         MinimumSize=new Size(Math.Min(700,area.Width),Math.Min(460,area.Height));
         var initial=new Size(configuredWidth,configuredHeight);
-        try { using var state=JsonDocument.Parse(File.ReadAllText(Path.Combine(Program.UserDir,"WindowState.json"))); var j=state.RootElement;
-            if(j.GetProperty("ConfiguredWidth").GetInt32()==configuredWidth && j.GetProperty("ConfiguredHeight").GetInt32()==configuredHeight)
-                initial=new Size(Math.Max(MinimumSize.Width,j.GetProperty("Width").GetInt32()),Math.Max(MinimumSize.Height,j.GetProperty("Height").GetInt32()));
-        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException) {}
         var location = palette.Choice("StartLocation", "Cursor", "Center", "Cursor", "Last");
         var point = Cursor.Position;
         bool center = location == "Center";
-        if (location == "Last")
+        try
         {
-            try
-            {
-                using var state = JsonDocument.Parse(File.ReadAllText(Path.Combine(Program.UserDir, "WindowState.json")));
-                point = new Point(state.RootElement.GetProperty("X").GetInt32(), state.RootElement.GetProperty("Y").GetInt32());
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
-            { center = true; }
+            using var state = JsonDocument.Parse(File.ReadAllText(Path.Combine(Program.UserDir,"WindowState.json")));
+            var saved = state.RootElement;
+            if (location == "Last") point = new Point(saved.GetProperty("X").GetInt32(),saved.GetProperty("Y").GetInt32());
+            if (saved.GetProperty("ConfiguredWidth").GetInt32()==configuredWidth && saved.GetProperty("ConfiguredHeight").GetInt32()==configuredHeight)
+                initial = new Size(Math.Max(MinimumSize.Width,saved.GetProperty("Width").GetInt32()),Math.Max(MinimumSize.Height,saved.GetProperty("Height").GetInt32()));
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        { if (location=="Last") center = true; }
         area = Screen.FromPoint(point).WorkingArea;
         ClientSize = initial;
         Place(this, area, center ? null : point);
@@ -253,23 +263,28 @@ sealed class Launcher : LauncherWindow
         status.Text="読み込み中…";
         try
         {
-            var (result, history) = await Task.Run(() =>
+            var history = Task.Run(() =>
             {
-                var catalog = Catalog.Read(target);
-                try { return (catalog, ExecutionHistoryPanel.Latest()); }
+                try { return ExecutionHistoryPanel.Latest(); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
                     Trace.WriteLine(e.Message);
-                    return (catalog, new Dictionary<string, DateTimeOffset>());
+                    return new Dictionary<string, DateTimeOffset>();
                 }
             });
+            var result = await Task.Run(() => Catalog.Read(target)
+                .Select(t => (t, $"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}")).ToArray());
             if (IsDisposed || version != revision) return;
-            foreach (var (key, time) in history)
-                if (!latest.TryGetValue(key, out var previous) || time > previous) latest[key] = time;
             items=result;
             toolIcons.Clear();
             Filter();
             _ = RefreshWorkspaceIndicators();
+            var times = await history;
+            if (IsDisposed || version != revision) return;
+            foreach (var (key, time) in times)
+                if (!latest.TryGetValue(key, out var previous) || time > previous) latest[key] = time;
+            foreach (ListViewItem row in list.Items)
+                if (row.Tag is Tool tool) row.SubItems[2].Text = LastRunText(tool);
         }
         catch (Exception e) { if (!IsDisposed && version==revision) status.Text=e.Message; }
     }
@@ -280,7 +295,32 @@ sealed class Launcher : LauncherWindow
         return null;
     }
     string LastRunText(Tool t) => LastRun(t)?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "";
-    void Filter(){if(category.SelectedIndex<0)return;var words=input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);list.BeginUpdate();try{list.Items.Clear();foreach(var t in items){if(toolTabs?.IsPinned(t.Kind)==true)continue;if(folder==null&&category.SelectedIndex!=0&&t.Category!=(string?)category.SelectedItem)continue;string searchable=$"{t.Name} {t.Path} {t.Kind} {t.Keywords} {t.Category}";if(!words.All(w=>searchable.Contains(w,StringComparison.OrdinalIgnoreCase)))continue;var row=new ListViewItem([t.Name,t.Category,LastRunText(t)]){Tag=t}; ApplyWorkspaceIndicator(row); list.Items.Add(row);}if(list.Items.Count>0)list.Items[0].Selected=true;}finally{list.EndUpdate();}back.Visible=folder!=null;category.Enabled=folder==null;status.Text=$"{list.Items.Count} 件";}
+    void Filter()
+    {
+        if (category.SelectedIndex < 0) return;
+        var words = input.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        var group = folder == null && category.SelectedIndex != 0 ? category.SelectedItem as string : null;
+        var rows = new List<ListViewItem>();
+        foreach (var (tool,search) in items)
+        {
+            if (toolTabs?.IsPinned(tool.Kind) == true || group != null && tool.Category != group) continue;
+            if (!words.All(w=>search.Contains(w,StringComparison.OrdinalIgnoreCase))) continue;
+            var row = new ListViewItem([tool.Name,tool.Category,LastRunText(tool)]) { Tag=tool };
+            ApplyWorkspaceIndicator(row);
+            rows.Add(row);
+        }
+        list.BeginUpdate();
+        try
+        {
+            list.Items.Clear();
+            list.Items.AddRange(rows.ToArray());
+            if (rows.Count > 0) rows[0].Selected=true;
+        }
+        finally { list.EndUpdate(); }
+        back.Visible=folder!=null;
+        category.Enabled=folder==null;
+        status.Text=$"{rows.Count} 件";
+    }
     void ApplyWorkspaceIndicator(ListViewItem row)
     {
         if (row.Tag is not Tool { Kind: "Workspace" } tool) return;

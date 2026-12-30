@@ -92,10 +92,18 @@ static class NativeUi
             text=Color.FromArgb(theme.Text), border=Color.FromArgb(theme.Border), accent=Color.FromArgb(theme.Accent),
             primary=Color.FromArgb(theme.Primary);
         control.ForeColor=text;
-        control.BackColor=control is TextBoxBase or ListView or ListBox or ComboBox or NumericUpDown or GroupBox?surface:background;
+        control.BackColor=control is TextBoxBase or ListView or ListBox or TreeView or ComboBox or NumericUpDown or GroupBox or System.Windows.Forms.Button?surface:background;
+        if (control is LinkLabel link) link.LinkColor = link.VisitedLinkColor = link.ActiveLinkColor = accent;
+        if (control is TreeView tree) tree.LineColor = border;
+        if (control is Form { TopLevel: true, FormBorderStyle: not FormBorderStyle.None } form)
+        {
+            form.HandleCreated -= StyleTitle;
+            form.HandleCreated += StyleTitle;
+            if (form.IsHandleCreated) StyleTitle(form,EventArgs.Empty);
+        }
         if(control is Button button){
             button.FlatStyle=FlatStyle.Flat;button.UseVisualStyleBackColor=false;
-            button.FlatAppearance.BorderColor=border;button.BackColor=surface;
+            button.FlatAppearance.BorderColor=border;
             button.FlatAppearance.MouseOverBackColor=Blend(surface,accent);
             if(button.Text is "保存" or "検索" or "開く" or "適用" or "保存して反映" or "選択を保存して今すぐ同期" or "実行" or "Excel に保存"){
                 button.BackColor=primary;button.ForeColor=ThemeColors.Foreground(primary);
@@ -116,7 +124,15 @@ static class NativeUi
         }
         if(control is ToolStrip strip)StyleMenu(strip,theme);
         if(control.ContextMenuStrip is {IsDisposed:false} menu)StyleMenu(menu,theme);
-        foreach(Control child in control.Controls)Apply(child,theme);
+        if(control.HasChildren)foreach(Control child in control.Controls)Apply(child,theme);
+    }
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+    static void StyleTitle(object? sender,EventArgs args)
+    {
+        if (sender is not Form form || !OperatingSystem.IsWindowsVersionAtLeast(10,0,19041)) return;
+        int dark = ThemeColors.IsDark(form.BackColor) ? 1 : 0;
+        _ = DwmSetWindowAttribute(form.Handle,20,ref dark,sizeof(int));
     }
     static Color Blend(Color a,Color b)=>Color.FromArgb((a.R*4+b.R)/5,(a.G*4+b.G)/5,(a.B*4+b.B)/5);
     internal static void StyleMenu(ToolStrip menu,ThemeColors theme)
@@ -138,6 +154,14 @@ static class NativeUi
     sealed class ThemeMenuColors(ThemeColors theme) : ProfessionalColorTable
     {
         public override Color ToolStripDropDownBackground=>Color.FromArgb(theme.Surface);
+        public override Color ToolStripGradientBegin=>ToolStripDropDownBackground;
+        public override Color ToolStripGradientMiddle=>ToolStripDropDownBackground;
+        public override Color ToolStripGradientEnd=>ToolStripDropDownBackground;
+        public override Color ButtonSelectedGradientBegin=>MenuItemSelected;
+        public override Color ButtonSelectedGradientMiddle=>MenuItemSelected;
+        public override Color ButtonSelectedGradientEnd=>MenuItemSelected;
+        public override Color MenuItemSelectedGradientBegin=>MenuItemSelected;
+        public override Color MenuItemSelectedGradientEnd=>MenuItemSelected;
         public override Color ImageMarginGradientBegin=>Color.FromArgb(theme.Surface);
         public override Color ImageMarginGradientMiddle=>Color.FromArgb(theme.Surface);
         public override Color ImageMarginGradientEnd=>Color.FromArgb(theme.Surface);
@@ -221,7 +245,15 @@ static class NativeUi
         return button;
     }
     internal static void ResponsiveFields(FlowLayoutPanel panel){
-        void Fit(){int width=Math.Max(120,panel.ClientSize.Width-panel.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-12);foreach(Control c in panel.Controls){if(c is TextBox or ListBox)c.Width=width;if(c is Label l)l.MaximumSize=new Size(width,0);}}
-        panel.ClientSizeChanged+=(_,_)=>Fit();panel.ControlAdded+=(_,_)=>Fit();Fit();
+        int Width() => Math.Max(120,panel.ClientSize.Width-panel.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-12);
+        static void Fit(Control c,int width)
+        {
+            if(c is TextBox or ListBox)c.Width=width;
+            if(c is Label label)label.MaximumSize=new Size(width,0);
+        }
+        void FitAll(){int width=Width();foreach(Control c in panel.Controls)Fit(c,width);}
+        panel.ClientSizeChanged+=(_,_)=>FitAll();
+        panel.ControlAdded+=(_,e)=>{if(e.Control is { } child)Fit(child,Width());};
+        FitAll();
     }
 }

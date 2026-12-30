@@ -4,13 +4,19 @@ namespace WinTools;
 internal sealed record ParsedCommand(CommandSpec Spec, CommandArgs Args, bool Json, string? Output);
 internal static class CommandLine
 {
-    internal static CommandSpec Match(string[] args) =>
-        CommandRegistry.All.OrderByDescending(x=>x.Id.Length).FirstOrDefault(x=>x.Id.Split(' ').SequenceEqual(args.Take(x.Id.Split(' ').Length),StringComparer.OrdinalIgnoreCase))
-        ??throw new ArgumentException("Unknown command. Use --help.");
-
-    internal static ParsedCommand Parse(string[] args)
+    static readonly (CommandSpec Spec,string[] Words)[] Commands = CommandRegistry.All
+        .OrderByDescending(x=>x.Id.Length).Select(x=>(x,x.Id.Split(' '))).ToArray();
+    internal static CommandSpec Match(string[] args)
     {
-        var spec=Match(args);
+        foreach (var (spec,words) in Commands)
+            if (args.Length >= words.Length && args.AsSpan(0,words.Length).SequenceEqual(words,StringComparer.OrdinalIgnoreCase))
+                return spec;
+        throw new ArgumentException("Unknown command. Use --help.");
+    }
+
+    internal static ParsedCommand Parse(string[] args, CommandSpec? matched = null)
+    {
+        var spec=matched ?? Match(args);
         var rest=args.Skip(spec.Id.Split(' ').Length).ToArray();
         var vals=new List<string>();string? path=null,output=null;int limit=100,offset=0;bool hash=false,regex=false,json=false,literal=false;string? backend=null;
         var seen=new HashSet<string>();

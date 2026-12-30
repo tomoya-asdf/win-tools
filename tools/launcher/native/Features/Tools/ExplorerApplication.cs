@@ -42,7 +42,7 @@ static class ExplorerApplication
                 selection = ThemeSelection.Read(stored.Selected, stored.SerializeCustom());
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { System.Diagnostics.Trace.WriteLine(e.Message); }
-        NativeUi.ActiveTheme = (selection ?? palette.Theme).Resolve(Palette.SystemDark);
+        NativeUi.ActiveTheme = (selection ?? palette.Theme).CurrentColors();
         using var font = new Font("Yu Gothic UI", palette.Int("FontSize", 10, 9, 18));
         using var context=new ApplicationContext();
         var windows=new Dictionary<Form,SplitExplorerPanel>();
@@ -75,11 +75,12 @@ static class ExplorerApplication
             if(!Save("none")){MessageBox.Show("配置を保存できないため終了を中止しました。","分割エクスプローラ");return;}
             closingAll=true;foreach(var window in windows.Keys.ToArray())window.Close();
         }
-        void ApplyTheme()
+        void ApplyTheme(ThemeColors theme)
         {
-            NativeUi.ActiveTheme = (selection ?? new Palette().Theme).Resolve(Palette.SystemDark);
-            foreach(var (window,panel) in windows){NativeUi.Apply(window,NativeUi.ActiveTheme);panel.RefreshTheme();}
+            NativeUi.ActiveTheme = theme;
+            foreach(var (window,panel) in windows){NativeUi.Apply(window,theme);panel.RefreshTheme(false);}
         }
+        using var themes = palette.WatchTheme(ApplyTheme, () => selection);
         void OpenWindow(ExplorerLayout layout,WindowState? state=null,bool primary=false)
         {
             string? path=primary?null:Path.Combine(Program.UserDir,"ExplorerWindows",Guid.NewGuid().ToString("N")+".json");
@@ -92,22 +93,22 @@ static class ExplorerApplication
             void EditTheme()
             {
                 if(ThemeEditor.Edit(form,selection??new Palette().Theme,Palette.SystemDark) is not { } next)return;
-                try{AtomicFile.Write(ThemePath,JsonSerializer.Serialize(next));selection=next;ApplyTheme();}
+                try{AtomicFile.Write(ThemePath,JsonSerializer.Serialize(next));selection=next;ApplyTheme(next.CurrentColors());}
                 catch(Exception e){MessageBox.Show(form,e.Message,form.Text);}
             }
             void FollowTheme()
             {
-                try{File.Delete(ThemePath);selection=null;ApplyTheme();}
+                try{File.Delete(ThemePath);selection=null;ApplyTheme(new Palette().Colors);}
                 catch(Exception e){MessageBox.Show(form,e.Message,form.Text);}
             }
             panel=new SplitExplorerPanel(EditTheme,FollowTheme,path,()=>OpenWindow(panel!.CurrentLayout()),CloseAll);
-            form.Controls.Add(panel);windows.Add(form,panel);NativeUi.Apply(form,NativeUi.ActiveTheme!);panel.RefreshTheme();NativeUi.FitToScreen(form);
+            form.Controls.Add(panel);windows.Add(form,panel);NativeUi.Apply(form,NativeUi.ActiveTheme!);panel.RefreshTheme(false);NativeUi.FitToScreen(form);
             if(state is { Bounds: { Width: >= 520, Height: >= 360 } bounds })
             {
                 form.StartPosition=FormStartPosition.Manual;form.Bounds=bounds;NativeUi.KeepInArea(form,Screen.FromRectangle(bounds).WorkingArea);
                 if(state.Maximized)form.WindowState=FormWindowState.Maximized;
             }
-            form.Activated+=(_,_)=>{active=form;var colors=(selection??new Palette().Theme).Resolve(Palette.SystemDark);if(colors!=NativeUi.ActiveTheme)ApplyTheme();};
+            form.Activated+=(_,_)=>active=form;
             form.FormClosing+=(_,e)=>{
                 if(closingAll)return;
                 if(e.CloseReason is CloseReason.WindowsShutDown or CloseReason.ApplicationExitCall)

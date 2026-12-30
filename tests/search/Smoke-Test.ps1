@@ -48,7 +48,46 @@ try {
   $r=Query @{mode='grep';query='torque\s+制御';regex=$true}; if($r.rows.Count -ne 1 -or $r.rows[0].body -notmatch '制御'){throw 'grep regex failed'}
   $r=Query @{mode='files';query='^ECU-.*\.txt$';regex=$true;minBytes=999999}; if($r.rows.Count -ne 0){throw 'regex filter failed'}
   $r=Query @{mode='grep';query='torque';minBytes=999999}; if($r.rows.Count -ne 0){throw 'size filter failed'}
-  Remove-Item (Join-Path $src 'ECU-a.txt'); & $Engine scan --base $base; if($LASTEXITCODE){throw 'rescan failed'}
+  # Reuse the same reader across regex changes, commits, settings edits and a missing key.
+  $start = New-Object Diagnostics.ProcessStartInfo
+  $start.FileName = (Resolve-Path -LiteralPath $Engine).Path
+  $start.Arguments = 'serve --base "' + $base + '"'
+  $start.UseShellExecute = $false
+  $start.CreateNoWindow = $true
+  $start.RedirectStandardInput = $start.RedirectStandardOutput = $true
+  $server = [Diagnostics.Process]::Start($start)
+  function Invoke-SearchRequest($request) {
+    $server.StandardInput.WriteLine(($request | ConvertTo-Json -Compress))
+    $reply = $server.StandardOutput.ReadLineAsync()
+    if (!$reply.Wait(15000) -or !$reply.Result) { throw 'No query reply' }
+    return ($reply.Result | ConvertFrom-Json)
+  }
+  try {
+    foreach ($term in @('torque','brake')) {
+      $reply = Invoke-SearchRequest @{mode='grep';query=$term;regex=$true}
+      if ($reply.rows.Count -ne 1 -or $reply.rows[0].body -notmatch $term) { throw 'Stale regex' }
+    }
+    $q = @{mode='files';query='CU'}
+    if ((Invoke-SearchRequest $q).rows.Count -ne 2) { throw 'Short search failed' }
+    $config = Join-Path $base 'SearchSettings.json'
+    $previous = [IO.File]::ReadAllBytes($config)
+    try {
+      @{fileRoots=@($src);grepRoots=@($src);allowContentCache=$false;maxResults=1} | ConvertTo-Json | Set-Content $config -Encoding utf8
+      if ((Invoke-SearchRequest $q).rows.Count -ne 1 -or (Invoke-SearchRequest @{mode='grep';query='brake'}).rows.Count -ne 0) { throw 'Stale settings' }
+    } finally { [IO.File]::WriteAllBytes($config,$previous) }
+    $savedKey = [IO.File]::ReadAllBytes($key)
+    try {
+      Remove-Item -LiteralPath $key
+      if (!(Invoke-SearchRequest $q).error) { throw 'Missing key accepted' }
+    } finally { [IO.File]::WriteAllBytes($key,$savedKey) }
+    if ((Invoke-SearchRequest $q).rows.Count -ne 2) { throw 'Reader did not recover' }
+    Remove-Item (Join-Path $src 'ECU-a.txt'); & $Engine scan --base $base; if($LASTEXITCODE){throw 'rescan failed'}
+    if ((Invoke-SearchRequest $q).rows.Count -ne 1) { throw 'Stale snapshot after scan' }
+  } finally {
+    $server.StandardInput.Close()
+    if (!$server.WaitForExit(5000)) { $server.Kill(); $server.WaitForExit() }
+    $server.Dispose()
+  }
   $r=Query @{mode='grep';query='torque'}; if($r.rows.Count -ne 0){throw 'delete failed'}
   & $Engine optimize --base $base; if($LASTEXITCODE){throw 'optimize failed'}
   $r=Query @{mode='grep';query='brake'}; if($r.rows.Count -ne 1){throw 'optimize changed results'}

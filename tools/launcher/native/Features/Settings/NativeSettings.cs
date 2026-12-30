@@ -32,7 +32,7 @@ static class NativeSettings
     static string StartupCommand => "\"" + Environment.ProcessPath! + "\" --background";
     internal static void Build(Launcher owner,Control page)
     {
-        var p=Panel(page); var palette=new Palette(); var fields=new Dictionary<string,Func<object>>();
+        var p=Panel(page); p.SuspendLayout(); var palette=new Palette(); var fields=new Dictionary<string,Func<object>>();
         var restore = new List<Action<Palette>>();
         p.Controls.Add(NativeUi.Heading("設定の同期"));
         p.Controls.Add(NativeUi.Description("GitHub・OneDrive・WebDAV で複数の PC の設定を共有できます。変更を保存してから同期してください。"));
@@ -173,6 +173,7 @@ static class NativeSettings
         };
         exitActions.Controls.Add(check);
         Action(exitActions, "Win Tools を終了", owner.RequestExit);
+        p.ResumeLayout(true);
     }
     static void AddIndexProgress(Launcher owner,FlowLayoutPanel panel)
     {

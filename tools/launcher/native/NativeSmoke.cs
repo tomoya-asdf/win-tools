@@ -203,7 +203,9 @@ static class NativeSmoke
         using (var palette = new CommandPalette(owner, catalog))
         {
             _ = appLauncher.Handle;
+            appLauncher.Warm();
             _ = palette.Handle;
+            if (!SearchPanel.Smoke(owner)) return Fail();
             owner.PaletteChanged += next => { appLauncher.ApplyPalette(next); palette.ApplyPalette(next); };
             owner.ReloadPalette();
             if (owner.Settings != palette.Settings || appLauncher.Settings != owner.Settings) return Fail();
@@ -351,6 +353,26 @@ static class NativeSmoke
         var themeSelection=new ThemeSelection(theme.Id,[theme]);
         var restoredTheme=ThemeSelection.Read(theme.Id,themeSelection.SerializeCustom());
         if(restoredTheme.Resolve(false)!=theme.Colors||restoredTheme.Name!="Test"||ThemeSelection.Read("missing","[]").Selected!="System")return Fail();
+        if(!ThemeColors.TryRgb("#aBcDEF",out var rgb) || rgb.ToArgb()!=unchecked((int)0xFFABCDEF) ||
+            ThemeColors.TryRgb("12345",out _) || ThemeColors.TryRgb("#GG0000",out _))return Fail();
+        foreach (var id in new[] { "Graphite","Lagoon","Pine","Iris","Ember" })
+        {
+            var colors = ThemeSelection.Read(id,"[]").Resolve(false);
+            var automatic = ThemeSelection.Read("System:" + id,"[]");
+            if (!colors.Dark || !colors.Valid || colors.TextContrast < 4.5 ||
+                automatic.Resolve(false) != ThemeSelection.Default.Resolve(false) || automatic.Resolve(true) != colors) return Fail();
+            var custom = new ThemeSelection("System:Custom:test",[theme with { Colors=colors }]);
+            if(ThemeSelection.Read(custom.Selected,custom.SerializeCustom()).Resolve(true)!=colors)return Fail();
+            using var panel = new Panel();
+            var field = new TextBox();
+            var action = NativeUi.Button("検索");
+            panel.Controls.AddRange([field,action]);
+            NativeUi.Apply(panel,colors);
+            if(panel.BackColor.ToArgb()!=colors.Background || field.BackColor.ToArgb()!=colors.Surface ||
+                action.BackColor.ToArgb()!=colors.Primary || action.ForeColor!=ThemeColors.Foreground(action.BackColor))return Fail();
+        }
+        if (ThemeSelection.Read("System:Light","[]").Selected!="System" ||
+            ThemeSelection.Read("System:Custom:missing","[]").Selected!="System")return Fail();
         string query="資料 & report";
         string searchFolder=@"C:\Shared Files\資料";
         string searchPath=ShellExplorerView.SearchPath(searchFolder,query);

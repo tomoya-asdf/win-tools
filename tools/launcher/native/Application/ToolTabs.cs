@@ -68,7 +68,7 @@ sealed class ToolTabs : IDisposable
         var menu=new ContextMenuStrip();
         menu.Items.Add("サブウィンドウで開く",null,(_,_)=>{if(menu.Tag is string kind) _=owner.ExecuteTool(views[kind].Tool);});
         menu.Items.Add("ツール検索に戻す",null,(_,_)=>SafeEdit(()=>{if(menu.Tag is string kind)Unpin(kind);}));
-        if(NativeUi.ActiveTheme is { } theme)NativeUi.StyleMenu(menu,theme);
+        menu.Opening+=(_,_)=>{if(NativeUi.ActiveTheme is { } theme)NativeUi.StyleMenu(menu,theme);};
         tabs.MouseUp+=(_,e)=>{if(e.Button!=MouseButtons.Right)return;int i=HeaderAt(e.Location);if(i<=0)return;menu.Tag=tabs.TabPages[i].Tag;menu.Show(tabs,e.Location);};
         tabs.Disposed+=(_,_)=>menu.Dispose();
     }

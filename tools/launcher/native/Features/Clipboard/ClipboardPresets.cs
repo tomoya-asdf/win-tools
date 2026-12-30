@@ -40,7 +40,8 @@ sealed class ClipboardPresets : TableLayoutPanel
         }
         names.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Copy(names.IndexFromPoint(e.Location)); };
         names.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Copy(names.SelectedIndex); } };
-        Load();
+        VisibleChanged += (_, _) => { if (Visible && !loaded) Load(); };
+        HandleCreated += (_, _) => { if (Visible && !loaded) Load(); };
     }
 
     void RefreshNames() { names.DataSource = items.ToArray(); names.ClearSelected(); }

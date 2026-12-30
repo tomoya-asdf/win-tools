@@ -35,7 +35,7 @@ static class FolderComparison
                 foreach (var item in new DirectoryInfo(path).EnumerateFileSystemInfos())
                 {
                     token.ThrowIfCancellationRequested();
-                    var key = Path.GetRelativePath(root, item.FullName);
+                    var key = relative == "." ? item.Name : Path.Combine(relative,item.Name);
                     try
                     {
                         var attrs = item.Attributes;
@@ -114,7 +114,10 @@ static class FolderComparison
     internal static List<string[]> Compare(string left, string right, Options options, CancellationToken token)
     {
         left = Path.GetFullPath(left); right = Path.GetFullPath(right);
-        var a = Scan(left, token); var b = Scan(right, token);
+        // Each tree has its own traversal stack and metadata snapshot.
+        Dictionary<string,Entry> a = null!, b = null!;
+        Parallel.Invoke(new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 2 },
+            () => a = Scan(left, token), () => b = Scan(right, token));
         var rows = new List<string[]>();
         foreach (var key in a.Keys.Union(b.Keys, CI).Order(CI))
         {

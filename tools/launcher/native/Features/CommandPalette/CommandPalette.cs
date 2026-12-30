@@ -38,14 +38,17 @@ sealed class CommandPalette : LauncherWindow
         matches.DrawItem+=(_,e)=>
         {
             if(e.Index<0||matches.Items[e.Index] is not Entry entry)return;
-            e.DrawBackground();
+            bool selected = (e.State & DrawItemState.Selected) != 0;
+            Color background = selected ? NativeUi.Primary(owner.DarkTheme) : matches.BackColor;
+            Color foreground = selected ? ThemeColors.Foreground(background) : matches.ForeColor;
+            using (var brush = new SolidBrush(background)) e.Graphics.FillRectangle(brush,e.Bounds);
             int side=e.Bounds.Height-4;
             var iconBox=new Rectangle(e.Bounds.X+4,e.Bounds.Y+2,side,side);
-            if(entry.Launch is { } launch)renderer.DrawEntry(e.Graphics,iconBox,launch,e.ForeColor);
-            else renderer.Draw(e.Graphics,iconBox,null,"terminal",e.ForeColor);
+            if(entry.Launch is { } launch)renderer.DrawEntry(e.Graphics,iconBox,launch,foreground);
+            else renderer.Draw(e.Graphics,iconBox,null,"terminal",foreground);
             int left=e.Bounds.X+side+10;
             var label=new Rectangle(left,e.Bounds.Y,Math.Max(1,Math.Min(e.Bounds.Right,matches.ClientSize.Width)-left-4),e.Bounds.Height);
-            TextRenderer.DrawText(e.Graphics,entry.Name,matches.Font,label,e.ForeColor,
+            TextRenderer.DrawText(e.Graphics,entry.Name,matches.Font,label,foreground,
                 TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
             e.DrawFocusRectangle();
         };

@@ -70,6 +70,15 @@ static class WorkspaceApplication
         }
         menu.Items.Add("管理",null,(_,_)=>Dispatch("manage"));
         menu.Items.Add("終了（メモを保存）",null,(_,_)=>Dispatch("exit"));
+        NativeUi.StyleMenu(menu,NativeUi.ActiveTheme!);
+        using var themes = owner.Settings.WatchTheme(theme =>
+        {
+            owner.RefreshColors(theme);
+            NativeUi.StyleMenu(menu, theme);
+            foreach (var window in Application.OpenForms.Cast<Form>().ToArray())
+                if (window != owner) NativeUi.Apply(window,theme);
+            WorkspaceCard.RefreshAppearance();
+        });
         tray.DoubleClick+=(_,_)=>Dispatch("manage");
         var server=Task.Run(async()=>{
             while(!stop.IsCancellationRequested)

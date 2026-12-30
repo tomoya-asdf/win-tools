@@ -43,7 +43,7 @@ sealed class WorkspaceMemoWindow : Form
             if(Picked() is not Guid id)return;
             registered.DropDownItems.Add("既定メモ",null,(_,_)=>Guard(()=>OpenKey(new(id,Guid.Empty),this)));
             foreach(var note in ReadNotes(id))registered.DropDownItems.Add(note.Title,null,(_,_)=>Guard(()=>OpenKey(new(id,note.Id),this)));
-            NativeUi.StyleMenu(registered.DropDown,new Palette().Colors);
+            NativeUi.StyleMenu(registered.DropDown,NativeUi.ActiveTheme ?? new Palette().Colors);
         });bar.Items.Add(registered);
         ToolStripButton Button(string label,string tip,Action action){var button=new ToolStripButton(label){ToolTipText=tip};button.Click+=(_,_)=>Guard(action);bar.Items.Add(button);return button;}
         void NewNote(bool separate){if(Picked() is not Guid id)return;var notes=ReadNotes(id);string title="メモ "+(notes.Count+1);var note=new Note(Guid.NewGuid(),title,"");notes.Add(note);SaveNotes(id,notes);OpenKey(new(id,note.Id),separate?null:this,separate);}
@@ -59,6 +59,8 @@ sealed class WorkspaceMemoWindow : Form
         if(pin!=null){pin.CheckOnClick=true;pin.Checked=TopMost;pin.CheckedChanged+=(_,_)=>{TopMost=pin.Checked;SaveSession(workspaceId);};}
         var close=Button("×","ウィンドウを閉じる",Close);close.Alignment=ToolStripItemAlignment.Right;close.Overflow=ToolStripItemOverflow.Never;
         status.Overflow=ToolStripItemOverflow.AsNeeded;bar.Items.Add(status);
+        tabs.DrawMode = TabDrawMode.OwnerDrawFixed;
+        tabs.DrawItem += (_, e) => NativeUi.DrawTab(tabs, e, NativeUi.ActiveTheme?.Dark ?? false);
         Controls.Add(tabs);Controls.Add(bar);
         bar.MouseDown+=(_,e)=>{if(e.Button==MouseButtons.Left&&bar.GetItemAt(e.Location)==null){ReleaseCapture();SendMessage(Handle,0xA1,(nint)2,0);}};
         timer.Tick+=(_,_)=>{timer.Stop();if(!Flush())timer.Start();SaveSession(workspaceId);};
@@ -71,7 +73,7 @@ sealed class WorkspaceMemoWindow : Form
                 try{WriteSession(workspaceId,this);}catch(Exception error) when(error is IOException or UnauthorizedAccessException){e.Cancel=true;MessageBox.Show(this,error.Message,"メモの終了状態を保存できません");}
         };
         FormClosed+=(_,_)=>{Windows.Remove(this);SaveSession(workspaceId);};Disposed+=(_,_)=>timer.Dispose();
-        NativeUi.Apply(this,new Palette().Dark);NativeUi.FitToScreen(this);
+        NativeUi.Apply(this,NativeUi.ActiveTheme?.Dark ?? false);NativeUi.FitToScreen(this);
         if(state==null)NativeUi.RememberWindow(this,"WorkspaceMemo.LastWindow");
         if(state!=null){StartPosition=FormStartPosition.Manual;Bounds=state.Bounds;NativeUi.KeepInArea(this,Screen.FromRectangle(Bounds).WorkingArea);}
         Windows.Add(this);
@@ -107,7 +109,7 @@ sealed class WorkspaceMemoWindow : Form
         var page=new TabPage(title){Tag=key,ToolTipText=title};
         var input=new TextBox{Dock=DockStyle.Fill,Multiline=true,AcceptsReturn=true,ScrollBars=ScrollBars.Vertical,MaxLength=1048576,Text=note?.Text??workspace.Memo??""};
         input.TextChanged+=(_,_)=>{dirty.Add(key);status.Text="保存中…";timer.Stop();timer.Start();};
-        page.Controls.Add(input);editors.Add(key,input);tabs.TabPages.Add(page);tabs.SelectedTab=page;NativeUi.Apply(page,new Palette().Dark);
+        page.Controls.Add(input);editors.Add(key,input);tabs.TabPages.Add(page);tabs.SelectedTab=page;NativeUi.Apply(page,NativeUi.ActiveTheme?.Dark ?? false);
     }
     bool Flush()
     {
@@ -130,6 +132,7 @@ sealed class WorkspaceMemoWindow : Form
         var notes=ReadNotes(key.Workspace);int i=notes.FindIndex(x=>x.Id==key.Note);if(i<0)return;
         using var dialog=new Form{Text="メモ名",ClientSize=new Size(360,85),StartPosition=FormStartPosition.CenterParent,Font=Font};
         var input=new TextBox{Dock=DockStyle.Top,Text=notes[i].Title,MaxLength=100};var ok=new Button{Text="保存",Dock=DockStyle.Bottom,DialogResult=DialogResult.OK};dialog.Controls.Add(input);dialog.Controls.Add(ok);dialog.AcceptButton=ok;
+        NativeUi.Apply(dialog, NativeUi.ActiveTheme?.Dark ?? false);
         if(dialog.ShowDialog(this)!=DialogResult.OK||string.IsNullOrWhiteSpace(input.Text))return;
         notes=ReadNotes(key.Workspace);i=notes.FindIndex(x=>x.Id==key.Note);if(i<0)return;
         notes[i]=notes[i] with {Title=input.Text.Trim()};SaveNotes(key.Workspace,notes);

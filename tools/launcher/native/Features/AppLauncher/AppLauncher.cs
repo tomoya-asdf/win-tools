@@ -7,7 +7,7 @@ sealed class AppLauncher : LauncherWindow
     readonly TreeView tree = new() { Dock = DockStyle.Fill, HideSelection = false, ShowLines = false, FullRowSelect = true };
     readonly ImageList images = new() { ColorDepth = ColorDepth.Depth32Bit };
     readonly ToolIcons.Renderer renderer = new();
-    bool executing;
+    bool executing, ready;
 
     internal AppLauncher(Launcher owner, LaunchEntries catalog) : base(owner)
     {
@@ -19,18 +19,17 @@ sealed class AppLauncher : LauncherWindow
         var panel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10) };
         panel.Controls.Add(tree); Controls.Add(panel);
         owner.StylePopup(this);
-        tree.BackColor = BackColor; tree.ForeColor = ForeColor;
+        tree.ForeColorChanged += (_, _) => RefreshTree();
         images.ImageSize = new Size(20 * DeviceDpi / 96, 20 * DeviceDpi / 96);
         tree.ImageList = images;
         _ = images.Handle;
         DpiChanged += (_, _) =>
         {
             images.ImageSize = new Size(20 * DeviceDpi / 96, 20 * DeviceDpi / 96);
-            Populate();
+            RefreshTree();
         };
-        catalog.LocalChanged += Populate;
-        Disposed += (_, _) => { catalog.LocalChanged -= Populate; images.Dispose(); renderer.Dispose(); };
-        Populate();
+        catalog.LocalChanged += RefreshTree;
+        Disposed += (_, _) => { catalog.LocalChanged -= RefreshTree; images.Dispose(); renderer.Dispose(); };
         tree.NodeMouseClick += (_, e) =>
         {
             if (e.Button != MouseButtons.Left || e.Node is not { } node) return;
@@ -53,11 +52,19 @@ sealed class AppLauncher : LauncherWindow
     internal void Reveal()
     {
         if (executing || IsDisposed || !owner.CanOpenPalette) return;
+        Warm();
         Present(tree, new Size(420, 480));
     }
-    void Populate()
+    void RefreshTree()
     {
-        if (IsDisposed) return;
+        if (!ready) return;
+        ready = false;
+        Warm();
+    }
+    internal void Warm()
+    {
+        if (IsDisposed || ready) return;
+        ready = true;
         string? selected = (tree.SelectedNode?.Tag as LaunchEntry)?.Id;
         var expanded = tree.Nodes.Cast<TreeNode>().SelectMany(root => root.Nodes.Cast<TreeNode>())
             .Where(node => node.IsExpanded).Select(node => node.Text).ToHashSet();

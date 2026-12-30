@@ -25,14 +25,16 @@ static class Program
         // CI has no operator to dismiss the default WinForms exception dialog.
         if (args.FirstOrDefault() == "--self-test")
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-        ApplicationConfiguration.Initialize();
         try
         {
+            bool workspace = args.Length == 0 && System.Reflection.Assembly.GetExecutingAssembly().GetName().Name == "WinTools.Workspace";
+            if ((args.Length == 0 && !workspace) || args is ["--background"])
+                return Resident.Run(args.Length != 0);
+            ApplicationConfiguration.Initialize();
             if (args is ["--split-explorer"]) return ExplorerApplication.Run();
-            NativeUi.ActiveTheme = new Palette().Colors;
             Application.AddMessageFilter(new EscapeWindows());
             if(args is ["--workspace",_] or ["--workspace",_,_])return WorkspaceApplication.Run(args[1],args.Length==3?args[2]:null);
-            if(args.Length==0&&System.Reflection.Assembly.GetExecutingAssembly().GetName().Name=="WinTools.Workspace")return WorkspaceApplication.Run("manage",null);
+            if(workspace)return WorkspaceApplication.Run("manage",null);
             if (args is ["--apply-update", _, _, _, _]) return ReleaseUpdate.Apply(args[1], int.Parse(args[2]), args[3], args[4]);
             if (args is ["--self-test"] or ["--self-test", "--log", _])
                 return RunSelfTest(args.Length == 3 ? args[2] : null);
@@ -50,14 +52,13 @@ static class Program
             }
             if (args is ["--temporary-clear"] or ["--temporary-clear", _])
             {
+                NativeUi.ActiveTheme = new Palette().Colors;
                 NativeTemporaryView.Clear(args.Length == 2 ? args[1] : NativeSetup.CopyFolder());
                 return 0;
             }
             if (args.Length == 1 && CommandRegistry.FindStandalone(args[0]) != null)
                 return ToolCommandRunner.RunStandalone(args[0]);
-            if (args.Length != 0 && args is not ["--background"])
-                throw new ArgumentException("未対応の起動引数です。");
-            return Resident.Run(args.Length != 0);
+            throw new ArgumentException("未対応の起動引数です。");
         }
         catch (Exception e)
         {

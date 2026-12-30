@@ -23,7 +23,7 @@ static class CLIEntry
             if(args is ["--version"]){Console.WriteLine(typeof(CLIEntry).Assembly.GetName().Version!.ToString(3));return 0;}
             var spec=CommandLine.Match(args);
             if(args.Skip(spec.Id.Split(' ').Length).ToArray() is ["--help"] or ["-h"]){Help(spec.Id);return 0;}
-            var parsed=CommandLine.Parse(args);
+            var parsed=CommandLine.Parse(args,spec);
             var result=await CommandRegistry.Execute(parsed.Spec.Id,parsed.Args,false,cts.Token);
             string? output=parsed.Output;bool json=parsed.Json;
             string serialized=JsonSerializer.Serialize(result,Json);

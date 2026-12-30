@@ -73,19 +73,19 @@ static class NativeInventory
             object[] row = [path, message]; issues.Add(row);
             if (preview != null && preview.Errors.Count < PreviewLimit) preview.Errors.Add(row);
         }
-        void Add(FileInfo file, string folder, string relative)
+        void Add(FileInfo file, string folder)
         {
             examined++;
             if (sheets && file.Name.StartsWith("~$")) return;
             if ((file.Attributes & FileAttributes.ReparsePoint) != 0) { skipped++; return; }
             if (!Match(filters.Name, file.Name) || !Match(filters.Folder, folder)) return;
             if (sheets ? !(PackageExtensions.Contains(file.Extension, CI) || (legacy && LegacyExtensions.Contains(file.Extension, CI))) : !Match(filters.Extra, file.Extension.TrimStart('.'))) return;
-            candidates.Add(new(file, folder, relative));
+            candidates.Add(new(file, folder, folder == "." ? file.Name : Path.Combine(folder,file.Name)));
         }
         progress?.Report("対象を収集中…");
         if (File.Exists(target))
         {
-            if (filters.Exclude?.IsMatch(".") == true) excluded++; else Add(new FileInfo(target), ".", Path.GetFileName(target));
+            if (filters.Exclude?.IsMatch(".") == true) excluded++; else Add(new FileInfo(target), ".");
         }
         else
         {
@@ -102,7 +102,7 @@ static class NativeInventory
                     {
                         token.ThrowIfCancellationRequested();
                         if (item is DirectoryInfo child) pending.Push(child);
-                        else if (item is FileInfo file) Add(file, relative, Path.GetRelativePath(target, file.FullName));
+                        else if (item is FileInfo file) Add(file, relative);
                     }
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Error(dir.FullName, e.Message); }
@@ -135,7 +135,7 @@ static class NativeInventory
                 foreach (var row in rows)
                 {
                     if (count == MaxDataRows) { Error(file.FullName, "Excel の行数上限に達しました。取得済みの結果を保存します。"); yield break; }
-                    var numbered = new object[] { ++count }.Concat(row).ToArray();
+                    object[] numbered = [++count, .. row];
                     if (preview != null && preview.Rows.Count < PreviewLimit) preview.Rows.Add(numbered);
                     yield return numbered;
                 }
@@ -269,7 +269,7 @@ static class NativeInventory
 
     static void WriteSheet(ZipArchive zip, int index, string[] headers, IEnumerable<object[]> rows, CancellationToken token)
     {
-        using var stream = zip.CreateEntry($"xl/worksheets/sheet{index}.xml").Open();
+        using var stream = zip.CreateEntry($"xl/worksheets/sheet{index}.xml",CompressionLevel.Fastest).Open();
         using var xml = XmlWriter.Create(stream);
         string ns = Main.NamespaceName;
         void Start(string tag) => xml.WriteStartElement(tag, ns);
@@ -277,11 +277,12 @@ static class NativeInventory
         void Row(IEnumerable<object> values)
         {
             token.ThrowIfCancellationRequested();
-            Start("row"); xml.WriteAttributeString("r", (++number).ToString(CultureInfo.InvariantCulture));
+            string rowNumber = (++number).ToString(CultureInfo.InvariantCulture);
+            Start("row"); xml.WriteAttributeString("r", rowNumber);
             int column = 0;
             foreach (var value in values)
             {
-                Start("c"); xml.WriteAttributeString("r", $"{(char)('A' + column++)}{number.ToString(CultureInfo.InvariantCulture)}");
+                Start("c"); xml.WriteAttributeString("r", $"{(char)('A' + column++)}{rowNumber}");
                 if (value is int or long) xml.WriteElementString("v", ns, Convert.ToString(value, CultureInfo.InvariantCulture));
                 else
                 {

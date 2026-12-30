@@ -59,6 +59,8 @@ static class Resident
 
     static int RunPrimary(bool background, out bool restart)
     {
+        ApplicationConfiguration.Initialize();
+        Application.AddMessageFilter(new EscapeWindows());
         ReleaseUpdate.CleanOldHelpers();
         restart = false;
         bool restartRequested = false;
@@ -80,8 +82,10 @@ static class Resident
         using var commandPalette = new CommandPalette(form, launchEntries);
         using var appLauncher = new AppLauncher(form, launchEntries);
         _ = commandPalette.Handle; _ = appLauncher.Handle;
-        launchEntries.Start();
-        bool followVirtualDesktop = new Palette().Bool("FollowVirtualDesktop", true);
+        // Build the popup icon list after the first paint. An early Alt+W warms it on demand.
+        using var warm = new System.Windows.Forms.Timer { Interval = 200 };
+        warm.Tick += (_, _) => { warm.Stop(); appLauncher.Warm(); };
+        bool followVirtualDesktop = form.Settings.Bool("FollowVirtualDesktop", true);
         Guid? wallpaperDesktop = null;
         using var desktopFollowTimer = new System.Windows.Forms.Timer { Interval = 500 };
         void FollowDesktop()
@@ -179,8 +183,10 @@ static class Resident
             finally { UpdateHotkeyLabels(); }
         };
         form.ShortcutsReloaded += UpdateHotkeyLabels;
+        void StyleMenu() => NativeUi.StyleMenu(menu, NativeUi.ActiveTheme!);
         form.PaletteChanged += next =>
         {
+            StyleMenu();
             commandPalette.ApplyPalette(next);
             appLauncher.ApplyPalette(next);
             hotkey.ReloadMouse(next);
@@ -194,6 +200,14 @@ static class Resident
         form.CheckForUpdates = () => updater.Check(true);
         var check = menu.Items.Add("アプリの更新を確認", null, async (_, _) => { Reveal(); await updater.Check(true); });
         var exit = menu.Items.Add("終了", null, (_, _) => Exit());
+        StyleMenu();
+        using var themes = form.Settings.WatchTheme(theme =>
+        {
+            form.RefreshColors(theme);
+            NativeUi.Apply(commandPalette, theme);
+            NativeUi.Apply(appLauncher, theme);
+            StyleMenu();
+        }, () => form.Settings.Theme);
         using var updateTimer = new System.Windows.Forms.Timer { Interval = 10000 };
         using var sync = new SettingsWatcher(form, tray, stop.Token);
         using var expiryTimer = new System.Windows.Forms.Timer { Interval = 60 * 60 * 1000 };
@@ -235,7 +249,6 @@ static class Resident
         tray.DoubleClick += (_, _) => Reveal();
         form.FormClosed += (_, _) => context.ExitThread();
         tray.Visible = true;
-        glaze.Restore();
         updateTimer.Start();
         sync.Start();
         expiryTimer.Start();
@@ -243,10 +256,17 @@ static class Resident
         var server = Task.Run(() => Listen(dispatcher, Reveal, stop.Token));
         try
         {
-            form.RestoreExplorerSession();
-            if(File.Exists(Path.Combine(Program.UserDir,"WorkspaceMemoWindows.json")))
-                try{WorkspaceApplication.Launch("restore");}catch(Exception e){Trace.WriteLine(e.Message);}
             if (!background) Reveal();
+            launchEntries.Start();
+            warm.Start();
+            dispatcher.BeginInvoke(() =>
+            {
+                if (stop.IsCancellationRequested) return;
+                glaze.Restore();
+                form.RestoreExplorerSession();
+                if (File.Exists(Path.Combine(Program.UserDir,"WorkspaceMemoWindows.json")))
+                    try { WorkspaceApplication.Launch("restore"); } catch(Exception e) { Trace.WriteLine(e.Message); }
+            });
             Application.Run(context);
             restart = restartRequested;
             return 0;

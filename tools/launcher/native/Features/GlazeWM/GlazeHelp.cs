@@ -63,9 +63,13 @@ sealed class GlazeHelp : Form
             {
                 UseItemStyleForSubItems = false, ToolTipText = keys + "    " + label + (command == "" ? "" : "\n" + command)
             };
-            row.SubItems[1].ForeColor = Color.FromArgb(owner.Settings.Colors.Accent);
+            row.SubItems[1].ForeColor = NativeUi.Accent(owner.DarkTheme);
             rows.Add(row);
         }
+        ForeColorChanged += (_, _) =>
+        {
+            foreach (var row in rows) row.SubItems[1].ForeColor = NativeUi.Accent(owner.DarkTheme);
+        };
         foreach (var (key, label) in GlazeShortcuts.Extras)
             Add("補助操作", key == GlazeShortcuts.Help ? "Alt+?  (Alt+Shift+/)" : ShortcutSettings.Format(key), label);
         if (owner.Settings.Bool("AltLeftMove", true)) Add("Win Tools", "Alt+左ドラッグ", "窓を移動");

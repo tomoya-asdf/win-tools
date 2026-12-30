@@ -211,9 +211,9 @@ sealed class SplitExplorerPanel : UserControl
         for(int i=0;i<panes.Count;i++)panes[i].Highlight(i==active,Dark);
         status.Text=$"ペイン {active+1} / {panes.Count}";Persist();
     }
-    internal void RefreshTheme()
+    internal void RefreshTheme(bool applyColors = true)
     {
-        NativeUi.Apply(this,Dark);
+        if (applyColors) NativeUi.Apply(this,Dark);
         void ColorSplitters(Control control)
         {
             if(control is SplitContainer)control.BackColor=NativeUi.Border(Dark);

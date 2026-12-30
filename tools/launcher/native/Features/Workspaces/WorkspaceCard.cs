@@ -145,7 +145,6 @@ sealed class WorkspaceCard : Form
     WorkspaceCard(Launcher owner, Guid desktop, Guid origin, WorkspaceStore.Workspace workspace)
     {
         this.owner = owner; this.desktop = desktop; this.origin = origin; this.workspace = workspace;
-        var palette = new Palette();
         Text = "Win Tools | " + workspace.Name; Font = owner.Font; AutoScaleMode = AutoScaleMode.Font; ShowInTaskbar = true; // Shell must register a normal top-level window for the official desktop API.
         FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; Padding = new Padding(10);
         monitorName = Screen.FromPoint(Cursor.Position).DeviceName;
@@ -199,7 +198,7 @@ sealed class WorkspaceCard : Form
         targets.MouseDown += (_, e) => { if (e.Button == MouseButtons.Right) { targets.SelectedItems.Clear(); if (targets.GetItemAt(e.X,e.Y) is { } item) item.Selected = item.Focused = true; } };
         targets.ContextMenuStrip = targetMenu; targets.Disposed += (_, _) => targetMenu.Dispose();
         stack.Controls.Add(targets, 0, 3); stack.Controls.Add(itemActions, 0, 4); stack.Controls.Add(status, 0, 5); stack.Dock=DockStyle.None;stack.Location=Point.Empty;viewport.Controls.Add(stack);Controls.Add(viewport);
-        NativeUi.Apply(this, palette.Dark);
+        NativeUi.Apply(this, owner.DarkTheme);
         monitor.Tick += (_,_) => { if(!busy&&(CardScreen().WorkingArea!=lastArea||lastDpi!=DeviceDpi))ApplyAppearance();MonitorTargets(); };
         bannerInput.Tick += (_, _) => UpdateBannerInput();
         Shown += (_,_) => ApplyAppearance();
@@ -303,17 +302,17 @@ sealed class WorkspaceCard : Form
             }
         }
         finally { viewport.ResumeLayout(true); stack.ResumeLayout(true); }
-        if (compact) { PositionCard(); return; }
+        if (compact) { PositionCard(palette); return; }
         targets.Columns[1].Width = Math.Max(TextRenderer.MeasureText("関連付け未承認", Font).Width, TextRenderer.MeasureText("実行要求済み", Font).Width) + 24;
         targets.Columns[0].Width = Math.Max(100, targets.ClientSize.Width - targets.Columns[1].Width - SystemInformation.VerticalScrollBarWidth - 8);
-        PositionCard();
+        PositionCard(palette);
     }
-    void PositionCard()
+    void PositionCard(Palette palette)
     {
         var area = CardScreen().WorkingArea;
         Location = new Point(compact && appearance.FullWidthBanner ? area.Left : appearance.Corner.EndsWith("R") ? Math.Max(area.Left,area.Right-Width-12) : area.Left+12,
             appearance.Corner.StartsWith("B") ? Math.Max(area.Top,area.Bottom-Height-12) : area.Top+12);
-        int d = Math.Min(new Palette().Int("WorkspaceCornerRadius",16,0,32)*DeviceDpi/96*2,Math.Min(Width,Height));
+        int d = Math.Min(palette.Int("WorkspaceCornerRadius",16,0,32)*DeviceDpi/96*2,Math.Min(Width,Height));
         var old = Region;
         if (d <= 0) Region = null;
         else
@@ -415,7 +414,7 @@ sealed class WorkspaceCard : Form
         });
         footer.Controls.AddRange([cancel, save]); dialog.CancelButton = cancel;
         grid.Controls.Add(note, 0, 0); grid.Controls.Add(input, 0, 1); grid.Controls.Add(add, 0, 2); grid.Controls.Add(footer, 0, 3);
-        dialog.Controls.Add(grid); NativeUi.Apply(dialog, new Palette().Dark); NativeUi.FitToScreen(dialog, this);
+        dialog.Controls.Add(grid); NativeUi.Apply(dialog, owner.DarkTheme); NativeUi.FitToScreen(dialog, this);
         status.Text = dialog.ShowDialog(this) == DialogResult.OK ? "登録項目を保存しました。新しい項目は「開く」で実行できます。" : "登録項目は変更していません。";
     }
 
@@ -758,7 +757,7 @@ sealed class WorkspaceCard : Form
             }
             catch (Exception e) { MessageBox.Show(dialog, e.Message, dialog.Text); }
         }
-        dialog.Controls.Add(grid); NativeUi.Apply(dialog, new Palette().Dark); NativeUi.FitToScreen(dialog, this); dialog.ShowDialog(this);
+        dialog.Controls.Add(grid); NativeUi.Apply(dialog, owner.DarkTheme); NativeUi.FitToScreen(dialog, this); dialog.ShowDialog(this);
     }
 
     async Task Browse()
@@ -779,7 +778,7 @@ sealed class WorkspaceCard : Form
         actions.Controls.Add(Launcher.Button("移動 / 作成",()=>Select(false))); actions.Controls.Add(Launcher.Button("選択を終了",()=>Select(true)));
         actions.Controls.Add(Launcher.Button("タスクビュー",()=> { dialog.DialogResult=DialogResult.Ignore; }));
         actions.Controls.Add(Launcher.Button("キャンセル",dialog.Close));
-        grid.Controls.Add(actions,0,2); dialog.Controls.Add(grid); NativeUi.Apply(dialog,new Palette().Dark); NativeUi.FitToScreen(dialog,this);
+        grid.Controls.Add(actions,0,2); dialog.Controls.Add(grid); NativeUi.Apply(dialog,owner.DarkTheme); NativeUi.FitToScreen(dialog,this);
         var answer = dialog.ShowDialog(this);
         if(answer==DialogResult.Ignore) { WorkspaceDesktop.OpenTaskView(); return; }
         if(answer!=DialogResult.OK || list.SelectedIndex<0) return;

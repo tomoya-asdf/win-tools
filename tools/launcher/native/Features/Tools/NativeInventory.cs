@@ -19,6 +19,7 @@ static class NativeInventoryView
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(12) };
         layout.RowStyles.Add(new(SizeType.Percent, 100)); layout.RowStyles.Add(new(SizeType.AutoSize)); layout.RowStyles.Add(new(SizeType.AutoSize));
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
+        panel.SuspendLayout();
         NativeUi.ResponsiveFields(panel);
         layout.Controls.Add(panel, 0, 0); dialog.Controls.Add(layout);
         panel.Controls.Add(NativeUi.Heading("1. 対象を選ぶ"));
@@ -87,6 +88,7 @@ static class NativeInventoryView
         dialog.Disposed += (_, _) => active?.Cancel();
         actions.Controls.Add(close); actions.Controls.Add(run);
         dialog.AcceptButton = run; dialog.CancelButton = close;
+        panel.ResumeLayout(true);
         return dialog;
     }
 
@@ -133,7 +135,7 @@ static class NativeInventoryView
             form.DialogResult = DialogResult.OK;
         });
         actions.Controls.Add(cancel); actions.Controls.Add(save); layout.Controls.Add(actions, 0, 2);
-        form.Controls.Add(layout); form.CancelButton = cancel; NativeUi.Apply(form, new Palette().Dark);
+        form.Controls.Add(layout); form.CancelButton = cancel; NativeUi.Apply(form, NativeUi.ActiveTheme?.Dark ?? false);
         NativeUi.FitToScreen(form, parent);
         return form.ShowDialog(parent) == DialogResult.OK ? destination : null;
     }

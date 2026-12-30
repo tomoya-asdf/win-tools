@@ -6,6 +6,7 @@
 
 ## 検索方式と高速更新
 
+- 入力を止めてから約 160 ms で検索します。Enter または「検索」で直ちに実行できます。常駐する検索プロセスは読み取り接続を再利用し、検索ごとに設定を確認します。
 - 空白区切りで AND 検索、`ext:xlsx` で拡張子を指定します。空欄では更新日時順、Grep は1ファイル1行で表示します。F5 は結果の再取得です。
 - 「正規表現」で入力全体をパターンとして検索します。内蔵検索は大文字小文字を区別しない .NET 正規表現、[Everything](https://www.voidtools.com/) は SDK の正規表現です。Everything は 1.4.1 以降の既定インスタンスを起動してください。
 - Grep はテキスト、Office Open XML、PDF、画像に対応します。画像やテキスト層のない PDF は [Windows OCR](https://learn.microsoft.com/en-us/uwp/api/windows.media.ocr) を使います。言語機能が必要で、旧 Office 形式や暗号化文書は対象外です。

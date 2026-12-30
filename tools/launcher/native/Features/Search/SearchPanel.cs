@@ -4,8 +4,11 @@ using System.Globalization;
 namespace WinTools;
 sealed class SearchPanel : UserControl
 {
-    readonly Launcher owner; readonly string mode; readonly TextBox query=new(){Dock=DockStyle.Fill}; readonly ComboBox sort=new(){DropDownStyle=ComboBoxStyle.DropDownList}; readonly CheckBox descending=new(){Text="降順",AutoSize=true}; readonly ListView results=new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly RichTextBox preview=new(){Dock=DockStyle.Fill,ReadOnly=true,DetectUrls=false}; readonly Label status=new(){AutoSize=true}; readonly System.Windows.Forms.Timer debounce=new(){Interval=350}; Dictionary<string,object?> filters=new(); CancellationTokenSource? running; int revision; string activeQuery="";
+    readonly Launcher owner; readonly string mode; readonly TextBox query=new(){Dock=DockStyle.Fill}; readonly ComboBox sort=new(){DropDownStyle=ComboBoxStyle.DropDownList}; readonly CheckBox descending=new(){Text="降順",AutoSize=true}; readonly ListView results=new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly RichTextBox preview=new(){Dock=DockStyle.Fill,ReadOnly=true,DetectUrls=false}; readonly Label status=new(){AutoSize=true}; readonly System.Windows.Forms.Timer debounce=new(){Interval=160}; Dictionary<string,object?> filters=new(); CancellationTokenSource? running; int revision; string activeQuery="";
     readonly TableSort headerSort;
+    Row[] displayed = [];
+    ListViewItem?[] rendered = [];
+    bool snippets;
     readonly SearchIcons icons = new();
     readonly System.Windows.Forms.Timer refreshTimer = new(){Interval=2000};
     DateTime progressStamp;
@@ -17,9 +20,12 @@ sealed class SearchPanel : UserControl
     bool activeRegex;
     bool UseEverything => mode == "files" && backend.SelectedIndex == 1;
     static readonly string Data=Path.Combine(Program.UserDir,"search");
+    record Reply(Row[]? rows, string? error);
     record Row(string path,string name,string? ext,long size,long mtime,long is_dir,string? location,string? body);
     public SearchPanel(Launcher owner,string mode){this.owner=owner;this.mode=mode;Dock=DockStyle.Fill;query.PlaceholderText=mode=="grep"?"文書の本文を検索…":"ファイル名・フォルダ名を検索…";var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,Padding=new Padding(12)};grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));Controls.Add(grid);grid.Controls.Add(query,0,0);var bar=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};if(mode=="files") { backend.Items.AddRange(["内蔵検索", "Everything"]); backend.SelectedIndex=0; bar.Controls.Add(backend); }
-        bar.Controls.Add(regex); bar.Controls.Add(Launcher.Button("検索",()=>Schedule(true)));bar.Controls.Add(Launcher.Button("詳細フィルター",FilterDialog));bar.Controls.Add(Launcher.Button("条件解除",()=>{filters.Clear();Schedule(true);}));sort.Items.AddRange(new object[]{"名前","パス","更新日時","サイズ"});sort.SelectedIndex=2;descending.Checked=true;bar.Controls.Add(sort);bar.Controls.Add(descending);bar.Controls.Add(Launcher.Button("検索設定",()=>NativeSettings.SearchConfig(owner)));grid.Controls.Add(bar,0,1);results.SmallImageList=icons.Images;results.Columns.Add("名前",200);results.Columns.Add("パス",330);results.Columns.Add("更新日時",130);results.Columns.Add("サイズ",200);results.ClientSizeChanged+=(_,_)=>FitColumns();FitColumns();var split=new SplitContainer{Dock=DockStyle.Fill,Orientation=Orientation.Horizontal,SplitterWidth=6};split.Panel1.Controls.Add(results);split.Panel2.Controls.Add(preview);var indexProgress=new IndexProgressPanel(owner,mode);grid.Controls.Add(indexProgress,0,2);grid.Controls.Add(split,0,3);split.HandleCreated+=(_,_)=>{if(split.Height>160)split.SplitterDistance=(int)(split.Height*.72);};var actions=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};status.MaximumSize=new Size(650,0);foreach(var name in new[]{"開く","フォルダを開く","パスをコピー","一時保存して開く"})actions.Controls.Add(Launcher.Button(name,()=>Act(name)));actions.Controls.Add(status);grid.Controls.Add(actions,0,4);status.Text="キャッシュ検索：設定から検索元を登録してください。";query.TextChanged+=(_,_)=>{if(string.IsNullOrWhiteSpace(query.Text)){changingSort=true;try{sort.SelectedIndex=2;descending.Checked=true;snippetColumn=-1;}finally{changingSort=false;}ChangeEngineSort();}else ChangeEngineSort();};query.KeyDown+=(_,e)=>{if(e.Modifiers==Keys.None && e.KeyCode==Keys.Enter){Schedule(true);e.SuppressKeyPress=true;}};headerSort=new TableSort(results);headerSort.Set(2,true,false);sort.SelectedIndexChanged+=(_,_)=>ChangeEngineSort();descending.CheckedChanged+=(_,_)=>ChangeEngineSort();results.ColumnClick+=(_,e)=>ClickColumn(e.Column);results.MouseUp+=(_,e)=>{if(e.Button==MouseButtons.Right&&results.GetItemAt(e.X,e.Y) is { Tag: Row row } item){item.Selected=true;item.Focused=true;ShowExplorerMenu(row,results.PointToScreen(e.Location));}};results.KeyDown+=(_,e)=>{if((e.KeyCode==Keys.Apps||e.Shift&&e.KeyCode==Keys.F10)&&Selected() is { } row){e.SuppressKeyPress=true;ShowExplorerMenu(row,results.PointToScreen(results.SelectedItems[0].Bounds.Location));}};results.ItemActivate+=(_,_)=>Act("開く");results.SelectedIndexChanged+=(_,_)=>Preview();debounce.Tick+=(_,_)=>{debounce.Stop();_=Search();};
+        bar.Controls.Add(regex); bar.Controls.Add(Launcher.Button("検索",()=>Schedule(true)));bar.Controls.Add(Launcher.Button("詳細フィルター",FilterDialog));bar.Controls.Add(Launcher.Button("条件解除",()=>{filters.Clear();Schedule(true);}));sort.Items.AddRange(new object[]{"名前","パス","更新日時","サイズ"});sort.SelectedIndex=2;descending.Checked=true;bar.Controls.Add(sort);bar.Controls.Add(descending);bar.Controls.Add(Launcher.Button("検索設定",()=>NativeSettings.SearchConfig(owner)));grid.Controls.Add(bar,0,1);results.VirtualMode=true;
+        results.RetrieveVirtualItem+=(_,e)=>e.Item=RenderRow(e.ItemIndex);
+        results.SmallImageList=icons.Images;results.Columns.Add("名前",200);results.Columns.Add("パス",330);results.Columns.Add("更新日時",130);results.Columns.Add("サイズ",200);results.ClientSizeChanged+=(_,_)=>FitColumns();FitColumns();var split=new SplitContainer{Dock=DockStyle.Fill,Orientation=Orientation.Horizontal,SplitterWidth=6};split.Panel1.Controls.Add(results);split.Panel2.Controls.Add(preview);var indexProgress=new IndexProgressPanel(owner,mode);grid.Controls.Add(indexProgress,0,2);grid.Controls.Add(split,0,3);split.HandleCreated+=(_,_)=>{if(split.Height>160)split.SplitterDistance=(int)(split.Height*.72);};var actions=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};status.MaximumSize=new Size(650,0);foreach(var name in new[]{"開く","フォルダを開く","パスをコピー","一時保存して開く"})actions.Controls.Add(Launcher.Button(name,()=>Act(name)));actions.Controls.Add(status);grid.Controls.Add(actions,0,4);status.Text="キャッシュ検索：設定から検索元を登録してください。";query.TextChanged+=(_,_)=>{if(string.IsNullOrWhiteSpace(query.Text)){changingSort=true;try{sort.SelectedIndex=2;descending.Checked=true;snippetColumn=-1;}finally{changingSort=false;}ChangeEngineSort();}else ChangeEngineSort();};query.KeyDown+=(_,e)=>{if(e.Modifiers==Keys.None && e.KeyCode==Keys.Enter){Schedule(true);e.SuppressKeyPress=true;}};headerSort=new TableSort(results);headerSort.Set(2,true,false);sort.SelectedIndexChanged+=(_,_)=>ChangeEngineSort();descending.CheckedChanged+=(_,_)=>ChangeEngineSort();results.ColumnClick+=(_,e)=>ClickColumn(e.Column);results.MouseUp+=(_,e)=>{if(e.Button==MouseButtons.Right&&results.GetItemAt(e.X,e.Y) is { Tag: Row row } item){item.Selected=true;item.Focused=true;ShowExplorerMenu(row,results.PointToScreen(e.Location));}};results.KeyDown+=(_,e)=>{if((e.KeyCode==Keys.Apps||e.Shift&&e.KeyCode==Keys.F10)&&Selected() is { } row){e.SuppressKeyPress=true;ShowExplorerMenu(row,results.PointToScreen(results.Items[results.SelectedIndices[0]].Bounds.Location));}};results.ItemActivate+=(_,_)=>Act("開く");results.SelectedIndexChanged+=(_,_)=>Preview();debounce.Tick+=(_,_)=>{debounce.Stop();_=Search();};
         regex.CheckedChanged+=(_,_)=>Schedule(true);
         backend.SelectedIndexChanged+=(_,_)=>{indexProgress.Visible=!UseEverything;Schedule(true);};
         VisibleChanged+=(_,_)=>{if(!IsHandleCreated||IsDisposed)return;if(Visible){refreshTimer.Start();RefreshResults();}else refreshTimer.Stop();};
@@ -33,7 +39,8 @@ sealed class SearchPanel : UserControl
         {
             snippetDescending = snippetColumn == column && !snippetDescending;
             snippetColumn = column;
-            headerSort.Set(column, snippetDescending);
+            headerSort.Set(column, snippetDescending, false);
+            Display(displayed);
             return;
         }
         bool reverse = snippetColumn < 0 && sort.SelectedIndex == column && !descending.Checked;
@@ -69,7 +76,7 @@ sealed class SearchPanel : UserControl
         if(query.Focused && keyData==Keys.Down && results.Items.Count>0){results.Focus();return true;}
         return base.ProcessCmdKey(ref msg,keyData);
     }
-    void Schedule(bool immediate=false,bool clear=true){revision++;running?.Cancel();if(clear){results.Items.Clear();preview.Clear();}debounce.Stop();if(immediate)_=Search();else debounce.Start();}
+    void Schedule(bool immediate=false,bool clear=true){revision++;running?.Cancel();if(clear){Display([]);preview.Clear();}debounce.Stop();if(immediate)_=Search();else debounce.Start();}
     readonly SemaphoreSlim queryLock = new(1,1);
     Process? engine;
 
@@ -111,28 +118,17 @@ sealed class SearchPanel : UserControl
             }
             finally { queryLock.Release(); }
             if (IsDisposed || version != revision) return;
-            using var doc = JsonDocument.Parse(output);
-            if (doc.RootElement.TryGetProperty("error",out var error)) throw new InvalidOperationException(error.GetString());
-            var rows = doc.RootElement.GetProperty("rows").Deserialize<Row[]>(Program.Json) ?? [];
-            var items = rows.Select(row => new ListViewItem([
-                row.name, row.path, mode == "grep" && !string.IsNullOrWhiteSpace(activeQuery) ? row.location ?? "" : DateTimeOffset.FromUnixTimeSeconds(row.mtime / 1000000000).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss"),
-                mode == "grep" && !string.IsNullOrWhiteSpace(activeQuery) ? row.body ?? "" : row.size.ToString()
-            ]) { Tag = row, ImageKey = icons.Key(row.ext, row.is_dir != 0) }).ToArray();
+            var reply = await Task.Run(() => JsonSerializer.Deserialize<Reply>(output,Program.Json),token.Token);
+            if (IsDisposed || version != revision) return;
+            if (reply?.error != null) throw new InvalidOperationException(reply.error);
+            var rows = reply?.rows ?? throw new InvalidDataException("検索結果を読み取れませんでした。");
+            snippets = mode == "grep" && !string.IsNullOrWhiteSpace(activeQuery);
             if(mode=="grep")
             {
                 bool recent=string.IsNullOrWhiteSpace(activeQuery);
                 headerSort.SetCaption(2,recent?"更新日時":"位置");headerSort.SetCaption(3,recent?"サイズ":"一致箇所");
             }
-            var selected=Selected();
-            results.BeginUpdate();
-            try
-            {
-                results.Items.Clear();
-                results.Items.AddRange(items);
-                if (snippetColumn >= 0) results.Sort();
-                if (items.Length > 0) (items.FirstOrDefault(item=>item.Tag is Row r && r.path==selected?.path && r.location==selected?.location)??items[0]).Selected = true;
-            }
-            finally { results.EndUpdate(); }
+            Display(rows);
             status.Text = $"{(UseEverything ? "Everything：" : "")}表示 {rows.Length} 件 (上限あり)";
         }
         catch (OperationCanceledException) { }
@@ -144,25 +140,93 @@ sealed class SearchPanel : UserControl
         try { ExplorerMenu.Show(this, row.path, location); }
         catch (Exception e) { status.Text = e.Message; }
     }
-    Row? Selected()=>results.SelectedItems.Count==0?null:results.SelectedItems[0].Tag as Row;
+    // Only format visible rows. In particular, shell icon lookup is unnecessary for
+    // the thousands of results that may never be scrolled into view.
+    ListViewItem RenderRow(int index)
+    {
+        if ((uint)index >= (uint)displayed.Length) return new ListViewItem("");
+        var row = displayed[index];
+        return rendered[index] ??= new ListViewItem([
+            row.name, row.path,
+            snippets ? row.location ?? "" : DateTimeOffset.FromUnixTimeSeconds(row.mtime / 1000000000).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss"),
+            snippets ? row.body ?? "" : row.size.ToString()
+        ]) { Tag = row, ImageKey = icons.Key(row.ext, row.is_dir != 0) };
+    }
+    Row? Selected()
+    {
+        if (results.SelectedIndices.Count == 0) return null;
+        int index = results.SelectedIndices[0];
+        return (uint)index < (uint)displayed.Length ? displayed[index] : null;
+    }
+    void Display(Row[] rows)
+    {
+        var selected = Selected();
+        if (snippetColumn >= 0 && rows.Length > 1)
+        {
+            string Value(Row row) => (snippetColumn == 2 ? row.location : row.body) ?? "";
+            var comparer = StringComparer.CurrentCultureIgnoreCase;
+            rows = (snippetDescending ? rows.OrderByDescending(Value,comparer) : rows.OrderBy(Value,comparer)).ToArray();
+        }
+        results.BeginUpdate();
+        try
+        {
+            results.SelectedIndices.Clear();
+            results.VirtualListSize = 0;
+            displayed = rows;
+            rendered = new ListViewItem?[rows.Length];
+            results.VirtualListSize = rows.Length;
+            if (rows.Length > 0)
+            {
+                int index = selected == null ? 0 : Math.Max(0,Array.FindIndex(rows,r => r.path==selected.path && r.location==selected.location));
+                results.SelectedIndices.Add(index);
+                results.Items[index].Focused = true;
+            }
+        }
+        finally { results.EndUpdate(); }
+    }
+    internal static bool Smoke(Launcher owner)
+    {
+        using var panel = new SearchPanel(owner,"grep") { Visible=false, snippets=true };
+        _ = panel.results.Handle;
+        var first = new Row("A.txt","A.txt",".txt",42,0,0,"Line 2","sample");
+        var second = first with { location="Line 1" };
+        panel.Display([first, second]);
+        if (panel.Selected()!=first || panel.results.Items[1].SubItems[2].Text!="Line 1") return false;
+        panel.query.Text="sample";
+        panel.debounce.Stop();
+        panel.Display([first,second]);
+        panel.ClickColumn(2);
+        if (panel.Selected()!=first || !Equals(panel.results.Items[0].Tag,second)) return false;
+        panel.Display([]);
+        return panel.Selected()==null && panel.results.VirtualListSize==0;
+    }
+    protected override void OnForeColorChanged(EventArgs e)
+    {
+        base.OnForeColorChanged(e);
+        if (IsHandleCreated && !IsDisposed && !Disposing) BeginInvoke(Preview);
+    }
     void Preview()
     {
+        if (IsDisposed || Disposing) return;
         preview.Clear();
         var row = Selected();
         if (row == null) return;
         preview.Text = row.path + Environment.NewLine + row.location + " " + row.body;
+        string content = preview.Text;
+        var highlight = NativeUi.Accent(owner.DarkTheme);
+        var foreground = ThemeColors.Foreground(highlight);
         void Highlight(int position, int length)
         {
             if (length == 0) return;
             preview.Select(position, length);
-            preview.SelectionBackColor = Color.Gold;
-            preview.SelectionColor = Color.Black;
+            preview.SelectionBackColor = highlight;
+            preview.SelectionColor = foreground;
         }
         if (activeRegex && activeQuery.Length > 0)
         {
             try
             {
-                foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(preview.Text, activeQuery,
+                foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(content, activeQuery,
                     System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250)))
                     Highlight(match.Index, match.Length);
             }
@@ -172,9 +236,9 @@ sealed class SearchPanel : UserControl
         else foreach (var term in activeQuery.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Where(t=>!t.StartsWith("ext:",StringComparison.OrdinalIgnoreCase)))
         {
             int start = 0;
-            while (start < preview.TextLength)
+            while (start < content.Length)
             {
-                int pos = preview.Text.IndexOf(term, start, StringComparison.OrdinalIgnoreCase);
+                int pos = content.IndexOf(term, start, StringComparison.OrdinalIgnoreCase);
                 if (pos < 0) break;
                 Highlight(pos, term.Length);
                 start = pos + term.Length;

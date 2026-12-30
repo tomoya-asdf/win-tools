@@ -9,13 +9,13 @@ namespace WinTools;
 static class ToolCommandRunner
 {
     static Form Dialog(Launcher? owner,string title)=>new(){Text=title,Icon=Program.AppIcon.Value,Size=new Size(1120,700),StartPosition=owner==null?FormStartPosition.CenterScreen:FormStartPosition.CenterParent,Font=owner?.Font??SystemFonts.MessageBoxFont!,MinimizeBox=owner==null,MinimumSize=new Size(600,400),Padding=new Padding(12)};
-    internal static void ShowStandalone(Form form)
+    static void ShowStandalone(Form form, Palette palette)
     {
-        var palette = new Palette();
         using var font = new Font(form.Font.FontFamily, palette.Int("FontSize", 10, 9, 18));
         form.Font = font;
         NativeUi.Apply(form, palette.Dark);
         NativeUi.FitToScreen(form);
+        using var themes = palette.WatchTheme(theme => NativeUi.Apply(form,theme));
         Application.Run(form);
     }
     internal static bool IsAdministrator()
@@ -47,8 +47,10 @@ static class ToolCommandRunner
     {
         var spec=CommandRegistry.FindStandalone(argument) ?? throw new ArgumentException(nameof(argument));
         if (spec.Kind == "FolderLogs" && !IsAdministrator()) return LaunchStandalone(argument, true) == "Launched" ? 0 : 1;
+        var palette = new Palette();
+        NativeUi.ActiveTheme = palette.Colors;
         using var form = CreateView(null,spec.Kind);
-        ShowStandalone(form);
+        ShowStandalone(form, palette);
         return 0;
     }
     internal static Form CreateView(Launcher? owner,string kind) => kind switch
@@ -61,9 +63,8 @@ static class ToolCommandRunner
     };
     static FlowLayoutPanel Bar(Form d){var bar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,Padding=new Padding(0,0,0,8)};d.Controls.Add(bar);bar.SendToBack();return bar;}
     static ListView List(Form d,params string[] columns){var list=new ListView{Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false};foreach(var c in columns)list.Columns.Add(c,Math.Max(100,820/columns.Length));d.Controls.Add(list);list.BringToFront();return list;}
-    static void Row(ListView list,object? tag,params string[] values){var r=new ListViewItem(values){Tag=tag};list.Items.Add(r);}
     static void Button(FlowLayoutPanel bar,string text,Action action)=>bar.Controls.Add(Launcher.Button(text,()=>{try{action();}catch(Exception e){MessageBox.Show(bar.FindForm(),e.Message,"Win Tools");}}));
-    static void Detail(Form owner,string text){using var d=new Form{Text="詳細",Size=new Size(880,560),StartPosition=FormStartPosition.CenterParent};d.Controls.Add(new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,Text=text});NativeUi.FitToScreen(d,owner);d.ShowDialog(owner);}
+    static void Detail(Form owner,string text){using var d=new Form{Text="詳細",Size=new Size(880,560),StartPosition=FormStartPosition.CenterParent};d.Controls.Add(new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,Text=text});NativeUi.Apply(d, NativeUi.ActiveTheme?.Dark ?? false);NativeUi.FitToScreen(d,owner);d.ShowDialog(owner);}
     static string? Ask(Launcher owner,string title,string initial,bool folder=false){using var d=new Form{Text=title,Size=new Size(650,160),StartPosition=FormStartPosition.CenterParent};var p=Bar(d);var t=new TextBox{Width=480,Text=initial};p.Controls.Add(t);Button(p,"参照",()=>{if(folder){using var x=new FolderBrowserDialog();if(x.ShowDialog(d)==DialogResult.OK)t.Text=x.SelectedPath;}else{using var x=new OpenFileDialog();if(x.ShowDialog(d)==DialogResult.OK)t.Text=x.FileName;}});var ok=Launcher.Button("OK",()=>d.DialogResult=DialogResult.OK);p.Controls.Add(ok);d.AcceptButton=ok;owner.Theme(d);return d.ShowDialog(owner)==DialogResult.OK?t.Text.Trim():null;}
     internal static string Run(Launcher owner,Tool t)
     {
@@ -115,17 +116,30 @@ static class ToolCommandRunner
 
         internal void Append(IEnumerable<string[]> entries)
         {
+            const int visibleLimit = 1000;
+            var tail = new Queue<string[]>();
+            foreach (var entry in entries)
+            {
+                rows.Enqueue(entry);
+                if (rows.Count > 100000) rows.Dequeue();
+                tail.Enqueue(entry);
+                if (tail.Count > visibleLimit) tail.Dequeue();
+            }
+            if (tail.Count == 0) return;
+            // Keep the export history, but never construct rows that would immediately scroll out.
+            int count = tail.Count;
+            var items = new ListViewItem[count];
+            for (int i = 0; i < count; i++)
+            {
+                var entry = tail.Dequeue();
+                items[i] = new ListViewItem(entry) { Tag = entry, ToolTipText = string.Join(Environment.NewLine,entry) };
+            }
             view.BeginUpdate();
             try
             {
-                foreach (var entry in entries)
-                {
-                    rows.Enqueue(entry);
-                    if (rows.Count > 100000) rows.Dequeue();
-                    Row(view,entry,entry);
-                    view.Items[view.Items.Count - 1].ToolTipText = string.Join(Environment.NewLine, entry);
-                    if (view.Items.Count > 1000) view.Items.RemoveAt(0);
-                }
+                if (count == visibleLimit) view.Items.Clear();
+                else while (view.Items.Count + count > visibleLimit) view.Items.RemoveAt(0);
+                view.Items.AddRange(items);
             }
             finally { view.EndUpdate(); }
             UpdateCount();
@@ -254,14 +268,14 @@ static class ToolCommandRunner
         timer.Tick += (_,_)=>Flush(500);
         dialog.Load += (_, _) =>
         {
-            var dark = new Palette().Dark;
+            var dark = NativeUi.ActiveTheme?.Dark ?? false;
             NativeUi.StyleMonitorButton(start, dark);
             NativeUi.StyleMonitorButton(stop, dark);
         };
         dialog.Disposed += (_,_)=>{timer.Dispose();watcher?.Dispose();notifier.Dispose();};
         return dialog;
     }
-    static Form CreateEvents(){var d=Dialog(null,"業務イベントログ取得");var list=List(d,"時刻","カテゴリ","ID","メッセージ");var bar=Bar(d);var kind=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};kind.Items.AddRange(new object[]{"Errors","Restart","Logon","WindowsUpdate","Defender","All"});kind.SelectedIndex=0;bar.Controls.Add(kind);var hours=new NumericUpDown{Minimum=1,Maximum=8760,Value=24};bar.Controls.Add(new Label{Text="過去（時間）",AutoSize=true});bar.Controls.Add(hours);var max=new NumericUpDown{Minimum=1,Maximum=100000,Value=100};bar.Controls.Add(max);bar.Controls.Add(Launcher.Button("取得",async()=>{bar.Enabled=false;try{var k=kind.Text;var h=(int)hours.Value;var n=(int)max.Value;var rows=await Task.Run(()=>EventLogService.ReadEvents(k,h,n));if(d.IsDisposed)return;list.Items.Clear();foreach(var r in rows)Row(list,r[3],r);}catch(Exception e){if(!d.IsDisposed)MessageBox.Show(d,e.Message);}finally{if(!d.IsDisposed)bar.Enabled=true;}}));list.ItemActivate+=(_,_)=>{if(list.SelectedItems.Count>0)Detail(d,(string)list.SelectedItems[0].Tag!);};return d;}
+    static Form CreateEvents(){var d=Dialog(null,"業務イベントログ取得");var list=List(d,"時刻","カテゴリ","ID","メッセージ");var bar=Bar(d);var kind=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};kind.Items.AddRange(new object[]{"Errors","Restart","Logon","WindowsUpdate","Defender","All"});kind.SelectedIndex=0;bar.Controls.Add(kind);var hours=new NumericUpDown{Minimum=1,Maximum=8760,Value=24};bar.Controls.Add(new Label{Text="過去（時間）",AutoSize=true});bar.Controls.Add(hours);var max=new NumericUpDown{Minimum=1,Maximum=100000,Value=100};bar.Controls.Add(max);bar.Controls.Add(Launcher.Button("取得",async()=>{bar.Enabled=false;try{var k=kind.Text;var h=(int)hours.Value;var n=(int)max.Value;var rows=await Task.Run(()=>EventLogService.ReadEvents(k,h,n));if(d.IsDisposed)return;list.BeginUpdate();try{list.Items.Clear();list.Items.AddRange(rows.Select(r=>new ListViewItem(r){Tag=r[3]}).ToArray());}finally{list.EndUpdate();}}catch(Exception e){if(!d.IsDisposed)MessageBox.Show(d,e.Message);}finally{if(!d.IsDisposed)bar.Enabled=true;}}));list.ItemActivate+=(_,_)=>{if(list.SelectedItems.Count>0)Detail(d,(string)list.SelectedItems[0].Tag!);};return d;}
 
     static Form CreateFolderLogs()
     {

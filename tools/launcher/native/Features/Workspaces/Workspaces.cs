@@ -177,6 +177,7 @@ static class Workspaces
             await VirtualDesktopControl.EnsureAsync();
             using var diagnostic = new Form { Text = "仮想デスクトップ診断", ClientSize = new Size(680, 480), StartPosition = FormStartPosition.CenterParent, Font = dialog.Font };
             diagnostic.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, Text = VirtualDesktopControl.Diagnostics.Replace("\n", Environment.NewLine) });
+            NativeUi.Apply(diagnostic,owner.DarkTheme);
             NativeUi.FitToScreen(diagnostic, dialog); diagnostic.ShowDialog(dialog);
         })));
         grid.Controls.Add(NativeUi.Heading("ワークスペース"), 0, 0);

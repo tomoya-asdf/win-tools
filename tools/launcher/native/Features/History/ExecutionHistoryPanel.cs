@@ -10,8 +10,11 @@ static class ExecutionHistoryPanel
     sealed record Entry(JsonElement Data)
     {
         internal string Get(string name) => Data.TryGetProperty(name, out var value) ? value.ToString() : "";
-        internal DateTimeOffset? Start => TableSort.Timestamp(Get("StartTime"));
-        internal long? Duration => TableSort.Number(Get("DurationMs"));
+        internal DateTimeOffset? Start { get; } = Data.TryGetProperty("StartTime",out var time) ? TableSort.Timestamp(time.ToString()) : null;
+        long? duration;
+        string? search;
+        internal long? Duration => duration ??= TableSort.Number(Get("DurationMs"));
+        internal string Search => search ??= string.Join(" ",Get("Name"),Get("Kind"),Get("ToolPath"),Get("Error"));
     }
 
     internal static void Build(Launcher owner, Control page)
@@ -39,8 +42,10 @@ static class ExecutionHistoryPanel
         void Refresh()
         {
             var selected = list.SelectedItems.Count > 0 ? list.SelectedItems[0].Tag : null;
-            var rows = records.Where(e => (filter.SelectedIndex == 0 || e.Get("Status") == filter.Text) &&
-                string.Join(" ", new[] { "Name", "Kind", "ToolPath", "Error" }.Select(e.Get)).Contains(query.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            var text = query.Text.Trim();
+            var state = filter.SelectedIndex == 0 ? null : filter.Text;
+            var rows = records.Where(e => (state == null || e.Get("Status") == state) &&
+                (text.Length == 0 || e.Search.Contains(text, StringComparison.OrdinalIgnoreCase)))
                 .Select(e => new ListViewItem(new[] { e.Start?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? e.Get("StartTime"),
                     e.Get("Name"), e.Get("Status"), e.Get("DurationMs"), e.Get("Error") }) { Tag = e }).ToArray();
             list.BeginUpdate();
@@ -52,10 +57,18 @@ static class ExecutionHistoryPanel
             finally { list.EndUpdate(); }
             status.Text = $"{rows.Length:N0} 件表示（直近 {Limit:N0} 件が対象）";
         }
-        void Reload()
+        int revision = 0;
+        async void Reload()
         {
-            try { records = Read(); Refresh(); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { status.Text = "履歴を読み込めませんでした: " + e.Message; }
+            int request = ++revision;
+            try
+            {
+                var data = await Task.Run(Read);
+                if (list.IsDisposed || revision != request) return;
+                records = data;
+                Refresh();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { if (!status.IsDisposed && revision == request) status.Text = "履歴を読み込めませんでした: " + e.Message; }
         }
         void Export()
         {
@@ -88,7 +101,7 @@ static class ExecutionHistoryPanel
         query.TextChanged += (_, _) => Refresh(); filter.SelectedIndexChanged += (_, _) => Refresh();
         list.ItemActivate += (_, _) => Detail();
         page.VisibleChanged += (_, _) => { if (page.Visible) Reload(); };
-        Reload();
+        if (page.Visible) Reload();
     }
 
     static List<Entry> Read()
@@ -113,20 +126,23 @@ static class ExecutionHistoryPanel
     static IEnumerable<string> HistoryFiles(string directory) =>
         Directory.EnumerateFiles(directory, "*.history.jsonl").OrderDescending(StringComparer.Ordinal);
 
-    static IEnumerable<Entry> Entries(string file)
+    static IEnumerable<Entry> Entries(string file, bool retain = true)
     {
         using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         using var reader = new StreamReader(stream);
         while (reader.ReadLine() is { } line)
         {
-            Entry? entry = null;
+            JsonDocument document;
             try
             {
-                using var document = JsonDocument.Parse(line);
-                if (document.RootElement.ValueKind == JsonValueKind.Object) entry = new Entry(document.RootElement.Clone());
+                document = JsonDocument.Parse(line);
             }
-            catch (JsonException) { /* A partial record does not hide the rest. */ }
-            if (entry != null) yield return entry;
+            catch (JsonException) { continue; }
+            using (document)
+            {
+                var root = document.RootElement;
+                if (root.ValueKind == JsonValueKind.Object) yield return new Entry(retain ? root.Clone() : root);
+            }
         }
     }
 
@@ -143,7 +159,7 @@ static class ExecutionHistoryPanel
         var directory = Path.Combine(Program.UserDir, "History");
         if (!Directory.Exists(directory)) return latest;
         foreach (var file in HistoryFiles(directory))
-        foreach (var entry in Entries(file))
+        foreach (var entry in Entries(file, retain: false))
         {
             if (entry.Start is not { } start) continue;
             string kind = entry.Get("Kind");
