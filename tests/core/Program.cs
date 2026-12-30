@@ -137,6 +137,7 @@ Check(!readOnly.Exposes(CommandRegistry.Get("temporary copy")) &&
 var root=Path.Combine(Path.GetTempPath(),"WinToolsCoreTests-"+Guid.NewGuid().ToString("N"));
 try
 {
+    await SettingsSyncTests.Run(root);
     var left=Directory.CreateDirectory(Path.Combine(root,"left")).FullName;
     var right=Directory.CreateDirectory(Path.Combine(root,"right")).FullName;
     File.WriteAllText(Path.Combine(left,"a.txt"),"abc");

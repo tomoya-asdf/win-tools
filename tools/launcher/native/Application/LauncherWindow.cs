@@ -12,12 +12,12 @@ abstract class LauncherWindow : Form
     [DllImport("user32.dll")] static extern nint GetAncestor(nint hwnd, uint flags);
 
     readonly System.Windows.Forms.Timer dismiss = new() { Interval = 220 };
-    readonly bool closeOnDeactivate;
+    bool closeOnDeactivate;
     long protectedUntil;
     int generation;
     bool presented;
     protected virtual bool Busy => false;
-    internal Palette Settings { get; }
+    internal Palette Settings { get; private set; }
     protected string StartLocation => Settings.Choice("StartLocation", "Cursor", "Center", "Cursor", "Last");
 
     protected LauncherWindow(Launcher? owner = null)
@@ -52,6 +52,21 @@ abstract class LauncherWindow : Form
                 if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
             };
         }
+    }
+
+    internal void ApplyPalette(Palette next)
+    {
+        Settings = next;
+        int points = next.Int("FontSize", 10, 9, 18);
+        if (Math.Abs(Font.SizeInPoints - points) > .01) Font = new Font("Yu Gothic UI", points);
+        TopMost = next.Bool("AlwaysOnTop", false);
+        ShowInTaskbar = next.Bool("ShowInTaskbar", false);
+        Opacity = next.Int("OpacityPercent", 96, 50, 100) / 100d;
+        closeOnDeactivate = next.Bool("CloseOnDeactivate", false);
+        dismiss.Stop();
+        NativeUi.Apply(this, next.Dark);
+        NativeUi.RoundWindow(this, next.Int("CornerRadius", 24, 0, 32));
+        Invalidate(true);
     }
 
     internal static void Place(Form form, Rectangle area, Point? anchor, Size? logicalSize = null)

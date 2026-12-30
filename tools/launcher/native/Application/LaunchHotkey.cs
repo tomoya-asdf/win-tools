@@ -7,10 +7,10 @@ namespace WinTools;
 // Only configured chords (or one explicit capture) are consumed; no input is recorded.
 sealed class LaunchHotkey : NativeWindow, IDisposable
 {
-    const int Dispatch = 0x8001, Captured = 0x8002, RefreshHook = 0x8003;
+    const int Dispatch = 0x8001, Captured = 0x8002, RefreshHook = 0x8003, MouseSettings = 0x8004;
     readonly Action reveal, openPalette, openApps;
     readonly Action<string> runTarget;
-    readonly WindowDrag drag;
+    WindowDrag drag;
     readonly HookProc mouseCallback;
     readonly Func<Keys, bool> isGlazeShortcut;
     readonly Action<Keys> runGlazeShortcut;
@@ -107,6 +107,15 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
                         if (next != IntPtr.Zero) { UnhookWindowsHookEx(handle); handle = next; }
                         continue;
                     }
+                    if (message.Window == IntPtr.Zero && message.Message == MouseSettings)
+                    {
+                        var flags = message.WParam;
+                        drag.Dispose();
+                        drag = new WindowDrag((flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0);
+                        if (drag.Enabled && mouse == 0) mouse = SetWindowsHookEx(14, mouseCallback, GetModuleHandle(null), 0);
+                        if (!drag.Enabled && mouse != 0) { UnhookWindowsHookEx(mouse); mouse = 0; }
+                        continue;
+                    }
                     TranslateMessage(ref message);
                     DispatchMessage(ref message);
                 }
@@ -149,6 +158,12 @@ sealed class LaunchHotkey : NativeWindow, IDisposable
         // Save first: failure leaves the previous live bindings untouched.
         next.Save();
         SetBindings(next);
+    }
+    internal void ReloadMouse(Palette next)
+    {
+        int flags = (next.Bool("AltLeftMove", true) ? 1 : 0) | (next.Bool("AltRightResize", true) ? 2 : 0) |
+            (next.Bool("AltMiddleClose", true) ? 4 : 0);
+        lock (gate) if (hookInstalled) PostThreadMessage(hookThreadId, MouseSettings, flags, 0);
     }
     internal void RefreshPriority()
     {

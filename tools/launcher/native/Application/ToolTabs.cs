@@ -92,10 +92,12 @@ sealed class ToolTabs : IDisposable
         foreach(Control c in view.Tab.Controls.Cast<Control>().Where(c=>c!=view.Content).ToArray())c.Dispose();
         view.Tab.Controls.Add(view.Content);
     }
-    void SetLayout(string[] next,string? moved=null)
+    internal void Reload() => SetLayout(Normalize(JsonSerializer.Deserialize<string[]>(File.ReadAllText(storePath))!)
+        .Where(views.ContainsKey).ToArray(), persist:false);
+    void SetLayout(string[] next,string? moved=null,bool persist=true)
     {
         if(pinned.SequenceEqual(next))return;
-        NativeSettings.Atomic(storePath,JsonSerializer.Serialize(next));
+        if(persist)NativeSettings.Atomic(storePath,JsonSerializer.Serialize(next));
         bool membershipChanged=!pinned.ToHashSet(StringComparer.Ordinal).SetEquals(next);
         string? selected=moved??tabs.SelectedTab?.Tag as string;
         editing=true; tabs.SuspendLayout();

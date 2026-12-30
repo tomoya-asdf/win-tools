@@ -121,6 +121,13 @@ sealed class GlazeIntegration : IDisposable
         timer.Tick += async (_, _) => await Tick();
     }
 
+    internal async Task ReloadOptions()
+    {
+        var next = JsonSerializer.Deserialize<GlazeProfile.Options>(File.ReadAllText(OptionsPath), Program.Json)!;
+        if (Enabled) await Apply(next, explicitApply: false);
+        else Options = next;
+    }
+
     internal async void Restore()
     {
         if (Enabled)

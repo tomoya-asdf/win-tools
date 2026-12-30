@@ -62,6 +62,7 @@ static class Resident
         ReleaseUpdate.CleanOldHelpers();
         restart = false;
         bool restartRequested = false;
+        using (SettingsFiles.Lock(Program.UserDir, LauncherSchema.Groups)) { } // Recover first, before reading settings.
         using var form = new Launcher();
         using var context = new ApplicationContext();
         using var menu = new ContextMenuStrip();
@@ -177,6 +178,14 @@ static class Resident
             try { hotkey.Change(next); form.Shortcuts = next; hotkeyError = null; }
             finally { UpdateHotkeyLabels(); }
         };
+        form.ShortcutsReloaded += UpdateHotkeyLabels;
+        form.PaletteChanged += next =>
+        {
+            commandPalette.ApplyPalette(next);
+            appLauncher.ApplyPalette(next);
+            hotkey.ReloadMouse(next);
+            followVirtualDesktop = next.Bool("FollowVirtualDesktop", true);
+        };
         UpdateHotkeyLabels();
         bool exiting = false;
         void Exit() { if(!form.ReadyToCloseTools()){MessageBox.Show(form,"ツールの処理を中止しています。完了後に再度終了してください。","Win Tools");return;} exiting = true; form.Close(); }
@@ -186,12 +195,7 @@ static class Resident
         var check = menu.Items.Add("アプリの更新を確認", null, async (_, _) => { Reveal(); await updater.Check(true); });
         var exit = menu.Items.Add("終了", null, (_, _) => Exit());
         using var updateTimer = new System.Windows.Forms.Timer { Interval = 10000 };
-        using var syncTimer = new System.Windows.Forms.Timer { Interval = 20000 };
-        syncTimer.Tick += async (_, _) =>
-        {
-            syncTimer.Interval = (int)TimeSpan.FromMinutes(5).TotalMilliseconds;
-            await SettingsSync.Automatic(form, tray, stop.Token);
-        };
+        using var sync = new SettingsWatcher(form, tray, stop.Token);
         using var expiryTimer = new System.Windows.Forms.Timer { Interval = 60 * 60 * 1000 };
         bool expiring = false;
         async void ExpireCopies()
@@ -233,7 +237,7 @@ static class Resident
         tray.Visible = true;
         glaze.Restore();
         updateTimer.Start();
-        syncTimer.Start();
+        sync.Start();
         expiryTimer.Start();
         ExpireCopies();
         var server = Task.Run(() => Listen(dispatcher, Reveal, stop.Token));

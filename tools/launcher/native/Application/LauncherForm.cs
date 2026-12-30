@@ -10,10 +10,10 @@ sealed class Launcher : LauncherWindow
     bool workspaceStatusBusy;
     Dictionary<Guid, WorkspaceStore.DesktopBinding>? workspaceBindings;
     HashSet<Guid>? workspaceDesktops;
-    readonly int configuredWidth, configuredHeight;
+    int configuredWidth, configuredHeight;
     Rectangle? restoredBounds;
     bool expanded;
-    List<Tool> items=[]; string? folder; int revision; bool busy; readonly bool dark;
+    List<Tool> items=[]; string? folder; int revision; bool busy; bool dark;
     readonly Dictionary<string, DateTimeOffset> latest = new(StringComparer.OrdinalIgnoreCase);
     readonly ToolTabs toolTabs;
     internal Control ClipboardPage => toolTabs.ClipboardContent;
@@ -35,7 +35,45 @@ sealed class Launcher : LauncherWindow
     internal Action? RefreshTemporaryCopies;
     internal event Action? SyncedSettings;
     internal Func<bool>? HasUnsavedSettings;
-    internal void RefreshSyncedSettings() => SyncedSettings?.Invoke();
+    internal event Action<Palette>? PaletteChanged;
+    internal void ReloadPalette()
+    {
+        var next = new Palette();
+        NativeUi.ActiveTheme = next.Colors;
+        dark = next.Dark;
+        dragEnabled = next.Bool("DragToMove", true);
+        ApplyPalette(next);
+        int width = next.Int("WindowWidth",1300,700,2400), height = next.Int("WindowHeight",800,460,1600);
+        if (width != configuredWidth || height != configuredHeight)
+        {
+            configuredWidth = width;
+            configuredHeight = height;
+            if (expanded) ToggleExpanded();
+            ClientSize = new(width,height);
+            NativeUi.FitToArea(this, Screen.FromControl(this).WorkingArea);
+        }
+        Round();
+        PaletteChanged?.Invoke(next);
+        SyncedSettings?.Invoke();
+        WorkspaceCard.RefreshAppearance();
+    }
+    internal async Task RefreshSyncedSettings(IEnumerable<SettingsFiles.Group> changed)
+    {
+        var ids = changed.Select(g => g.Id).ToHashSet();
+        if (ids.Overlaps(["window","appearance","mouse","cards"])) ReloadPalette();
+        if (ids.Contains("tabs")) toolTabs.Reload();
+        if (ids.Contains("workspace")) WorkspaceCard.RefreshAppearance();
+        if (ids.Contains("search")) ResetSearchViews();
+        if (ids.Overlaps(["tools","workspaces"])) ReloadCatalog();
+        if (ids.Contains("keys"))
+        {
+            Shortcuts = ShortcutSettings.Load();
+            if (GlobalHotkeys?.Restore(Shortcuts) is { } error) throw new InvalidOperationException(error);
+            ShortcutsReloaded?.Invoke();
+        }
+        if (ids.Contains("glaze") && Glaze != null) await Glaze.ReloadOptions();
+    }
+    internal event Action? ShortcutsReloaded;
     internal void RequestExit() => ExitRequested?.Invoke();
     internal void RequestRestart() => RestartRequested?.Invoke();
     protected override bool Busy => busy;
@@ -46,7 +84,7 @@ sealed class Launcher : LauncherWindow
         Present();
     }
     bool shown;
-    readonly bool dragEnabled;
+    bool dragEnabled;
     public Launcher(string? tabLayoutPath=null)
     {
         dragEnabled=palette.Bool("DragToMove",true);
@@ -147,7 +185,7 @@ sealed class Launcher : LauncherWindow
             if(stamp!=workspaceStamp){workspaceStamp=stamp;ReloadCatalog();}
             _ = RefreshWorkspaceIndicators();};
         FormClosed+=(_,_)=>{if(!shown)return;try{Directory.CreateDirectory(Program.UserDir);File.WriteAllText(Path.Combine(Program.UserDir,"WindowState.json"),JsonSerializer.Serialize(new{X=(restoredBounds??Bounds).X,Y=(restoredBounds??Bounds).Y,Width=(restoredBounds??Bounds).Width,Height=(restoredBounds??Bounds).Height,ConfiguredWidth=configuredWidth,ConfiguredHeight=configuredHeight}));}catch{}};
-        SizeChanged+=(_,_)=>Round();DpiChanged+=(_,_)=>Round();list.ClientSizeChanged+=(_,_)=>FitToolColumns();FitToolColumns();Round();Theme(this);if(dragEnabled)AttachDragTree(this);ResumeLayout(true);
+        SizeChanged+=(_,_)=>Round();DpiChanged+=(_,_)=>Round();list.ClientSizeChanged+=(_,_)=>FitToolColumns();FitToolColumns();Round();Theme(this);AttachDragTree(this);ResumeLayout(true);
     }
     internal static Button Button(string text,Action? action=null)=>NativeUi.Button(text,action);
     void FitToolColumns()
@@ -180,7 +218,7 @@ sealed class Launcher : LauncherWindow
         form.SizeChanged += (_, _) => RoundPalette();
         form.DpiChanged += (_, _) => RoundPalette();
         RoundPalette();
-        if (dragEnabled) AttachDragTree(form);
+        AttachDragTree(form);
     }
     void FitTabMetrics()
     {
@@ -197,7 +235,7 @@ sealed class Launcher : LauncherWindow
     void Drag(Control c)
     {
         Point? anchor=null;Point start=default;
-        c.MouseDown+=(_,e)=>{if(c.FindForm() is { } form && (form!=this||!expanded) && e.Button==MouseButtons.Left && ModifierKeys==Keys.None){anchor=Cursor.Position;start=form.Location;c.Capture=true;}};
+        c.MouseDown+=(_,e)=>{if(dragEnabled && c.FindForm() is { } form && (form!=this||!expanded) && e.Button==MouseButtons.Left && ModifierKeys==Keys.None){anchor=Cursor.Position;start=form.Location;c.Capture=true;}};
         c.MouseMove+=(_,_)=>{if(anchor is Point p&&c.Capture&&c.FindForm() is { } form)form.Location=new(start.X+Cursor.Position.X-p.X,start.Y+Cursor.Position.Y-p.Y);};
         c.MouseUp+=(_,_)=>{if(anchor!=null){anchor=null;c.Capture=false;}};
         c.MouseCaptureChanged+=(_,_)=>{if(!c.Capture)anchor=null;};

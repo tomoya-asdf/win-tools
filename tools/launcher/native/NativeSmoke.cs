@@ -71,14 +71,14 @@ static class NativeSmoke
     static bool SettingsSyncSmoke(string root)
     {
         string a = Path.Combine(root, "pc-a"), b = Path.Combine(root, "pc-b");
-        var groups = SettingsFiles.Groups;
+        var groups = LauncherSchema.Groups;
         var paletteA = Path.Combine(a, "WinToolsPalette.json");
         var paletteB = Path.Combine(b, "WinToolsPalette.json");
         AtomicFile.Write(paletteA, """{"SchemaVersion":1,"Theme":"Dark","AltLeftMove":false,"TemporaryRetentionDays":3,"Other":"private-value"}""");
         AtomicFile.Write(Path.Combine(a, "KeyboardShortcuts.json"), """{"SchemaVersion":1,"Launch":"Alt+Q","Target:private-value":"F9"}""");
         AtomicFile.Write(Path.Combine(a, "WorkspaceAppearance.json"), """{"DefaultWallpaper":"private-value","Monitor":"private-value","NameSize":22}""");
         AtomicFile.Write(Path.Combine(a, "search","SearchSettings.json"), """{"schemaVersion":1,"fileRoots":["private-value"],"maxResults":500,"allowContentCache":true}""");
-        var first = SettingsSync.Compare(a, groups, null, GitHubSettingsStore.Decode(null), null);
+        var first = SettingsMerge.Compare(a, groups, null, GitHubSettingsStore.Decode(null), null);
         var payload = GitHubSettingsStore.Encode(first.Document);
         if (first.Upload.Count != groups.Length || payload.ContainsKey("sha") ||
             first.Document.Groups.ToJsonString().Contains("private-value") || first.Document.Groups.ToJsonString().Contains("allowContentCache"))
@@ -87,37 +87,40 @@ static class NativeSmoke
         {
             ["content"] = payload["content"]!.DeepClone(), ["encoding"] = "base64", ["type"] = "file", ["size"] = 123, ["sha"] = "revision"
         });
-        var repo = new GitHubSettingsStore.Repository("test", "private-settings", 123);
+        var repo = new SyncEndpoint("test", "private-settings", 123);
         var info = JsonNode.Parse("""{"owner":{"login":"test"},"name":"private-settings","private":true,"visibility":"private","id":123,"fork":false}""")!.AsObject();
         if (GitHubSettingsStore.Verify(repo.Account, repo.Name, info, repo.Id) != repo) return Fail();
         info["private"] = false;
         try { GitHubSettingsStore.Verify(repo.Account, repo.Name, info, repo.Id); return Fail(); }
         catch (InvalidOperationException) { }
         AtomicFile.Write(paletteB, """{"SchemaVersion":1,"TemporaryRetentionDays":14}""");
-        var second = SettingsSync.Compare(b, groups, null, remote, null);
+        var second = SettingsMerge.Compare(b, groups, null, remote, null);
         second.Local.Commit();
         var palette = Palette.Parse(File.ReadAllText(paletteB));
         if (!Equals(palette["Theme"], "Dark") || !Equals(palette["AltLeftMove"], false) ||
             !Equals(palette["TemporaryRetentionDays"], 14) || !Directory.Exists(Path.Combine(b,"SyncBackups"))) return Fail();
-        var profile = new SettingsSync.Profile(repo, true, second.Baseline, DateTimeOffset.Now);
-        var same = SettingsSync.Compare(b, groups, profile, remote, null);
+        var profile = new SyncProfile(repo, true, DateTimeOffset.Now, second.After);
+        var same = SettingsMerge.Compare(b, groups, profile, remote, null);
         if (same.Upload.Count != 0 || same.Download.Count != 0) return Fail();
         palette["AltLeftMove"] = true;
         AtomicFile.Write(paletteB, Palette.Serialize(palette));
         remote.Groups["appearance"]!["Theme"] = "Forest";
-        var merge = SettingsSync.Compare(b, groups.Where(g => g.Id is "mouse" or "appearance"), profile, remote, null);
+        var merge = SettingsMerge.Compare(b, groups.Where(g => g.Id is "mouse" or "appearance"), profile, remote, null);
         if (merge.Upload.Count != 1 || merge.Download.Count != 1 || !merge.Document.Groups.ContainsKey("keys") ||
             GitHubSettingsStore.Encode(merge.Document)["sha"]!.GetValue<string>() != "revision") return Fail();
         merge.Local.Commit();
         remote.Groups["mouse"]!["AltRightResize"] = false;
-        try { SettingsSync.Compare(b, groups, profile, remote, null); return Fail(); }
+        var combined = SettingsMerge.Compare(b, groups, profile, remote, null);
+        if ((bool?)combined.After["mouse"]!["AltRightResize"] != false || (bool?)combined.After["mouse"]!["AltLeftMove"] != true) return Fail();
+        remote.Groups["appearance"]!["Theme"] = "Sand";
+        try { SettingsMerge.Compare(b, groups, profile, remote, null); return Fail(); }
         catch (InvalidOperationException) { }
-        var resolve = SettingsSync.Compare(b, groups, profile, remote, (_, _, _) => false);
+        var resolve = SettingsMerge.Compare(b, groups, profile, remote, (_, _, _) => false);
         AtomicFile.Write(paletteB, """{"SchemaVersion":1}""");
         try { resolve.Local.Commit(); return Fail(); }
         catch (IOException) { }
         remote.Groups["mouse"]!["Untrusted"] = "ignored";
-        try { SettingsSync.Compare(b, groups, profile, remote, (_, _, _) => false); return Fail(); }
+        try { SettingsMerge.Compare(b, groups, profile, remote, (_, _, _) => false); return Fail(); }
         catch (InvalidDataException) { }
         return true;
     }
@@ -206,6 +209,9 @@ static class NativeSmoke
         {
             _ = appLauncher.Handle;
             _ = palette.Handle;
+            owner.PaletteChanged += next => { appLauncher.ApplyPalette(next); palette.ApplyPalette(next); };
+            owner.ReloadPalette();
+            if (owner.Settings != palette.Settings || appLauncher.Settings != owner.Settings) return Fail();
             if (!MouseSmoke() || new Form[] { appLauncher, palette }.Any(f => f.TopMost != owner.TopMost ||
                 f.ShowInTaskbar != owner.ShowInTaskbar || f.Opacity != owner.Opacity)) return Fail();
             Console.Error.WriteLine("Testing GlazeWM-Helper navigation.");
