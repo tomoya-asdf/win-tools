@@ -93,6 +93,12 @@ sealed class SettingsFiles(string root)
     {
         if (group.Catalog) return SharedCatalog.Validate(group.Id == "workspaces", data);
         InvalidDataException Invalid() => new($"「{group.Label}」の設定形式が不正か、別バージョンの設定です。");
+        if (group.Id == "glaze" && !data.ContainsKey("ZebarEnabled") && !data.ContainsKey("ZebarTaskbar"))
+        {
+            data = data.DeepClone().AsObject();
+            data["ZebarEnabled"] = false;
+            data["ZebarTaskbar"] = "AutoHide";
+        }
         if (data.Count != group.Defaults.Count) throw Invalid();
         var result = new JsonObject();
         foreach (var (key, fallback) in group.Defaults)
@@ -119,7 +125,8 @@ sealed class SettingsFiles(string root)
                 if (Number("WorkspaceCornerRadius") is < 0 or > 32 || Number("WorkspaceOpacityPercent") is < 50 or > 100) throw Invalid();
                 break;
             case "glaze":
-                if (Number("InnerGap") is < 0 or > 100 || Number("OuterGap") is < 0 or > 100) throw Invalid();
+                if (Number("InnerGap") is < 0 or > 100 || Number("OuterGap") is < 0 or > 100 ||
+                    result["ZebarTaskbar"]!.GetValue<string>() is not ("AutoHide" or "Keep" or "Show")) throw Invalid();
                 break;
             case "search":
                 if (Number("intervalMinutes") is < 1 or > 1440 || Number("maxFileMB") is < 1 or > 200 ||

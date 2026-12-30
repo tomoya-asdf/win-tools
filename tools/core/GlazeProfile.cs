@@ -8,7 +8,8 @@ internal static class GlazeProfile
 {
     internal sealed record Options(bool SyncDesktops = true, bool AutoSaveLayouts = true,
         bool RestoreLayouts = true, bool HideTitleBars = false, bool FocusFollowsCursor = true,
-        bool FocusBorder = true, int InnerGap = 6, int OuterGap = 6, bool PrioritizeShortcuts = false);
+        bool FocusBorder = true, int InnerGap = 6, int OuterGap = 6, bool PrioritizeShortcuts = false,
+        bool ZebarEnabled = false, string ZebarTaskbar = "AutoHide");
     internal sealed record Monitor(string Device, int Index);
     internal sealed record Workspace(Guid Desktop, string Monitor, int Index, string Name, string Caption);
 
@@ -89,6 +90,8 @@ internal static class GlazeProfile
                 foreach (var mode in modes.Children.OfType<YamlMappingNode>())
                     Read(Scalar(mode, "name") ?? "?", mode);
         }
+        internal string[] WorkspaceNames => Sequence(root, "workspaces")?.Children.OfType<YamlMappingNode>()
+            .Select(w => Scalar(w, "name")).OfType<string>().ToArray() ?? [];
         public bool Migrated => root.Children.ContainsKey(new YamlScalarNode("win_tools"));
         public void AddAction(string command, string[] keys)
         {
@@ -182,7 +185,7 @@ internal static class GlazeProfile
         public string Save() => Serialize(stream);
     }
 
-    internal static string Render(string yaml, Options options, IReadOnlyList<Workspace>? workspaces, bool useHelper = true)
+    internal static string Render(string yaml, Options options, IReadOnlyList<Workspace>? workspaces, bool useHelper = true, int barInset = 0)
     {
         var stream = Parse(yaml);
         var root = (YamlMappingNode)stream.Documents[0].RootNode;
@@ -202,6 +205,12 @@ internal static class GlazeProfile
         var outer = Mapping(gaps, "outer_gap");
         foreach (string side in new[] { "top", "right", "bottom", "left" })
             outer.Children[new YamlScalarNode(side)] = new YamlScalarNode($"{Math.Clamp(options.OuterGap, 0, 100)}px");
+        // A docked bar already reserves the Windows work area.
+        if (useHelper && options.ZebarEnabled && barInset > 0)
+        {
+            gaps.Children[new YamlScalarNode("scale_with_dpi")] = new YamlScalarNode("true");
+            outer.Children[new YamlScalarNode("top")] = new YamlScalarNode($"{Math.Clamp(options.OuterGap, 0, 100) + barInset}px");
+        }
         // Ignore the transient popups and dedicated settings window even for
         // profiles copied before their ignore rule was introduced.
         if (!root.Children.TryGetValue(new YamlScalarNode("window_rules"), out var rulesNode) || rulesNode is not YamlSequenceNode rules)
@@ -218,6 +227,13 @@ internal static class GlazeProfile
                     { "window_title", new YamlMappingNode { { "regex", @"^Win Tools(?: \| (?:アプリランチャー|コマンドパレット|GlazeWM.*))?$" } } }
                 }) }
         });
+        if (useHelper && options.ZebarEnabled)
+            rules.Children.Insert(0, new YamlMappingNode
+            {
+                { "commands", new YamlSequenceNode(new YamlScalarNode("ignore")) },
+                { "match", new YamlSequenceNode(new YamlMappingNode
+                    { { "window_process", new YamlMappingNode { { "equals", "zebar" } } } }) }
+            });
         if (workspaces is { Count: > 0 })
         {
             general.Children[new YamlScalarNode("hide_method")] = new YamlScalarNode("cloak");

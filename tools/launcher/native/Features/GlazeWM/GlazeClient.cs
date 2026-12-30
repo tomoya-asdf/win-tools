@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -21,9 +22,12 @@ sealed class GlazeClient : IDisposable
     }
 
     internal bool Connected => socket.State == WebSocketState.Open;
-    async Task<JsonElement> Request(string message)
+    // Commands are serialized by the coordinator. Reuse the receive buffer
+    // and decode each result before disposing the document.
+    ArrayBufferWriter<byte> buffer = new(16384);
+    async Task<T> Request<T>(string message, Func<JsonElement, T> read)
     {
-        try { return await Exchange(message); }
+        try { return await Exchange(message, read); }
         catch { socket.Abort(); throw; } // Never replay commands on reconnect.
     }
 
@@ -32,7 +36,7 @@ sealed class GlazeClient : IDisposable
     {
         const string command = "sub -e workspace_activated workspace_deactivated workspace_updated focus_changed focused_container_moved monitor_added monitor_removed monitor_updated window_managed window_unmanaged binding_modes_changed pause_changed";
         using var registration = token.Register(socket.Abort);
-        await Request(command);
+        await Request(command, _ => true);
         notify(true);
         byte[] buffer = new byte[8192];
         while (!token.IsCancellationRequested)
@@ -47,46 +51,44 @@ sealed class GlazeClient : IDisposable
         }
     }
 
-    async Task<JsonElement> Exchange(string message)
+    async Task<T> Exchange<T>(string message, Func<JsonElement, T> read)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         await socket.SendAsync(Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, true, timeout.Token);
-        byte[] buffer = new byte[16384];
         while (true)
         {
-            using var output = new MemoryStream();
-            WebSocketReceiveResult result;
+            if (buffer.Capacity > 1024 * 1024) buffer = new(16384);
+            buffer.ResetWrittenCount();
+            ValueWebSocketReceiveResult result;
             do
             {
-                result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), timeout.Token);
+                result = await socket.ReceiveAsync(buffer.GetMemory(4096), timeout.Token);
                 if (result.MessageType == WebSocketMessageType.Close) throw new IOException("GlazeWM が IPC 接続を閉じました。");
-                if (output.Length + result.Count > 16 * 1024 * 1024) throw new IOException("GlazeWM の応答が大きすぎます。");
-                output.Write(buffer, 0, result.Count);
+                if (buffer.WrittenCount + result.Count > 16 * 1024 * 1024) throw new IOException("GlazeWM の応答が大きすぎます。");
+                buffer.Advance(result.Count);
             } while (!result.EndOfMessage);
-            using var json = JsonDocument.Parse(output.GetBuffer().AsMemory(0, (int)output.Length));
+            using var json = JsonDocument.Parse(buffer.WrittenMemory);
             var root = json.RootElement;
             if (!root.TryGetProperty("clientMessage", out var request) || request.GetString() != message) continue;
             if (!root.GetProperty("success").GetBoolean()) throw new InvalidOperationException("GlazeWM: " + root.GetProperty("error").ToString());
-            return root.GetProperty("data").Clone();
+            return read(root.GetProperty("data"));
         }
     }
-    internal async Task<bool> Paused() => (await Request("query paused")).GetBoolean();
-    internal async Task<bool> InBindingMode() => (await Request("query binding-modes")).GetProperty("bindingModes").GetArrayLength() != 0;
-    internal async Task<GlazeSnapshot> Snapshot()
-    {
-        var data = await Request("query monitors");
-        return new(data.GetProperty("monitors").Deserialize<GlazeContainer[]>(Program.Json) ?? []);
-    }
-    internal async Task<string?> Command(string command, string? id = null)
+    internal Task<bool> Paused() => Request("query paused", data => data.GetBoolean());
+    internal Task<bool> InBindingMode() => Request("query binding-modes", data => data.GetProperty("bindingModes").GetArrayLength() != 0);
+    internal Task<GlazeSnapshot> Snapshot() => Request("query monitors", data =>
+        new GlazeSnapshot(data.GetProperty("monitors").Deserialize<GlazeContainer[]>(Program.Json) ?? []));
+    internal Task<string?> Command(string command, string? id = null)
     {
         if (id != null && !Guid.TryParse(id, out _)) throw new ArgumentException("GlazeWM のコンテナ ID が不正です。");
-        var data = await Request(id == null ? "command " + command : $"command --id {id} {command}");
-        return data.ValueKind == JsonValueKind.Object && data.TryGetProperty("subjectContainerId", out var subject) ? subject.GetString() : null;
+        return Request(id == null ? "command " + command : $"command --id {id} {command}", data =>
+            data.ValueKind == JsonValueKind.Object && data.TryGetProperty("subjectContainerId", out var subject) ? subject.GetString() : null);
     }
     public void Dispose() => socket.Dispose();
 }
 
 sealed record GlazeWindowState(string Type = "", bool ShownOnTop = false, bool Maximized = false);
+sealed record GlazeWorkingRect(int Top);
 sealed class GlazeContainer
 {
     public string Id { get; init; } = "";
@@ -95,6 +97,7 @@ sealed class GlazeContainer
     public string? DisplayName { get; init; }
     public string DeviceName { get; init; } = "";
     public int Dpi { get; init; }
+    public GlazeWorkingRect? WorkingRect { get; init; }
     public string? DevicePath { get; init; }
     public bool IsDisplayed { get; init; }
     public bool HasFocus { get; init; }

@@ -7,11 +7,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ApplicationIcon>WinTools.ico</ApplicationIcon>
-    <Version>2.14.3</Version>
+    <Version>2.14.4</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <AssemblyName>WinTools.Launcher</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Features/GlazeWM/Zebar/*" LogicalName="Zebar.%(Filename)%(Extension)" />
     <ProjectReference Include="../../core/WinTools.Core.csproj" />
     <Compile Include="../../logs/lib/UsnJournal.cs" Link="UsnJournal.cs" />
   </ItemGroup>

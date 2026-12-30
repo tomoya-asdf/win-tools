@@ -8,6 +8,7 @@ static class WorkspaceStore
     static readonly string DesktopStore = Path.Combine(CorePaths.UserDir,"WorkspaceDesktops.json");
     internal sealed record Placement(string Monitor, int X, int Y, int Width, int Height, bool Maximized, string? TitleHint = null, string? ExecutableHint = null, bool Minimized = false);
     internal sealed record DesktopBinding(Guid Desktop, Guid Origin);
+    internal static DateTime DesktopStamp => File.GetLastWriteTimeUtc(DesktopStore);
     internal static Dictionary<Guid,DesktopBinding> ReadDesktops() => File.Exists(DesktopStore)
         ? JsonSerializer.Deserialize<Dictionary<Guid,DesktopBinding>>(File.ReadAllText(DesktopStore),CorePaths.Json) ?? [] : [];
     internal static void BindDesktop(Guid workspace, DesktopBinding? binding)

@@ -14,7 +14,7 @@ sealed class CommandPalette : LauncherWindow
     readonly ListBox matches=new(){Dock=DockStyle.Fill,IntegralHeight=false,DrawMode=DrawMode.OwnerDrawFixed};
     readonly Label hint=NativeUi.Description("↑↓ 選択 / Enter 実行 / Esc 閉じる / cmd: 直接 / terminal: コンソール保持 / wt: 共通コマンド");
     List<Entry> entries=[];
-    bool executing;
+    bool executing, resetFilter, stale = true;
     internal CommandPalette(Launcher owner, LaunchEntries catalog) : base(owner)
     {
         this.owner=owner;this.catalog=catalog;Text="Win Tools | コマンドパレット";AutoScaleMode=AutoScaleMode.Dpi;
@@ -29,8 +29,8 @@ sealed class CommandPalette : LauncherWindow
         hint.MarginChanged+=(_,_)=>WrapHint();
         layout.RowStyles.Add(new(SizeType.AutoSize));layout.RowStyles.Add(new(SizeType.Percent,100));layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.Controls.Add(input,0,0);layout.Controls.Add(matches,0,1);layout.Controls.Add(hint,0,2);Controls.Add(layout);
-        input.TextChanged+=(_,_)=>Filter();matches.DoubleClick+=(_,_)=>_=Execute();
-        VisibleChanged += (_, _) => { if (!Visible) input.Clear(); };
+        input.TextChanged+=(_,_)=>{if(Visible)Filter();};matches.DoubleClick+=(_,_)=>_=Execute();
+        VisibleChanged += (_, _) => { if (!Visible && input.TextLength != 0) { input.Clear(); resetFilter = true; } };
         owner.StylePopup(this);
         void Metrics() => matches.ItemHeight=Math.Max(matches.Font.Height+6,24*matches.DeviceDpi/96);
         matches.FontChanged+=(_,_)=>Metrics();
@@ -54,12 +54,18 @@ sealed class CommandPalette : LauncherWindow
         };
         catalog.LocalChanged+=Reload;catalog.AppsChanged+=Reload;
         Disposed+=(_,_)=>{catalog.LocalChanged-=Reload;catalog.AppsChanged-=Reload;renderer.Dispose();};
-        Reload();
     }
     void Reload()
     {
-        string? selected=(matches.SelectedItem as Entry)?.Launch?.Id;
-        entries=catalog.All.Select(t=>new Entry(t.ToString(),t.Search,t.Run,t)).ToList();
+        stale = true;
+        if (Visible) PrepareEntries();
+    }
+    internal void PrepareEntries()
+    {
+        if (!stale && !resetFilter) return;
+        string? selected = resetFilter ? null : (matches.SelectedItem as Entry)?.Launch?.Id;
+        if (stale) entries = catalog.All.Select(t => new Entry(t.ToString(), t.Search, t.Run, t)).ToList();
+        stale = resetFilter = false;
         Filter();
         if(selected!=null)
         {
@@ -73,6 +79,7 @@ sealed class CommandPalette : LauncherWindow
     {
         if (executing || IsDisposed || !owner.CanOpenPalette) return;
         if (Visible && ActiveForm == this) { Dismiss(); return; }
+        PrepareEntries();
         Present(input, DefaultPaletteSize, center: true);
     }
     void Filter()

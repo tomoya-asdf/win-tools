@@ -1,0 +1,49 @@
+* { box-sizing: border-box }
+[hidden] { display:none !important }
+:root { --base:#1a1a1a; --focus:#333; --ink:#ddddff; --dim:#999; --mint:#2eb398 }
+html,body { height:100%; margin:0; overflow:hidden; background:var(--base); color:var(--dim) }
+body,nav,main,aside,#tray,.segment,button { display:flex; align-items:center; height:100%; white-space:nowrap }
+body { font: 500 14px/1 Roboto,"Segoe UI","Yu Gothic UI",sans-serif; font-variant-numeric:tabular-nums; user-select:none }
+button { border:none; background:transparent; font:inherit; color:inherit; justify-content:center; padding:0 6px; cursor:pointer }
+button:hover,button:focus-visible { color:white; background:#484848; outline:none }
+button:active { color:var(--mint) }
+#apps { color:var(--ink); min-width:32px }
+#apps:hover { color:white; background:#206b62 }
+#tags { overflow-x:auto; scrollbar-width:none; max-width:35%; flex-shrink:0 }
+#tags button { position:relative; min-width:24px; max-width:90px; flex:none }
+#tags button.occupied:before { content:""; position:absolute; left:2px; top:3px; width:4px; height:4px; border:1px solid currentColor }
+#tags .active { background:var(--focus); color:var(--ink) }
+#tags .active.occupied:before { background:currentColor }
+main { flex:1; min-width:0; margin:0 9px; overflow:hidden }
+main button { flex:1; display:block; text-align:left; border-left:1px solid #3f3f3f; padding:0 8px; font-size:13px }
+main button,#tags button span { min-width:0; overflow:hidden; text-overflow:ellipsis }
+main .focused { color:var(--ink); box-shadow:inset 0 -2px var(--mint) }
+main .minimized { color:#999; font-style:italic }
+#tray { max-width:12vw; overflow-x:auto; scrollbar-width:none }
+#tray button { padding:0 3px }
+#tray img { width:16px; height:16px }
+#keyboard { font-size:12px; margin:0 6px }
+#media { color:#7ac82e }
+aside { flex:none; color:#ddd; gap:0; font-size:13px }
+.segment { --bg:var(--base); background:var(--bg); padding:0 8px 0 3px; margin-left:10px; position:relative; gap:5px }
+.alt { --bg:var(--focus) }
+.segment:before { content:""; position:absolute; top:0; right:100%; width:10px; height:100%; background:inherit; clip-path:polygon(0 50%,100% 0,100% 100%) }
+#down { color:#8aca66 }
+#up { color:#61b5d6 }
+#clock,#layout { font-size:14px; color:var(--ink) }
+#power { padding-right:10px }
+.glyph { font:15px/1 "Segoe Fluent Icons","Segoe MDL2 Assets" }
+#diagram { display:grid; width:17px; height:14px; grid-template-columns:1fr 1fr; grid-template-rows:1fr 1fr; gap:2px }
+#diagram i { background:#999 }
+#diagram i:first-child { background:var(--ink) }
+.left i:first-child,.right i:first-child,.horizontal i { grid-row:span 2 }
+.right i:first-child { grid-area:1/2/3/3 }
+.up i:first-child,.down i:first-child,.vertical i { grid-column:span 2 }
+.down i:first-child { grid-area:2/1/3/3 }
+.floating i,.mouse i { border:1px solid var(--ink); background:transparent !important; width:11px; height:9px; grid-area:1/1 }
+.floating i+i,.mouse i+i { transform:translate(5px,4px); background:#444 !important }
+@media(max-width:1150px) { .extra { display:none !important } #tags { max-width:28% } }
+@media(max-width:1110px) { #network { display:none } }
+@media(max-width:960px) { .stats,#battery { display:none } #tags { max-width:29% } }
+@media(max-width:610px) { #audio,#clock,#power { display:none } #tags { max-width:40% } }
+@media(max-width:340px) { #tasks { display:none } #tags { max-width:calc(100% - 150px) } aside { margin-left:auto } }

@@ -5,6 +5,14 @@ namespace WinTools;
 
 abstract class LauncherWindow : Form
 {
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+    void ApplyFrame()
+    {
+        if (!IsHandleCreated || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        int color = ColorTranslator.ToWin32(BackColor);
+        _ = DwmSetWindowAttribute(Handle, 34, ref color, sizeof(int)); // DWMWA_BORDER_COLOR
+    }
+
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint hwnd);
     [DllImport("user32.dll")] static extern bool FlashWindow(nint hwnd, bool invert);
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
@@ -23,6 +31,8 @@ abstract class LauncherWindow : Form
     protected LauncherWindow(Launcher? owner = null)
     {
         Settings = owner?.Settings ?? new Palette();
+        HandleCreated += (_, _) => ApplyFrame();
+        BackColorChanged += (_, _) => ApplyFrame();
         Icon = Program.AppIcon.Value;
         Font = owner?.Font ?? new Font("Yu Gothic UI", Settings.Int("FontSize", 10, 9, 18));
         FormBorderStyle = FormBorderStyle.None;

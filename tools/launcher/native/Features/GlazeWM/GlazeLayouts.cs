@@ -26,10 +26,21 @@ sealed class GlazeLayouts
         }
         catch (Exception e) { System.Diagnostics.Trace.WriteLine(e.Message); saved = new(); }
     }
-    static string Scope(GlazeWorkspace workspace, IReadOnlyDictionary<string, GlazeProfile.Workspace> mapping)
+    DateTime? bindingsStamp;
+    Dictionary<Guid, Guid> registrations = [];
+    string Scope(GlazeWorkspace workspace, IReadOnlyDictionary<string, GlazeProfile.Workspace> mapping)
     {
         if (!mapping.TryGetValue(workspace.Name, out var mapped)) return "glaze:" + workspace.Name;
-        var registration = WorkspaceStore.ReadDesktops().FirstOrDefault(pair => pair.Value.Desktop == mapped.Desktop).Key;
+        // Layout, tray and bar labels look up the same registration many times
+        // per snapshot. Only deserialize bindings after an atomic replacement.
+        var stamp = WorkspaceStore.DesktopStamp;
+        if (stamp != bindingsStamp)
+        {
+            registrations = WorkspaceStore.ReadDesktops().GroupBy(pair => pair.Value.Desktop)
+                .ToDictionary(group => group.Key, group => group.First().Key);
+            bindingsStamp = stamp;
+        }
+        var registration = registrations.GetValueOrDefault(mapped.Desktop);
         return registration == Guid.Empty ? "desktop:" + mapped.Desktop.ToString("D") : "workspace:" + registration.ToString("D");
     }
     static string Key(string scope, string monitor) => scope + "|" + monitor;

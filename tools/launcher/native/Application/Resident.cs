@@ -84,7 +84,7 @@ static class Resident
         _ = commandPalette.Handle; _ = appLauncher.Handle;
         // Build the popup icon list after the first paint. An early Alt+W warms it on demand.
         using var warm = new System.Windows.Forms.Timer { Interval = 200 };
-        warm.Tick += (_, _) => { warm.Stop(); appLauncher.Warm(); };
+        warm.Tick += (_, _) => { warm.Stop(); appLauncher.Warm(); commandPalette.PrepareEntries(); };
         bool followVirtualDesktop = form.Settings.Bool("FollowVirtualDesktop", true);
         Guid? wallpaperDesktop = null;
         using var desktopFollowTimer = new System.Windows.Forms.Timer { Interval = 500 };
@@ -137,6 +137,7 @@ static class Resident
             catch (Exception e) { appLauncher.Hide(); tray.ShowBalloonTip(5000, "Win Tools", e.Message, ToolTipIcon.Warning); }
         }
         form.ShowCommandPalette=ShowPalette;
+        glaze.OpenApps = ShowApps;
         async void RunTarget(string id)
         {
             if (!form.CanOpenPalette) return;

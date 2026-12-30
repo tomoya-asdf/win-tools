@@ -169,6 +169,43 @@ static class NativeSmoke
         return true;
     }
 
+    static async Task<bool> ZebarSmoke(string helper, string directory)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var token = timeout.Token;
+        var command = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int changes = 0;
+        using var session = new ZebarSession(line => command.TrySetResult(line), () =>
+        {
+            if (++changes == 2) closed.TrySetResult();
+        });
+        // Leave the real taskbar, Zebar and the user's widget packs untouched.
+        var endpoint = await session.Connect(helper, "Keep", directory);
+        using var client = new System.Net.WebSockets.ClientWebSocket();
+        client.Options.Proxy = null;
+        client.Options.SetRequestHeader("Origin", "http://127.0.0.1:6124");
+        await client.ConnectAsync(endpoint, token);
+        Task Send(string message) => client.SendAsync(new ArraySegment<byte>(System.Text.Encoding.UTF8.GetBytes(message)),
+            System.Net.WebSockets.WebSocketMessageType.Text, true, token);
+        const string state = """[{"label":"主窓右"}]""";
+        const string action = """{"action":"apps"}""";
+        session.Publish(state);
+        await Send("ready");
+        await Send(action);
+        if (await command.Task.WaitAsync(token) != action || !session.Active) return false;
+        var buffer = new byte[256];
+        string received;
+        do
+        {
+            var result = await client.ReceiveAsync(buffer.AsMemory(), token);
+            received = System.Text.Encoding.UTF8.GetString(buffer, 0, result.Count);
+        } while (received == "[]");
+        await client.CloseOutputAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "", token);
+        await closed.Task.WaitAsync(token);
+        return !session.Active && session.Running && received == state;
+    }
+
     static bool GlazeActionsSmoke()
     {
         var defaults = ShortcutSettings.Defaults();
@@ -195,6 +232,9 @@ static class NativeSmoke
         GlazeContainer Screen(string name, int x, int y, int width = 1920, int height = 1080, int dpi = 96) =>
             new() { Type = "monitor", DevicePath = name, X = x, Y = y, Width = width, Height = height, Dpi = dpi,
                 Children = [new() { Name = name, Type = "workspace", IsDisplayed = true }] };
+        if (GlazeIntegration.MissingBarHeight(new() { Y = -2160, Dpi = 144, WorkingRect = new(-2124) }) != 0 ||
+            GlazeIntegration.MissingBarHeight(new() { Dpi = 192, WorkingRect = new(0) }) != 24 ||
+            GlazeIntegration.MissingBarHeight(new() { Dpi = 192, WorkingRect = new(36) }) != 6) return Fail();
         var a = Screen("a", 0, 0);
         var b = Screen("b", -2560, -600, 2560, 1440, 144);
         var c = Screen("c", 800, -1080);
@@ -275,6 +315,8 @@ static class NativeSmoke
     internal static bool Run(List<Tool> tools)
     {
         if (!ShortcutSmoke() || !GlazeSmoke() || !GlazeActionsSmoke()) return Fail();
+        if (GlazeIntegration.BarLabel("right") != "主窓右" || GlazeIntegration.BarLabel("horizontal") != "水平タイル" ||
+            GlazeTiling.Styles.Keys.Select(GlazeIntegration.BarLabel).Distinct().Count() != 7) return Fail();
         var savedWindow = new GlazeLayouts.SavedWindow("previous", "editor", "Editor", "notes", 0, 0, 800, 600, "tiling", false, false);
         var savedLayout = new GlazeLayouts.SavedLayout("desktop", "monitor", "desktop", "horizontal", 1920, 1080, DateTimeOffset.Now, [savedWindow]);
         var restoreMonitor = new GlazeContainer { Width = 1920, Height = 1080 };
@@ -501,6 +543,22 @@ static class NativeSmoke
         var root=Path.Combine(Path.GetTempPath(),"WinToolsNativeSmoke-"+Guid.NewGuid().ToString("N"));
         Exception? failure=null;
         try{
+            var pack = Path.Combine(root, "test-zebar");
+            ZebarSession.Install(pack, 45567, "test-key");
+            ZebarSession.Install(pack, 56789, "new-key");
+            var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(pack, "zpack.json")))!;
+            var bar = manifest["widgets"]![0]!;
+            var preset = bar["presets"]![0]!;
+            if ((string?)manifest["name"] != ZebarSession.Pack || (string?)bar["name"] != "bar" ||
+                (string?)preset["height"] != $"{ZebarSession.Height}px" || (bool?)preset["dockToEdge"]!["enabled"] != true ||
+                (string?)preset["monitorSelection"]!["type"] != "all" ||
+                !File.ReadAllText(Path.Combine(pack, "index.html")).Contains("ws://127.0.0.1:56789/new-key")) return Fail();
+            string bridgePath = Path.Combine(Program.SupportDir, GlazeIntegration.HelperName);
+            if (File.Exists(bridgePath))
+            {
+                Console.Error.WriteLine("Testing Zebar IPC in Keep mode.");
+                if (!Task.Run(() => ZebarSmoke(bridgePath, pack)).GetAwaiter().GetResult()) return Fail();
+            }
             Console.Error.WriteLine("Testing settings sync with two local profiles.");
             if (!SettingsSyncSmoke(root)) return Fail();
             if (!CompatibilityCache(root)) return Fail();

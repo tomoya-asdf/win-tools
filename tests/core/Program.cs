@@ -82,6 +82,14 @@ foreach(string state in new[]{"focused_window","other_windows"})
 }
 Check(firstWorkspace["bind_to_monitor"] is YamlDotNet.RepresentationModel.YamlScalarNode { Value:"0",Style:YamlDotNet.Core.ScalarStyle.Plain } &&
     firstWorkspace["keep_alive"] is YamlDotNet.RepresentationModel.YamlScalarNode { Value:"true",Style:YamlDotNet.Core.ScalarStyle.Plain },"Workspace configuration scalar types");
+var withBar = new GlazeProfile.Options(ZebarEnabled:true, OuterGap:7);
+var fallbackBar = GlazeProfile.Render(glazeYaml, withBar, mapping, barInset:24);
+Check(fallbackBar.Contains("top: 31px") && fallbackBar.Contains("bottom: 7px") && fallbackBar.Contains("equals: zebar") &&
+    GlazeProfile.Render(glazeYaml, withBar, mapping).Contains("top: 7px") &&
+    GlazeProfile.Render(glazeYaml, withBar, null, useHelper:false, barInset:24).Contains("top: 7px") &&
+    GlazeProfile.Render(glazeYaml, new(), null, barInset:24).Contains("top: 6px") &&
+    JsonSerializer.Deserialize<GlazeProfile.Options>("{}") is { ZebarEnabled:false, ZebarTaskbar:"AutoHide" },
+    "Zebar only adds the unreserved top inset during integration");
 var independent = new GlazeProfile.Editor("workspaces: [{name: '1'}, {name: '3'}]");
 Check(independent.EditWorkspace(null, null, 2) == "2", "Generate a unique Glaze workspace");
 independent.EditWorkspace("2", "開発 #2", 2);

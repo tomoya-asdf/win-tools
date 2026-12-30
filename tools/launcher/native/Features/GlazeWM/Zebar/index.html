@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="./bar.css">
+<script defer src="./bar.js"></script>
+</head>
+<body data-endpoint="__ENDPOINT__">
+<button id="apps" title="アプリランチャー（左・右クリック）" aria-label="アプリランチャー">
+  <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><path d="M0 0h7.4v7.4H0zM8.6 0H16v7.4H8.6zM0 8.6h7.4V16H0zM8.6 8.6H16V16H8.6z"/></svg>
+</button>
+<nav id="tags" aria-label="ワークスペース"></nav>
+<main id="tasks" aria-label="ウィンドウ"></main>
+<aside>
+  <div id="tray" class="extra"></div>
+  <span id="keyboard" class="extra"></span>
+  <button id="media" class="extra" hidden title="再生 / 一時停止">♫</button>
+  <button id="memory" class="segment alt stats" title="メモリ使用率">RAM —</button>
+  <button id="cpu" class="segment stats" title="CPU 使用率">CPU —</button>
+  <button id="network" class="segment alt stats" title="受信 / 送信速度"><span id="down">↓ —</span><span id="up">↑ —</span></button>
+  <button id="display" class="segment extra glyph" title="ディスプレイ設定 / ホイールで内蔵画面の明るさを調整">&#xE706;</button>
+  <button id="audio" class="segment alt" title="ミュート / ホイールで音量 / 右クリックで設定"><span class="glyph">&#xE767;</span><span id="volume">—</span></button>
+  <span id="battery" class="segment" hidden></span>
+  <button id="clock" class="segment alt" title="カレンダー"></button>
+  <button id="layout" class="segment" title="左・上スクロールで次、右・下スクロールで前、中クリックでフロート">
+    <span id="diagram"></span><span id="label">接続中</span>
+  </button>
+  <button id="power" class="segment alt glyph" title="Windows のシャットダウン画面 / 右クリックで GlazeWM-Helper 設定">&#xE7E8;</button>
+</aside>
+</body>
+</html>

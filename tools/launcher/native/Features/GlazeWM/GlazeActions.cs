@@ -149,7 +149,7 @@ sealed partial class GlazeIntegration
                 if ((await ReadDesktops(true)).Current != id || WorkspaceStore.ReadDesktops().Values.Any(r => r.Desktop == id)) return;
                 await VirtualDesktopControl.RemoveAsync(id, native.Desktops[index == 0 ? 1 : index - 1]);
             }
-            latest = await Synchronize(client, await client.Snapshot(), await ReadDesktops(true));
+            (latest, _) = await Synchronize(client, await client.Snapshot(), await ReadDesktops(true));
             Invalidate();
             return;
         }

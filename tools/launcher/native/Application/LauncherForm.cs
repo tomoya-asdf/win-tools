@@ -4,7 +4,11 @@ using System.Text.Json;
 namespace WinTools;
 sealed class Launcher : LauncherWindow
 {
-    Palette palette => Settings; readonly TabControl tabs=new ThemedTabs(){Dock=DockStyle.Fill,DrawMode=TabDrawMode.OwnerDrawFixed,SizeMode=TabSizeMode.Normal,Multiline=true}; readonly TextBox input=new(){Dock=DockStyle.Fill}; readonly ListView list=new(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly ComboBox category=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=145}; readonly Label status=new(){AutoSize=true}; readonly Button back=new(){Text="上の階層へ",AutoSize=true};
+    sealed class ToolList : ListView
+    {
+        public ToolList() => DoubleBuffered = true;
+    }
+    Palette palette => Settings; readonly TabControl tabs=new ThemedTabs(){Dock=DockStyle.Fill,DrawMode=TabDrawMode.OwnerDrawFixed,SizeMode=TabSizeMode.Normal,Multiline=true}; readonly TextBox input=new(){Dock=DockStyle.Fill}; readonly ListView list=new ToolList(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false}; readonly ComboBox category=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=145}; readonly Label status=new(){AutoSize=true}; readonly Button back=new(){Text="上の階層へ",AutoSize=true};
     readonly System.Windows.Forms.Timer workspaceStatusTimer = new() { Interval = 5000 };
     readonly ToolIcons.Renderer toolIcons = new();
     bool workspaceStatusBusy;
@@ -243,7 +247,10 @@ sealed class Launcher : LauncherWindow
     void ToggleExpanded(){if(expanded){expanded=false;if(restoredBounds is Rectangle r){Bounds=r;NativeUi.KeepInArea(this,Screen.FromRectangle(r).WorkingArea);}restoredBounds=null;}else{restoredBounds=Bounds;expanded=true;Bounds=Screen.FromControl(this).WorkingArea;}Round();}
     protected override void WndProc(ref Message m)
     {
-        const int WM_NCHITTEST=0x84;
+        // Keep WS_THICKFRAME for the native resize loop, but extend the themed
+        // client surface through its otherwise pale non-client border.
+        const int WM_NCCALCSIZE = 0x83, WM_NCHITTEST = 0x84;
+        if (m.Msg == WM_NCCALCSIZE) { m.Result = 0; return; }
         base.WndProc(ref m);
         if(m.Msg!=WM_NCHITTEST || m.Result!=(IntPtr)1 || expanded)return;
         long packed=m.LParam.ToInt64();var p=PointToClient(new Point(unchecked((short)(packed&0xffff)),unchecked((short)((packed>>16)&0xffff))));
@@ -321,7 +328,8 @@ sealed class Launcher : LauncherWindow
             foreach (var (key, time) in times)
                 if (!latest.TryGetValue(key, out var previous) || time > previous) latest[key] = time;
             foreach (ListViewItem row in list.Items)
-                if (row.Tag is Tool tool) row.SubItems[2].Text = LastRunText(tool);
+                if (row.Tag is Tool tool && LastRunText(tool) is { } time && row.SubItems[2].Text != time)
+                    row.SubItems[2].Text = time;
         }
         catch (Exception e) { if (!IsDisposed && version==revision) status.Text=e.Message; }
     }
@@ -370,6 +378,7 @@ sealed class Launcher : LauncherWindow
             _ => ("unknown", "未確認")
         };
         // Cache the state key on the row; painting does not reclassify desktop bindings.
+        if (row.Name == key) return;
         row.Name = key;
         string text = $"{tool.Name}  [{caption}]";
         if (row.Text != text)
@@ -399,9 +408,8 @@ sealed class Launcher : LauncherWindow
         catch (Exception) { workspaceBindings = null; workspaceDesktops = null; }
         finally { workspaceStatusBusy = false; }
         if (IsDisposed || Disposing) return;
-        list.BeginUpdate();
-        try { foreach (ListViewItem row in list.Items) ApplyWorkspaceIndicator(row); }
-        finally { list.EndUpdate(); }
+        foreach (ListViewItem row in list.Items)
+            if (row.Tag is Tool { Kind: "Workspace" }) ApplyWorkspaceIndicator(row);
     }
     void EditToolIcon()
     {

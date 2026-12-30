@@ -201,7 +201,8 @@ sealed partial class GlazeIntegration : IDisposable
     {
         string source = ReadProfile();
         var editor = GlazeShortcuts.Prepare(source, owner.Shortcuts);
-        string yaml = GlazeProfile.Render(useHelper ? editor.Save() : source, options, workspaces, useHelper);
+        string yaml = GlazeProfile.Render(useHelper ? editor.Save() : source, options, workspaces, useHelper, barInset);
+        independentTags = editor.WorkspaceNames;
         if (!File.Exists(ActiveConfig) || File.ReadAllText(ActiveConfig) != yaml)
             AtomicFile.Write(ActiveConfig, yaml);
         bindings = editor.Bindings;
@@ -221,6 +222,9 @@ sealed partial class GlazeIntegration : IDisposable
             bool synchronize = options.SyncDesktops && await VirtualDesktopControl.EnsureAsync() && VirtualDesktopControl.WritesAllowed;
             if (options.SyncDesktops && !synchronize && explicitApply)
                 throw new InvalidOperationException("仮想デスクトップの変更操作が利用できません。互換性確認・試験操作の許可を行うか、同期を解除してください。");
+            if (options.ZebarEnabled && explicitApply && ZebarSession.Executable() == null)
+                throw new FileNotFoundException("Zebar 3.3.1 以降をインストールしてください。");
+            if (!options.ZebarEnabled) StopBar();
             var previousMapping = mapping;
             monitors = ScreenMonitors();
             desktops = synchronize ? await VirtualDesktopControl.SnapshotAsync() : null;
@@ -295,6 +299,9 @@ sealed partial class GlazeIntegration : IDisposable
             NativeSettings.Atomic(EnabledPath, recognized && !synchronize ? GlazeInstance() ?? "enabled" : "enabled");
             StartHelper();
             ResetObservation(keepRestored: running && recognized);
+            if (recognized && options.ZebarEnabled) await StartBar(explicitApply);
+            else StopBar();
+            Invalidate();
             Status = syncConfigured ? "仮想デスクトップ同期の初期化中…" :
                 !recognized ? "GlazeWM が別の設定で起動中です。専用設定で「適用・起動」を選択してください。" :
                 options.SyncDesktops ? "補助ツール有効。仮想デスクトップの互換性確認・試験操作の許可が必要です。" : "補助ツール有効";
@@ -414,7 +421,8 @@ sealed partial class GlazeIntegration : IDisposable
         return changed;
     }
 
-    async Task<GlazeSnapshot> Synchronize(GlazeClient client, GlazeSnapshot snapshot, DesktopSnapshot native)
+    async Task<(GlazeSnapshot Snapshot, Dictionary<nint, Guid>? Membership)> Synchronize(
+        GlazeClient client, GlazeSnapshot snapshot, DesktopSnapshot native, bool captured = false)
     {
         var actualMonitors = CurrentMonitors(snapshot);
         if (actualMonitors.Length == 0) throw new IOException("GlazeWM のモニター一覧が空です。");
@@ -451,11 +459,12 @@ sealed partial class GlazeIntegration : IDisposable
         }
         if (windowsChanged)
         {
-            if (!mouseMode && Options.AutoSaveLayouts && latest != null && synchronizedDesktop != Guid.Empty)
+            if (!captured && !mouseMode && Options.AutoSaveLayouts && latest != null && synchronizedDesktop != Guid.Empty)
                 layouts.Capture(latest.Displayed, mapping, await NativeIds(latest), automatic: true);
             if (synchronizedDesktop != Guid.Empty && synchronizedDesktop != native.Current) recentDesktop = synchronizedDesktop;
             nextCapture = DateTime.UtcNow.AddSeconds(2);
         }
+        var membershipSnapshot = snapshot;
         var ids = await NativeIds(snapshot);
         bool moved = false;
         foreach (var workspace in snapshot.Workspaces)
@@ -500,7 +509,7 @@ sealed partial class GlazeIntegration : IDisposable
             }
         }
         if (moved) snapshot = await client.Snapshot();
-        if (PopupVisible) { syncReady = false; return snapshot; }
+        if (PopupVisible) { syncReady = false; return (snapshot, null); }
         // A Windows switch can re-manage several windows in the default split.
         // Finish the destination's layout while GlazeWM still has it cloaked.
         if (activeConfigRunning && !mouseMode)
@@ -532,7 +541,7 @@ sealed partial class GlazeIntegration : IDisposable
                 Target(desktop, w.Monitor.MonitorDevice)?.Name == w.Name));
         Status = syncReady ? $"同期中: Windows デスクトップ {Array.IndexOf(native.Desktops, native.Current) + 1} / {native.Desktops.Length}" :
             "同期調整中: 各モニターのワークスペースを確認しています。";
-        return final;
+        return (final, ReferenceEquals(final, membershipSnapshot) ? ids : null);
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
@@ -570,13 +579,14 @@ sealed partial class GlazeIntegration : IDisposable
         }
     }
 
-    async Task UpdateLayouts(GlazeClient client, GlazeSnapshot snapshot, GlazeSnapshot? previous)
+    async Task UpdateLayouts(GlazeClient client, GlazeSnapshot snapshot, GlazeSnapshot? previous, Dictionary<nint, Guid>? membership)
     {
         if (mouseMode) { await MouseWindows(client, snapshot, true); return; }
         bool capture = Options.AutoSaveLayouts && DateTime.UtcNow >= nextCapture;
         var displayed = snapshot.Displayed.ToArray();
         bool restore = Options.RestoreLayouts && displayed.Any(w => w.Windows.Any(window => !restored.Contains(window.Id)));
-        var ids = mapping.Count > 0 && (restore || capture) ? await NativeIds(snapshot) : new Dictionary<nint, Guid>();
+        var ids = mapping.Count > 0 && (restore || capture)
+            ? membership ?? await NativeIds(snapshot) : new Dictionary<nint, Guid>();
         latest = await PrepareLayouts(client, snapshot, previous, displayed, ids);
         if (capture && DateTime.UtcNow >= nextCapture)
         {
@@ -663,6 +673,7 @@ sealed partial class GlazeIntegration : IDisposable
                 Disconnect(); timer.Interval = 350;
                 shortcutsReady = syncReady = false; activeConfigRunning = false; latest = null;
                 if (helperFollowsCursor) StopHelper();
+                StopBar();
                 Status = "GlazeWM は停止中です。"; nextConnect = DateTime.UtcNow.AddSeconds(2); return;
             }
             if (DateTime.UtcNow >= nextProcessCheck) nextProcessCheck = DateTime.UtcNow.AddSeconds(2);
@@ -679,6 +690,13 @@ sealed partial class GlazeIntegration : IDisposable
                 reloadPending = false;
             }
             var snapshot = await client.Snapshot();
+            if (activeConfigRunning && Options.ZebarEnabled && UpdateBarInset(snapshot))
+            {
+                reloadPending = true;
+                await client.Command("wm-reload-config");
+                reloadPending = false;
+                snapshot = await client.Snapshot();
+            }
             managedWindows = snapshot.Displayed.SelectMany(w => w.Windows).Where(w => w.State?.Type != "minimized")
                 .Select(w => (nint)w.Handle).ToHashSet();
             bool ready = activeConfigRunning && !await client.InBindingMode();
@@ -686,6 +704,7 @@ sealed partial class GlazeIntegration : IDisposable
             shortcutsReady = ready;
             if (waiting != 0) { dirty = true; return; }
             await UpdateTitleBars(client, snapshot);
+            Dictionary<nint, Guid>? membership = null;
             if (syncConfigured)
             {
                 if (!VirtualDesktopControl.WritesAllowed) { syncReady = false; Status = "仮想デスクトップの変更操作が利用できません。"; return; }
@@ -717,18 +736,19 @@ sealed partial class GlazeIntegration : IDisposable
                 {
                     syncReady = false; activeConfigRunning = false; syncConfigured = false;
                     if (helperFollowsCursor) StartHelper();
-                    mapping.Clear(); ResetObservation();
+                    StopBar(); mapping.Clear(); ResetObservation();
                     Status = "別の GlazeWM 設定が起動中です。専用設定から適用してください。"; return;
                 }
-                snapshot = await Synchronize(client, snapshot, await ReadDesktops());
+                (snapshot, membership) = await Synchronize(client, snapshot, await ReadDesktops());
             }
             else syncReady = false;
             var previous = latest;
             latest = snapshot;
             if (activeConfigRunning && !syncConfigured && !Options.SyncDesktops) Status = "補助ツール有効";
             if (waiting != 0) { dirty = true; return; }
-            try { await UpdateLayouts(client, snapshot, previous); }
+            try { await UpdateLayouts(client, snapshot, previous, membership); }
             catch (Exception e) { Status += " / 配置: " + e.Message; Trace.WriteLine(e.Message); }
+            PublishBar();
         }
         catch (Exception e)
         {
@@ -849,12 +869,17 @@ sealed partial class GlazeIntegration : IDisposable
             index = Array.IndexOf(choices, native.Current);
             target = choices[(index + (words[1].StartsWith("--next-", StringComparison.Ordinal) ? 1 : choices.Length - 1)) % choices.Length];
         }
+        await ChangeDesktop(client, snapshot, native, target, words[0] == "move");
+    }
+
+    async Task ChangeDesktop(GlazeClient client, GlazeSnapshot snapshot, DesktopSnapshot native, Guid target, bool move, GlazeWorkspace? barSource = null)
+    {
         if (!native.Desktops.Contains(target) || target == native.Current) return;
-        if (words[0] == "move")
+        if (move)
         {
-            var workspace = snapshot.Focused;
+            var workspace = barSource ?? snapshot.Focused;
             var window = workspace?.Windows.FirstOrDefault(w => w.HasFocus);
-            if (workspace == null || window == null || pinned.Contains(window.Id) || (nint)window.Handle != WorkspaceDesktop.Foreground) return;
+            if (workspace == null || window == null || pinned.Contains(window.Id) || (barSource == null && (nint)window.Handle != WorkspaceDesktop.Foreground)) return;
             var identity = WorkspaceDesktop.Identity((nint)window.Handle);
             var destination = Target(target, workspace.Monitor.MonitorDevice);
             if (identity == null || destination == null || !WorkspaceDesktop.InDesktop(identity, native.Current)) return;
@@ -868,7 +893,7 @@ sealed partial class GlazeIntegration : IDisposable
             await VirtualDesktopControl.SwitchAsync(target);
             native = await ReadDesktops(true);
         }
-        latest = await Synchronize(client, await client.Snapshot(), native);
+        (latest, _) = await Synchronize(client, await client.Snapshot(), native, captured: !move);
     }
 
     string Style(GlazeWorkspace workspace)
@@ -976,6 +1001,7 @@ sealed partial class GlazeIntegration : IDisposable
         }
         latest = snapshot;
         nextCapture = DateTime.UtcNow.AddSeconds(3);
+        PublishBar();
         LayoutChanged?.Invoke(GlazeTiling.Styles[direction]);
     }
 
@@ -986,6 +1012,7 @@ sealed partial class GlazeIntegration : IDisposable
         {
             shortcutsReady = syncReady = false;
             GlazeEditor.CloseHelp();
+            StopBar();
             if (mouseMode && GlazeRunning())
             {
                 var active = await Client();
@@ -1036,7 +1063,7 @@ sealed partial class GlazeIntegration : IDisposable
 
     public void Dispose()
     {
-        disposed = true; wake.Dispose(); Disconnect(); layouts.Flush(); shortcutsReady = syncReady = false; timer.Dispose(); StopHelper();
+        disposed = true; StopBar(); wake.Dispose(); Disconnect(); layouts.Flush(); shortcutsReady = syncReady = false; timer.Dispose(); StopHelper();
         GlazeEditor.CloseHelp();
         GlazeSettings.Current?.Dispose();
     }

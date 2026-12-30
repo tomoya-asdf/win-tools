@@ -23,6 +23,7 @@ static class GlazeSettings
         NativeUi.ResponsiveFields(panel);
         var options = integration.Options;
         var status = NativeUi.Description(integration.Status);
+        var barStatus = NativeUi.Description("");
         var compatibility = NativeUi.Description("");
         var scopes = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 600 };
         panel.Controls.Add(status);
@@ -93,6 +94,18 @@ static class GlazeSettings
         var inner = Number("ウィンドウ間隔 (px)", options.InnerGap);
         var outer = Number("画面端の余白 (px)", options.OuterGap);
 
+        Heading("Zebar 連携");
+        var zebar = Check("Powerarrow Dark バーをすべてのモニターの上端に表示する", options.ZebarEnabled);
+        var taskbarRow = NativeUi.ActionRow(panel);
+        taskbarRow.Controls.Add(new Label { Text = "連携中の Windows タスクバー", AutoSize = true, Anchor = AnchorStyles.Left });
+        var taskbar = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240 };
+        taskbar.Items.AddRange(["自動で非表示", "常に表示", "Windows の設定を維持"]);
+        taskbar.SelectedIndex = options.ZebarTaskbar switch { "AutoHide" => 0, "Show" => 1, _ => 2 };
+        taskbarRow.Controls.Add(taskbar);
+        taskbar.Enabled = zebar.Checked;
+        zebar.CheckedChanged += (_, _) => taskbar.Enabled = zebar.Checked;
+        panel.Controls.Add(barStatus);
+        panel.Controls.Add(NativeUi.Description("Zebar 3.3.1 以降が必要です。初回は既存の Zebar をトレイから終了して「適用・起動」を押してください。バーの終了時は元のタスクバー設定に戻します。"));
         Heading("モニター・ワークスペース別の配置");
         var autoSave = Check("配置を自動保存する", options.AutoSaveLayouts);
         var autoRestore = Check("ウィンドウの再認識時に保存済み配置を復元する", options.RestoreLayouts);
@@ -113,7 +126,8 @@ static class GlazeSettings
         Button(actions, "適用・起動", async () =>
         {
             var next = new GlazeProfile.Options(sync.Checked, autoSave.Checked, autoRestore.Checked, titles.Checked,
-                follows.Checked, border.Checked, (int)inner.Value, (int)outer.Value, priority.Checked);
+                follows.Checked, border.Checked, (int)inner.Value, (int)outer.Value, priority.Checked,
+                zebar.Checked, taskbar.SelectedIndex switch { 0 => "AutoHide", 1 => "Show", _ => "Keep" });
             await integration.Apply(next);
         });
         Button(actions, "連携を停止", integration.Stop);
@@ -124,6 +138,7 @@ static class GlazeSettings
         void Refresh()
         {
             if (dialog.IsDisposed) return;
+            barStatus.Text = "Zebar / " + integration.BarStatus;
             status.Text = integration.Status + $" / 保存済み配置 {integration.SavedLayoutCount} 件";
             compatibility.Text = VirtualDesktopControl.WritesAllowed ? "Windows デスクトップ変更操作: 利用可能" : "Windows デスクトップ変更操作: 未確認または未許可";
             var next = integration.Scopes();

@@ -79,11 +79,17 @@ impl Window {
 
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+mod zebar;
 
 #[cfg(windows)]
 fn main() {
     if std::env::args().any(|arg| arg == "--version") {
         println!("wintools-glazewm {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--zebar") {
+        if let Err(e) = zebar::run() { eprintln!("{e}"); }
         return;
     }
     windows::run();
