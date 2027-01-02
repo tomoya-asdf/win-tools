@@ -4,15 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="./bar.css">
+<script defer src="./tray.js"></script>
 <script defer src="./bar.js"></script>
 </head>
 <body data-endpoint="__ENDPOINT__">
-<button id="apps" title="アプリランチャー（左・右クリック）" aria-label="アプリランチャー">
+<button id="apps" title="アプリランチャーを開く・閉じる（左・右クリック）" aria-label="アプリランチャー">
   <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><path d="M0 0h7.4v7.4H0zM8.6 0H16v7.4H8.6zM0 8.6h7.4V16H0zM8.6 8.6H16V16H8.6z"/></svg>
 </button>
 <nav id="tags" aria-label="ワークスペース"></nav>
 <main id="tasks" aria-label="ウィンドウ"></main>
 <aside>
+  <button id="windows" title="このワークスペースのウィンドウ一覧" aria-label="ウィンドウ一覧" class="glyph">&#xE7C4;</button>
+  <button id="trayMenu" title="通知領域のアイコン一覧" aria-label="通知領域" class="glyph">&#xE70D;</button>
   <div id="tray" class="extra"></div>
   <span id="keyboard" class="extra"></span>
   <button id="media" class="extra" hidden title="再生 / 一時停止">♫</button>

@@ -2,20 +2,12 @@
 
 // Zebar 3.3.1 hosts each monitor in a Tauri window. Use its local providers
 // directly so startup and launch actions never depend on a CDN or a shell.
-const api = window.__TAURI_INTERNALS__;
-const byId = id => document.getElementById(id);
 const socket = new WebSocket(document.body.dataset.endpoint);
 let monitor, screens = [], current, audio, lastWheel = 0;
-const invoke = (name, args = {}) => api.invoke(name, args);
 const send = (action, value) => {
   if (socket.readyState === WebSocket.OPEN)
     socket.send(JSON.stringify({ action, value, workspace: current?.workspace }));
 };
-function buttons(element, left, right, middle) {
-  element.onclick = left;
-  if (right) element.oncontextmenu = e => { e.preventDefault(); right(e); };
-  if (middle) element.onauxclick = e => { if (e.button === 1) middle(e); };
-}
 function wheel(element, callback) {
   element.onwheel = e => {
     e.preventDefault();
@@ -44,14 +36,6 @@ for (const id of ['cpu', 'memory', 'display', 'network', 'clock'])
   byId(id).onclick = () => send(({cpu:'performance', memory:'performance', clock:'calendar'})[id] || id);
 document.oncontextmenu = e => e.preventDefault();
 
-// Preserve nodes, pointer targets and scroll position across focus changes.
-function sync(parent, rows, update) {
-  rows.forEach((row, i) => {
-    const child = parent.children[i] || parent.appendChild(document.createElement('button'));
-    update(child, row);
-  });
-  while (parent.children.length > rows.length) parent.lastChild.remove();
-}
 function render() {
   const view = screens.find(s => s.monitor === monitor) || (screens.length === 1 ? screens[0] : null);
   if (!view) return;
@@ -67,8 +51,8 @@ function render() {
   sync(byId('tags'), view.tags, (button, tag) => {
     const caption = button.firstChild || button.appendChild(document.createElement('span'));
     if (caption.textContent !== tag.label) caption.textContent = tag.label;
-    button.title = tag.label + '  /  Shift+クリックで選択窓を移動';
-    button.className = [tag.active ? 'active' : '', tag.occupied ? 'occupied' : ''].join(' ');
+    button.title = tag.label + (tag.linked ? '（Win Tools 連携中）' : '') + '  /  Shift+クリックで選択窓を移動';
+    button.className = [tag.active ? 'active' : '', tag.occupied ? 'occupied' : '', tag.linked ? 'linked' : ''].join(' ');
     buttons(button, e => send(e.shiftKey ? 'move' : 'tag', tag.name), () => send('tag', tag.name));
     if (tag.active && byId("tags").scrollWidth > byId("tags").clientWidth) button.scrollIntoView({block:'nearest',inline:'nearest'});
   });
@@ -87,7 +71,10 @@ socket.onopen = () => { socket.send('ready'); locate(); };
 socket.onmessage = e => { screens = JSON.parse(e.data); render(); };
 socket.onclose = async () => {
   // Release shared providers when the resident closes all of its widgets.
-  await Promise.allSettled(providers.map(type => invoke('unlisten_provider',{configHash:key(type)})));
+  await Promise.race([
+    Promise.allSettled(providers.map(type => invoke('unlisten_provider',{configHash:key(type)}))),
+    new Promise(resolve => setTimeout(resolve, 350))
+  ]);
   invoke('plugin:window|close').catch(() => window.close());
 };
 window.addEventListener('resize', locate);
@@ -101,31 +88,26 @@ function clock() {
 clock();
 
 const providers = ['cpu','memory','network','battery','audio','keyboard','media','systray'];
-const key = type => 'wintools-powerarrow-v1-' + type;
-function call(type, name, args = {}) {
-  return invoke('call_provider_function', {configHash:key(type), function:{type,function:{name,args}}});
-}
 buttons(byId('media'), () => call('media','toggle_play_pause'), () => call('media','next'), () => call('media','previous'));
 buttons(byId('audio'), () => audio && call('audio','set_mute',{mute:!audio.isMuted}), () => send('sound'));
 wheel(byId('audio'), d => audio && call('audio','set_volume',{volume:Math.min(100,Math.max(0,audio.volume+d*2))}));
-const icons = new Map();
-function updateTray(rows) {
-  const used = new Set();
-  sync(byId('tray'), rows, (button, icon) => {
-    const id = icon.iconHash || icon.id;
-    used.add(id);
-    if (!icons.has(id)) icons.set(id, URL.createObjectURL(new Blob([new Uint8Array(icon.iconBytes)], {type:'image/png'})));
-    const img = button.firstChild || button.appendChild(document.createElement('img'));
-    if (img.src !== icons.get(id)) img.src = icons.get(id);
-    button.title = icon.tooltip;
-    const click = name => call('systray','icon_' + name,{iconId:icon.id});
-    buttons(button, () => click('left_click'), () => click('right_click'), () => click('middle_click'));
-    button.ondblclick = () => click('left_double_click');
-    button.onmouseenter = () => click('hover_enter');
-    button.onmouseleave = () => click('hover_leave');
-  });
-  for (const [hash,url] of icons) if (!used.has(hash)) { URL.revokeObjectURL(url); icons.delete(hash); }
-}
+byId('windows').onclick = () => send('windows');
+byId('trayMenu').onclick = async () => {
+  if (document.body.classList.contains('expanded')) { document.body.classList.remove('expanded'); return; }
+  try {
+    const state = window.__ZEBAR_STATE || JSON.parse(sessionStorage.getItem('ZEBAR_STATE'));
+    const width = Math.min(238, innerWidth);
+    const x = Math.max(0, Math.min(innerWidth - width, Math.round(byId('trayMenu').getBoundingClientRect().left - width / 2)));
+    const height = 20 + Math.max(1, Math.min(6, Math.ceil(byId('tray').children.length / 6))) * 36;
+    await invoke('start_widget', {packId:state.packId,widgetName:'tray',isPreview:state.isPreview,
+      placement:{anchor:'top_left',offsetX:x+'px',offsetY:'26px',width:width+'px',height:height+'px',
+        monitorSelection:monitor ? {type:'name',match:monitor} : {type:'primary'}}});
+  } catch (error) {
+    // Older instances may still have the previous pack manifest cached.
+    console.warn(error);
+    document.body.classList.add('expanded');
+  }
+};
 wheel(byId('tray'), d => { byId('tray').scrollLeft -= 60*d; });
 function speed(v) {
   return v.bytes >= 1048576 ? (v.bytes/1048576).toFixed(1)+'M' : Math.round(v.bytes/1024)+'K';

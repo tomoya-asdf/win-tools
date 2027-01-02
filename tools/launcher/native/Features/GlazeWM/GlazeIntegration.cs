@@ -69,7 +69,8 @@ sealed partial class GlazeIntegration : IDisposable
         Invalidate();
     }
     readonly SemaphoreSlim gate = new(1);
-    readonly GlazeLayouts layouts = new();
+    GlazeLayouts? savedLayouts;
+    GlazeLayouts layouts => savedLayouts ??= new();
     Process? helper;
     bool helperFollowsCursor;
     readonly Launcher owner;
@@ -130,6 +131,17 @@ sealed partial class GlazeIntegration : IDisposable
 
     internal async void Restore()
     {
+        if (File.Exists(Path.Combine(Program.UserDir, "GlazeWM.taskbar")))
+        {
+            try
+            {
+                using var recovery = Process.Start(new ProcessStartInfo(HelperPath, "--restore-taskbar")
+                    { UseShellExecute = false, CreateNoWindow = true });
+                if (recovery != null) await recovery.WaitForExitAsync();
+            }
+            catch (Exception e) { Trace.WriteLine(e.Message); }
+        }
+        if (disposed) return;
         if (Enabled)
         {
             try { await Apply(Options, explicitApply: false); }
@@ -201,7 +213,8 @@ sealed partial class GlazeIntegration : IDisposable
     {
         string source = ReadProfile();
         var editor = GlazeShortcuts.Prepare(source, owner.Shortcuts);
-        string yaml = GlazeProfile.Render(useHelper ? editor.Save() : source, options, workspaces, useHelper, barInset);
+        string yaml = useHelper ? editor.RenderActive(options, workspaces, barInset) :
+            GlazeProfile.Render(source, options, workspaces, false, barInset);
         independentTags = editor.WorkspaceNames;
         if (!File.Exists(ActiveConfig) || File.ReadAllText(ActiveConfig) != yaml)
             AtomicFile.Write(ActiveConfig, yaml);
@@ -299,7 +312,7 @@ sealed partial class GlazeIntegration : IDisposable
             NativeSettings.Atomic(EnabledPath, recognized && !synchronize ? GlazeInstance() ?? "enabled" : "enabled");
             StartHelper();
             ResetObservation(keepRestored: running && recognized);
-            if (recognized && options.ZebarEnabled) await StartBar(explicitApply);
+            if (recognized && options.ZebarEnabled && !endingSession) await StartBar(explicitApply);
             else StopBar();
             Invalidate();
             Status = syncConfigured ? "仮想デスクトップ同期の初期化中…" :
@@ -653,7 +666,7 @@ sealed partial class GlazeIntegration : IDisposable
 
     async Task Tick()
     {
-        if (disposed || waiting != 0 || PopupVisible || !Enabled || DateTime.UtcNow < nextConnect || !gate.Wait(0)) return;
+        if (disposed || endingSession || waiting != 0 || PopupVisible || !Enabled || DateTime.UtcNow < nextConnect || !gate.Wait(0)) return;
         try
         {
             dirty = false;
@@ -780,7 +793,7 @@ sealed partial class GlazeIntegration : IDisposable
         if (!shortcuts.TryGetValue(chord, out var commands)) return false;
         if (commands is [var action] && action.StartsWith("wt-", StringComparison.Ordinal))
         {
-            if (action is "wt-windows" or "wt-palette" or "wt-mouse" or "wt-create" or "wt-rename" or "wt-delete"
+            if (action is "wt-windows" or "wt-run" or "wt-palette" or "wt-mouse" or "wt-create" or "wt-rename" or "wt-delete"
                 or "wt-focus-next" or "wt-focus-prev") return true;
             return managedWindows.Contains(WorkspaceDesktop.Foreground);
         }
@@ -1063,7 +1076,7 @@ sealed partial class GlazeIntegration : IDisposable
 
     public void Dispose()
     {
-        disposed = true; StopBar(); wake.Dispose(); Disconnect(); layouts.Flush(); shortcutsReady = syncReady = false; timer.Dispose(); StopHelper();
+        disposed = true; StopBar(waitForRestore: true); wake.Dispose(); Disconnect(); savedLayouts?.Flush(); shortcutsReady = syncReady = false; timer.Dispose(); StopHelper();
         GlazeEditor.CloseHelp();
         GlazeSettings.Current?.Dispose();
     }

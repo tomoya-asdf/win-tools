@@ -175,6 +175,7 @@ sealed partial class GlazeIntegration
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     async Task RunAction(GlazeClient client, string action)
     {
+        if (action == "run") { OpenRun?.Invoke(); return; }
         if (action == "palette") { owner.ShowCommandPalette?.Invoke(); return; }
         if (action == "windows")
         {

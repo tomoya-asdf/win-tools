@@ -25,6 +25,7 @@ abstract class LauncherWindow : Form
     int generation;
     bool presented;
     protected virtual bool Busy => false;
+    protected virtual bool KeepOpenFor(nint foreground) => false;
     internal Palette Settings { get; private set; }
     protected string StartLocation => Settings.Choice("StartLocation", "Cursor", "Center", "Cursor", "Last");
 
@@ -53,7 +54,7 @@ abstract class LauncherWindow : Form
             var foreground = GetForegroundWindow();
             if (foreground == 0 || GetAncestor(foreground, 3) == Handle) return;
             GetWindowThreadProcessId(foreground, out uint process);
-            if (process != 0 && process != Environment.ProcessId) Hide();
+            if (process != 0 && process != Environment.ProcessId && !KeepOpenFor(foreground)) Hide();
         };
         if (owner != null)
         {
@@ -84,6 +85,7 @@ abstract class LauncherWindow : Form
         // A move between monitors can synchronously change the DPI and suggested bounds.
         for (int pass = 0; pass < 2; pass++)
         {
+            int dpi = form.DeviceDpi;
             if (logicalSize is Size size)
             {
                 var scaled = form.LogicalToDeviceUnits(size);
@@ -94,6 +96,7 @@ abstract class LauncherWindow : Form
                 ? new(Math.Clamp(p.X, area.Left, Math.Max(area.Left, area.Right - form.Width)),
                       Math.Clamp(p.Y, area.Top, Math.Max(area.Top, area.Bottom - form.Height)))
                 : new(area.Left + (area.Width - form.Width) / 2, area.Top + (area.Height - form.Height) / 2);
+            if (dpi == form.DeviceDpi) break;
         }
     }
 
@@ -129,9 +132,10 @@ abstract class LauncherWindow : Form
         if (!Ready()) return;
         // Allow the invoking chord and temporary system menus to finish before auto-hide.
         protectedUntil = Environment.TickCount64 + 500;
+        var placed = (Bounds, DeviceDpi);
         if (!Visible) Show();
         presented = true;
-        if (place) Place(this, area, anchor, logicalSize);
+        if (place && placed != (Bounds, DeviceDpi)) Place(this, area, anchor, logicalSize);
         var active = OwnedForms.LastOrDefault(f => f.Visible) ?? this;
         active.Activate();
         if (!SetForegroundWindow(active.Handle) && GetForegroundWindow() != active.Handle)

@@ -34,6 +34,7 @@ static class GlazeShortcuts
         ["wt-rename"] = ("ワークスペースの名前を変更", ["alt+shift+r"]),
         ["wt-delete"] = ("ワークスペースを削除", ["alt+shift+d"]),
         ["wt-mouse"] = ("タイル／マウスモード切替", ["ctrl+alt+shift+enter"]),
+        ["wt-run"] = ("コマンド実行", ["alt+r"]),
         ["wt-palette"] = ("コマンドパレット", ["ctrl+alt+p"]),
     };
 

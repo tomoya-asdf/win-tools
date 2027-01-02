@@ -50,18 +50,31 @@ static class WorkspaceDesktop
     }
     internal static void MoveOwnWindow(nint window, Guid desktop) => WithManager(m =>
     { Marshal.ThrowExceptionForHR(m.MoveWindowToDesktop(window, in desktop)); return true; });
-    internal static Guid Current()
+    internal static Guid Current() => WithManager(manager =>
     {
-        var foreground = GetForegroundWindow();
-        if (foreground != 0)
+        // A pinned foreground window (including the bar) cannot identify a
+        // single desktop. Stop at the first usable root, without collecting
+        // titles, process start times or creating a COM manager per candidate.
+        Guid current = Guid.Empty;
+        bool Find(nint handle)
         {
-            try { if (IsCurrent(foreground)) return Id(foreground); }
-            catch (Exception e) when (e is COMException or InvalidOperationException) { }
+            if (manager.IsWindowOnCurrentVirtualDesktop(handle, out bool active) != 0 || !active ||
+                manager.GetWindowDesktopId(handle, out var id) < 0 || id == Guid.Empty || IsPinned(id)) return false;
+            current = id;
+            return true;
         }
-        foreach (var candidate in Windows())
-            if (IsCurrent(candidate.Handle) && TryId(candidate.Handle, out var currentId)) return currentId;
-        throw new InvalidOperationException("現在のデスクトップ ID を確認できません。時間をおいて開き直してください。");
-    }
+        var foreground = GetForegroundWindow();
+        if (foreground != 0 && Find(foreground)) return current;
+        EnumWindows((handle, _) =>
+        {
+            if (handle == foreground || !IsWindowVisible(handle) || GetWindow(handle, 4) != 0 ||
+                (GetWindowLongW(handle, -20) & 0x80) != 0) return true;
+            try { return !Find(handle); }
+            catch (COMException) { return true; }
+        }, 0);
+        return current != Guid.Empty ? current :
+            throw new InvalidOperationException("現在のデスクトップ ID を確認できません。時間をおいて開き直してください。");
+    });
 
     internal sealed record Window(nint Handle, uint Pid, long Started, string Title)
     {

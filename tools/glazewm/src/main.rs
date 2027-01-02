@@ -88,6 +88,10 @@ fn main() {
         println!("wintools-glazewm {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("--restore-taskbar") {
+        if let Err(e) = zebar::recover() { eprintln!("{e}"); }
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--zebar") {
         if let Err(e) = zebar::run() { eprintln!("{e}"); }
         return;

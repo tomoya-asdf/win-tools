@@ -203,7 +203,18 @@ static class NativeSmoke
         } while (received == "[]");
         await client.CloseOutputAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "", token);
         await closed.Task.WaitAsync(token);
-        return !session.Active && session.Running && received == state;
+        if (session.Active || !session.Running || received != state) return false;
+        // Re-opening a widget after resume reuses the live bridge and its last snapshot.
+        using var resumed = new System.Net.WebSockets.ClientWebSocket();
+        resumed.Options.Proxy = null;
+        resumed.Options.SetRequestHeader("Origin", "http://127.0.0.1:6124");
+        await resumed.ConnectAsync(endpoint, token);
+        await resumed.SendAsync("ready"u8.ToArray().AsMemory(), System.Net.WebSockets.WebSocketMessageType.Text, true, token);
+        var replay = await resumed.ReceiveAsync(buffer.AsMemory(), token);
+        if (System.Text.Encoding.UTF8.GetString(buffer, 0, replay.Count) != state) return false;
+        await resumed.CloseOutputAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "", token);
+        session.Close(waitForRestore: true);
+        return !session.Active && !session.Running;
     }
 
     static bool GlazeActionsSmoke()
@@ -213,7 +224,8 @@ static class NativeSmoke
         var bindings = profile.Bindings;
         var keys = bindings.Where(r => r.Mode == "").SelectMany(r => r.Keys).Select(GlazeShortcuts.TryParse).Where(k => k != Keys.None).ToArray();
         var actions = GlazeShortcuts.Map(bindings, false, false);
-        if (keys.Distinct().Count() != keys.Length || actions.Count != 30 ||
+        if (keys.Distinct().Count() != keys.Length || actions.Count != 31 ||
+            actions[Keys.Alt | Keys.R].Single() != "wt-run" ||
             actions[Keys.Alt | Keys.O].Single() != "wt-monitor-next" ||
             actions[GlazeShortcuts.SharedPalette].Single() != "wt-layout-prev" ||
             actions[Keys.Alt | Keys.Control | Keys.Enter].Single() != "wt-swap-master") return Fail();
@@ -322,7 +334,8 @@ static class NativeSmoke
         var restoreMonitor = new GlazeContainer { Width = 1920, Height = 1080 };
         var resized = new GlazeContainer { State = new("tiling"), Width = 960, Height = 1080 };
         var same = new GlazeContainer { State = new("tiling"), Width = 800, Height = 600 };
-        if (GlazeLayouts.RestoreCommands(savedLayout, restoreMonitor, savedWindow, resized, true).Any() ||
+        if (GlazeLayouts.RestoreCommands(savedLayout, restoreMonitor, savedWindow with { Width = 1920 }, resized, false, automatic: true).Any() ||
+            GlazeLayouts.RestoreCommands(savedLayout, restoreMonitor, savedWindow, resized, true).Any() ||
             GlazeLayouts.RestoreCommands(savedLayout, restoreMonitor, savedWindow, same, false).Any() ||
             GlazeLayouts.RestoreCommands(savedLayout, restoreMonitor, savedWindow, resized, false).Single() != "size --width 800px --height 600px" ||
             GlazeLayouts.RestoreCommands(savedLayout, restoreMonitor, savedWindow, new() { State = new("floating") }, true).Single() != "set-tiling") return Fail();
@@ -351,6 +364,24 @@ static class NativeSmoke
             _ = appLauncher.Handle;
             appLauncher.Warm();
             _ = palette.Handle;
+            Console.Error.WriteLine("Testing launcher menus and calendar.");
+            var columns = appLauncher.Controls.OfType<ListBox>().ToArray();
+            var categories = columns.Single(list => list.Items.Count > 0);
+            var apps = columns.Single(list => list != categories);
+            appLauncher.Opacity = 0;
+            appLauncher.Show();
+            if (apps.Visible || categories.Items.Count != catalog.Local.Select(e => e.Category).Distinct(StringComparer.CurrentCultureIgnoreCase).Count()) return Fail();
+            appLauncher.OpenCategory();
+            if (!apps.Visible || apps.Items.Count == 0 || apps.Width < 1 ||
+                apps.Items.Cast<LaunchEntry>().Any(entry => entry.Category != (string?)categories.SelectedItem)) return Fail();
+            appLauncher.Collapse();
+            if (apps.Visible) return Fail();
+            appLauncher.Hide();
+            using (var integration = new GlazeIntegration(owner))
+            {
+                for (int i = 0; i < 2; i++) { integration.Calendar(); integration.Calendar(); }
+                if (Application.OpenForms.Cast<Form>().Any(f => f.Controls.OfType<MonthCalendar>().Any())) return Fail();
+            }
             if (!SearchPanel.Smoke(owner)) return Fail();
             owner.PaletteChanged += next => { appLauncher.ApplyPalette(next); palette.ApplyPalette(next); };
             owner.ReloadPalette();
@@ -549,6 +580,8 @@ static class NativeSmoke
             var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(pack, "zpack.json")))!;
             var bar = manifest["widgets"]![0]!;
             var preset = bar["presets"]![0]!;
+            if ((string?)manifest["widgets"]![1]!["name"] != "tray" ||
+                !File.Exists(Path.Combine(pack, "tray.js")) || !File.Exists(Path.Combine(pack, "tray.html"))) return Fail();
             if ((string?)manifest["name"] != ZebarSession.Pack || (string?)bar["name"] != "bar" ||
                 (string?)preset["height"] != $"{ZebarSession.Height}px" || (bool?)preset["dockToEdge"]!["enabled"] != true ||
                 (string?)preset["monitorSelection"]!["type"] != "all" ||

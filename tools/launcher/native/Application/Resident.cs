@@ -66,6 +66,9 @@ static class Resident
         bool restartRequested = false;
         using (SettingsFiles.Lock(Program.UserDir, LauncherSchema.Groups)) { } // Recover first, before reading settings.
         using var form = new Launcher();
+        void Reveal() => form.Reveal();
+        // Paint the main window before building the resident menus, hooks and popups.
+        if (!background) { Reveal(); form.Update(); }
         using var context = new ApplicationContext();
         using var menu = new ContextMenuStrip();
         using var clipboard = new ClipboardHistory(form, form.ClipboardPage);
@@ -77,14 +80,19 @@ static class Resident
         _ = form.Handle;
         using var dispatcher = new Control();
         _ = dispatcher.Handle; // Keep pipe dispatch independent of the launcher window.
-        void Reveal() => form.Reveal();
         using var launchEntries = new LaunchEntries(form);
         using var commandPalette = new CommandPalette(form, launchEntries);
         using var appLauncher = new AppLauncher(form, launchEntries);
-        _ = commandPalette.Handle; _ = appLauncher.Handle;
-        // Build the popup icon list after the first paint. An early Alt+W warms it on demand.
+        // Create popup handles and prepare the shared catalog after first paint.
         using var warm = new System.Windows.Forms.Timer { Interval = 200 };
-        warm.Tick += (_, _) => { warm.Stop(); appLauncher.Warm(); commandPalette.PrepareEntries(); };
+        warm.Tick += (_, _) =>
+        {
+            warm.Stop();
+            _ = commandPalette.Handle;
+            _ = appLauncher.Handle;
+            appLauncher.Warm();
+            commandPalette.PrepareEntries();
+        };
         bool followVirtualDesktop = form.Settings.Bool("FollowVirtualDesktop", true);
         Guid? wallpaperDesktop = null;
         using var desktopFollowTimer = new System.Windows.Forms.Timer { Interval = 500 };
@@ -124,10 +132,11 @@ static class Resident
             glaze.DesktopChanged();
             DesktopBroker.RefreshSubscribers();
         }, available => desktopFollowTimer.Interval = available ? 2500 : 500);
-        void ShowPalette()
+        void ShowPalette() => OpenPalette(false);
+        void OpenPalette(bool run)
         {
             if(!form.CanOpenPalette)return;
-            try { appLauncher.Hide(); commandPalette.Reveal(); }
+            try { appLauncher.Hide(); commandPalette.Reveal(run); }
             catch(Exception e){tray.ShowBalloonTip(5000,"Win Tools",e.Message,ToolTipIcon.Warning);}
         }
         void ShowApps()
@@ -137,7 +146,12 @@ static class Resident
             catch (Exception e) { appLauncher.Hide(); tray.ShowBalloonTip(5000, "Win Tools", e.Message, ToolTipIcon.Warning); }
         }
         form.ShowCommandPalette=ShowPalette;
-        glaze.OpenApps = ShowApps;
+        glaze.OpenRun = () => OpenPalette(true);
+        glaze.OpenApps = () =>
+        {
+            if (appLauncher.Visible) appLauncher.Hide();
+            else ShowApps();
+        };
         async void RunTarget(string id)
         {
             if (!form.CanOpenPalette) return;
@@ -251,19 +265,18 @@ static class Resident
         form.FormClosed += (_, _) => context.ExitThread();
         tray.Visible = true;
         updateTimer.Start();
-        sync.Start();
         expiryTimer.Start();
-        ExpireCopies();
         var server = Task.Run(() => Listen(dispatcher, Reveal, stop.Token));
         try
         {
-            if (!background) Reveal();
             launchEntries.Start();
             warm.Start();
             dispatcher.BeginInvoke(() =>
             {
                 if (stop.IsCancellationRequested) return;
                 glaze.Restore();
+                sync.Start();
+                ExpireCopies();
                 form.RestoreExplorerSession();
                 if (File.Exists(Path.Combine(Program.UserDir,"WorkspaceMemoWindows.json")))
                     try { WorkspaceApplication.Launch("restore"); } catch(Exception e) { Trace.WriteLine(e.Message); }

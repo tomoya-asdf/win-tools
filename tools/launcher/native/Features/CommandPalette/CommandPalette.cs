@@ -13,8 +13,8 @@ sealed class CommandPalette : LauncherWindow
     readonly TextBox input=new(){Dock=DockStyle.Fill,PlaceholderText="ツール名・アプリ名・コマンド（例：notepad, wt: search 報告書）"};
     readonly ListBox matches=new(){Dock=DockStyle.Fill,IntegralHeight=false,DrawMode=DrawMode.OwnerDrawFixed};
     readonly Label hint=NativeUi.Description("↑↓ 選択 / Enter 実行 / Esc 閉じる / cmd: 直接 / terminal: コンソール保持 / wt: 共通コマンド");
-    List<Entry> entries=[];
-    bool executing, resetFilter, stale = true;
+    Entry[] entries=[];
+    bool executing, resetFilter, queued, stale = true;
     internal CommandPalette(Launcher owner, LaunchEntries catalog) : base(owner)
     {
         this.owner=owner;this.catalog=catalog;Text="Win Tools | コマンドパレット";AutoScaleMode=AutoScaleMode.Dpi;
@@ -30,7 +30,7 @@ sealed class CommandPalette : LauncherWindow
         layout.RowStyles.Add(new(SizeType.AutoSize));layout.RowStyles.Add(new(SizeType.Percent,100));layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.Controls.Add(input,0,0);layout.Controls.Add(matches,0,1);layout.Controls.Add(hint,0,2);Controls.Add(layout);
         input.TextChanged+=(_,_)=>{if(Visible)Filter();};matches.DoubleClick+=(_,_)=>_=Execute();
-        VisibleChanged += (_, _) => { if (!Visible && input.TextLength != 0) { input.Clear(); resetFilter = true; } };
+        VisibleChanged += (_, _) => { if (!Visible && input.TextLength != 0) { input.Clear(); resetFilter = true; QueuePrepare(); } };
         owner.StylePopup(this);
         void Metrics() => matches.ItemHeight=Math.Max(matches.Font.Height+6,24*matches.DeviceDpi/96);
         matches.FontChanged+=(_,_)=>Metrics();
@@ -58,13 +58,19 @@ sealed class CommandPalette : LauncherWindow
     void Reload()
     {
         stale = true;
-        if (Visible) PrepareEntries();
+        if (Visible) PrepareEntries(); else QueuePrepare();
+    }
+    void QueuePrepare()
+    {
+        if (queued || !IsHandleCreated || IsDisposed) return;
+        queued = true;
+        BeginInvoke(() => { queued = false; if (!Visible && !IsDisposed) PrepareEntries(); });
     }
     internal void PrepareEntries()
     {
         if (!stale && !resetFilter) return;
         string? selected = resetFilter ? null : (matches.SelectedItem as Entry)?.Launch?.Id;
-        if (stale) entries = catalog.All.Select(t => new Entry(t.ToString(), t.Search, t.Run, t)).ToList();
+        if (stale) entries = catalog.All.Select(t => new Entry(t.ToString(), t.Search, t.Run, t)).ToArray();
         stale = resetFilter = false;
         Filter();
         if(selected!=null)
@@ -75,11 +81,17 @@ sealed class CommandPalette : LauncherWindow
     }
     internal void Dismiss() => Hide();
     internal void PlaceCentered(Rectangle area) => Place(this, area, null, DefaultPaletteSize);
-    internal void Reveal()
+    internal void Reveal(bool run = false)
     {
         if (executing || IsDisposed || !owner.CanOpenPalette) return;
-        if (Visible && ActiveForm == this) { Dismiss(); return; }
-        PrepareEntries();
+        if (!run && Visible && ActiveForm == this) { Dismiss(); return; }
+        if (run)
+        {
+            input.Text = "cmd: ";
+            input.SelectionStart = input.TextLength;
+            if (!Visible) Filter();
+        }
+        else PrepareEntries();
         Present(input, DefaultPaletteSize, center: true);
     }
     void Filter()
@@ -94,7 +106,8 @@ sealed class CommandPalette : LauncherWindow
         try
         {
             matches.Items.Clear();
-            if(!explicitCommand)matches.Items.AddRange(entries.Where(x=>words.All(w=>x.Search.Contains(w,StringComparison.OrdinalIgnoreCase)||x.Name.Contains(w,StringComparison.OrdinalIgnoreCase))).ToArray());
+            if(words.Length==0)matches.Items.AddRange(entries);
+            else if(!explicitCommand)matches.Items.AddRange(entries.Where(x=>words.All(w=>x.Search.Contains(w,StringComparison.OrdinalIgnoreCase)||x.Name.Contains(w,StringComparison.OrdinalIgnoreCase))).ToArray());
             if(text.Length>0)
             {
                 string body=terminal?text[9..].Trim():explicitCommand?WorkspaceTargets.CommandBody(text):text;

@@ -10,7 +10,55 @@ sealed partial class GlazeIntegration
     DateTime barChanged;
     string[] independentTags = [];
     string barError = "";
-    internal Action? OpenApps;
+    internal Action? OpenApps, OpenRun;
+    bool endingSession;
+    int recoveryGeneration;
+
+    internal void EndSession()
+    {
+        endingSession = true;
+        StopBar(waitForRestore: true, preserveInset: true);
+    }
+
+    // Windows may send both automatic and interactive resume notifications.
+    // Wait for monitor enumeration to settle before re-opening our own preset.
+    internal async void ResumeSession()
+    {
+        endingSession = false;
+        if (disposed || !Options.ZebarEnabled || !activeConfigRunning) return;
+        int ticket = ++recoveryGeneration;
+        bool Pending() => ticket == recoveryGeneration && !disposed && !endingSession &&
+            activeConfigRunning && Options.ZebarEnabled;
+        bool first = true;
+        foreach (int delay in new[] { 1500, 3000, 6000, 10000 })
+        {
+            await Task.Delay(delay);
+            if (!Pending()) return;
+            await gate.WaitAsync();
+            try
+            {
+                if (!Pending()) return;
+                if (!first && bar is { Running: true } && bar.ConnectedScreens >= Screen.AllScreens.Length)
+                    return;
+
+                first = false;
+                // Zebar treats a preset as open even when just one monitor survives.
+                // Close stale peers first so it recreates windows on every monitor.
+                if (bar is { Active: true })
+                {
+                    bar.Close(waitForRestore: true);
+                    bar = null;
+                    await Task.Delay(500);
+                    if (!Pending()) return;
+                }
+                await StartBar(true);
+                nextDesktopRead = DateTime.MinValue;
+                Invalidate();
+            }
+            catch (Exception e) { Trace.WriteLine(e.Message); }
+            finally { gate.Release(); }
+        }
+    }
     internal string BarStatus => bar?.Status ?? (barError.Length > 0 ? barError : "オフ");
 
     async Task StartBar(bool reopen)
@@ -40,12 +88,15 @@ sealed partial class GlazeIntegration
         }
     }
 
-    void StopBar()
+    void StopBar(bool waitForRestore = false, bool preserveInset = false)
     {
-        bar?.Dispose();
+        recoveryGeneration++;
+        calendar?.Close();
+        windowMenu?.Close();
+        bar?.Close(waitForRestore);
         bar = null;
         barError = "";
-        barInset = 0;
+        if (!preserveInset) barInset = 0;
     }
 
     // GlazeWM has one outer gap for all monitors. Reserve only the maximum
@@ -85,6 +136,7 @@ sealed partial class GlazeIntegration
     void PublishBar()
     {
         if (bar is not { Active: true } || latest is not { } snapshot) return;
+        var linked = syncConfigured ? layouts.Registrations() : null;
         var occupied = snapshot.Workspaces.Where(w => w.Windows.Any()).Select(w => w.Name).ToHashSet();
         bar.Publish(JsonSerializer.Serialize(snapshot.Displayed.Select(w =>
         {
@@ -95,6 +147,7 @@ sealed partial class GlazeIntegration
                 tags = BarTags(w).Select((name, index) => new
                 {
                     name, label = syncConfigured ? (index + 1).ToString() : name, active = name == w.Name,
+                    linked = mapping.TryGetValue(name, out var mapped) && linked?.ContainsKey(mapped.Desktop) == true,
                     occupied = occupied.Contains(name)
                 }),
                 tasks = w.Windows.Select(t => new
@@ -138,6 +191,7 @@ sealed partial class GlazeIntegration
                 case "display": Program.Open("ms-settings:display"); return;
                 case "network": Program.Open("ms-settings:network-status"); return;
                 case "performance": Program.Open(Path.Combine(Environment.SystemDirectory, "Taskmgr.exe")); return;
+                case "windows": WindowMenu(request.Workspace); return;
                 case "tasks": WorkspaceDesktop.OpenTaskView(); return;
             }
             if (!Guid.TryParse(request.Workspace, out _) || waiting > 3) return;
@@ -214,11 +268,57 @@ sealed partial class GlazeIntegration
         finally { changingBrightness = false; }
     }
 
-    void Calendar()
+    ContextMenuStrip? windowMenu;
+    void WindowMenu(string workspace)
     {
-        var popup = new ToolStripDropDown { Padding = Padding.Empty };
-        popup.Items.Add(new ToolStripControlHost(new MonthCalendar { MaxSelectionCount = 1 }) { Margin = Padding.Empty });
-        popup.Closed += (_, _) => popup.Dispose();
-        popup.Show(Cursor.Position, ToolStripDropDownDirection.BelowLeft);
+        var source = latest?.Displayed.FirstOrDefault(w => w.Container.Id == workspace);
+        if (source == null) return;
+        windowMenu?.Close();
+        var menu = windowMenu = new ContextMenuStrip { Font = owner.Font };
+        foreach (var task in source.Windows)
+        {
+            string title = string.IsNullOrWhiteSpace(task.Title) ? task.ProcessName : task.Title;
+            var item = new ToolStripMenuItem((task.State?.Type == "minimized" ? "▁ " : "") + title.Replace("&", "&&"))
+                { Checked = task.HasFocus };
+            item.Click += (_, _) => BarCommand(JsonSerializer.Serialize(new BarRequest("focus", workspace, task.Id)));
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count == 0) menu.Items.Add("ウィンドウがありません").Enabled = false;
+        NativeUi.StyleMenu(menu, NativeUi.ActiveTheme!);
+        menu.Closed += (_, _) =>
+        {
+            if (windowMenu == menu) windowMenu = null;
+            if (!owner.IsDisposed && owner.IsHandleCreated) owner.BeginInvoke(menu.Dispose);
+        };
+        menu.Show(Cursor.Position);
+    }
+
+    Form? calendar;
+    internal void Calendar()
+    {
+        if (calendar is { IsDisposed: false } existing) { existing.Close(); return; }
+        var month = new MonthCalendar { MaxSelectionCount = 1, Location = Point.Empty, Margin = Padding.Empty };
+        var popup = calendar = new Form
+        {
+            FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual,
+            ShowInTaskbar = false, TopMost = true, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Text = "Win Tools | カレンダー"
+        };
+        popup.Controls.Add(month);
+        var cursor = Cursor.Position;
+        popup.Location = cursor;
+        popup.Shown += (_, _) =>
+        {
+            popup.Location = new Point(cursor.X - popup.Width, cursor.Y);
+            NativeUi.KeepInArea(popup, Screen.FromPoint(cursor).WorkingArea);
+        };
+        popup.Deactivate += (_, _) =>
+        {
+            if (!popup.Disposing && popup.IsHandleCreated)
+                popup.BeginInvoke(() => { if (!popup.IsDisposed && !popup.ContainsFocus) popup.Close(); });
+        };
+        popup.FormClosed += (_, _) => { if (calendar == popup) calendar = null; };
+        popup.Show();
+        popup.Activate();
     }
 }

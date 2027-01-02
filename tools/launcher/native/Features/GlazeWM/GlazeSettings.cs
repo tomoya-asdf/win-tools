@@ -14,19 +14,36 @@ static class GlazeSettings
             StartPosition = FormStartPosition.CenterScreen, ClientSize = new Size(780, 640),
             MinimumSize = new Size(480, 400)
         };
-        var panel = new FlowLayoutPanel
+        dialog.SuspendLayout();
+        var tabs = new ThemedTabs { Dock = DockStyle.Fill, DrawMode = TabDrawMode.OwnerDrawFixed, Multiline = true };
+        tabs.DrawItem += (_, e) => NativeUi.DrawTab(tabs, e, owner.DarkTheme);
+        NativeUi.ConfigureTabMetrics(tabs, 12);
+        dialog.Controls.Add(tabs);
+        FlowLayoutPanel Page(string title)
         {
-            Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown,
-            WrapContents = false, Padding = new Padding(14)
-        };
-        dialog.Controls.Add(panel);
-        NativeUi.ResponsiveFields(panel);
+            var page = new TabPage(title);
+            var content = new FlowLayoutPanel
+            {
+                Size = dialog.ClientSize, Dock = DockStyle.Fill, AutoScroll = true,
+                FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(14)
+            };
+            content.SuspendLayout();
+            page.Controls.Add(content);
+            tabs.TabPages.Add(page);
+            NativeUi.ResponsiveFields(content);
+            return content;
+        }
+        var panel = Page("基本設定");
         var options = integration.Options;
         var status = NativeUi.Description(integration.Status);
         var barStatus = NativeUi.Description("");
         var compatibility = NativeUi.Description("");
         var scopes = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 600 };
-        panel.Controls.Add(status);
+        status.Dock = DockStyle.Top;
+        status.Padding = new Padding(12, 8, 12, 8);
+        dialog.ClientSizeChanged += (_, _) => status.MaximumSize = new Size(dialog.ClientSize.Width, 0);
+        status.MaximumSize = new Size(dialog.ClientSize.Width, 0);
+        dialog.Controls.Add(status);
         bool busy = false;
         CheckBox Check(string caption, bool value)
         {
@@ -87,6 +104,11 @@ static class GlazeSettings
         });
         panel.Controls.Add(compatibility);
 
+        var files = NativeUi.ActionRow(panel);
+        Button(files, "詳細 YAML を編集", () => { integration.OpenConfig(); return Task.CompletedTask; });
+        Button(files, "実行中の YAML を開く", () => { integration.OpenActiveConfig(); return Task.CompletedTask; });
+
+        panel = Page("外観・操作");
         Heading("ウィンドウの外観・操作");
         var titles = Check("管理中のウィンドウの標準タイトルバーを非表示にする（アプリ独自のバーは対象外）", options.HideTitleBars);
         var follows = Check("マウス位置にフォーカスを追従する（画面端や窓の間の余白を除く）", options.FocusFollowsCursor);
@@ -94,8 +116,9 @@ static class GlazeSettings
         var inner = Number("ウィンドウ間隔 (px)", options.InnerGap);
         var outer = Number("画面端の余白 (px)", options.OuterGap);
 
-        Heading("Zebar 連携");
-        var zebar = Check("Powerarrow Dark バーをすべてのモニターの上端に表示する", options.ZebarEnabled);
+        panel = Page("Zebar 連携");
+        Heading("GlazeWM-Helperバー");
+        var zebar = Check("GlazeWM-Helperバーをすべてのモニターの上端に表示する", options.ZebarEnabled);
         var taskbarRow = NativeUi.ActionRow(panel);
         taskbarRow.Controls.Add(new Label { Text = "連携中の Windows タスクバー", AutoSize = true, Anchor = AnchorStyles.Left });
         var taskbar = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240 };
@@ -106,6 +129,7 @@ static class GlazeSettings
         zebar.CheckedChanged += (_, _) => taskbar.Enabled = zebar.Checked;
         panel.Controls.Add(barStatus);
         panel.Controls.Add(NativeUi.Description("Zebar 3.3.1 以降が必要です。初回は既存の Zebar をトレイから終了して「適用・起動」を押してください。バーの終了時は元のタスクバー設定に戻します。"));
+        panel = Page("配置");
         Heading("モニター・ワークスペース別の配置");
         var autoSave = Check("配置を自動保存する", options.AutoSaveLayouts);
         var autoRestore = Check("ウィンドウの再認識時に保存済み配置を復元する", options.RestoreLayouts);
@@ -121,8 +145,8 @@ static class GlazeSettings
         Button(layoutActions, "配置を保存", () => integration.SaveLayout((scopes.SelectedItem as GlazeIntegration.Scope)?.Id, false));
         Button(layoutActions, "配置を復元", () => integration.SaveLayout((scopes.SelectedItem as GlazeIntegration.Scope)?.Id, true));
 
-        Heading("設定・起動");
-        var actions = NativeUi.ActionRow(panel);
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(8) };
+        dialog.Controls.Add(actions);
         Button(actions, "適用・起動", async () =>
         {
             var next = new GlazeProfile.Options(sync.Checked, autoSave.Checked, autoRestore.Checked, titles.Checked,
@@ -131,16 +155,15 @@ static class GlazeSettings
             await integration.Apply(next);
         });
         Button(actions, "連携を停止", integration.Stop);
-        Button(actions, "詳細 YAML を編集", () => { integration.OpenConfig(); return Task.CompletedTask; });
-        Button(actions, "実行中の YAML を開く", () => { integration.OpenActiveConfig(); return Task.CompletedTask; });
         actions.Controls.Add(Launcher.Button("閉じる", dialog.Close));
 
         void Refresh()
         {
             if (dialog.IsDisposed) return;
             barStatus.Text = "Zebar / " + integration.BarStatus;
-            status.Text = integration.Status + $" / 保存済み配置 {integration.SavedLayoutCount} 件";
+            status.Text = integration.Status + (scopes.Visible ? $" / 保存済み配置 {integration.SavedLayoutCount} 件" : "");
             compatibility.Text = VirtualDesktopControl.WritesAllowed ? "Windows デスクトップ変更操作: 利用可能" : "Windows デスクトップ変更操作: 未確認または未許可";
+            if (!scopes.Visible) return;
             var next = integration.Scopes();
             var previous = scopes.SelectedItem as GlazeIntegration.Scope;
             if (scopes.Items.Cast<object>().OfType<GlazeIntegration.Scope>().SequenceEqual(next)) return;
@@ -159,7 +182,12 @@ static class GlazeSettings
         dialog.FormClosing += (_, e) => { if (busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
         dialog.Disposed += (_, _) => { timer.Dispose(); if (Current == dialog) Current = null; };
         owner.Theme(dialog);
-        Refresh(); if (scopes.Items.Count == 0) { scopes.Items.Add("表示中の全モニター"); scopes.SelectedIndex = 0; }
+        scopes.Items.Add("表示中の全モニター");
+        scopes.SelectedIndex = 0;
+        tabs.SelectedIndexChanged += (_, _) => Refresh();
+        Refresh();
+        dialog.ResumeLayout(true);
+        foreach (TabPage page in tabs.TabPages) page.Controls[0].ResumeLayout(true);
         timer.Start();
         Current = dialog;
         dialog.Show(); dialog.Activate();

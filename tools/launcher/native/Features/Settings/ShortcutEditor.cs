@@ -8,6 +8,7 @@ static class ShortcutEditor
     {
         using var dialog = new Form { Text = "ショートカットキー設定", Size = new Size(760, 690),
             MinimumSize = new Size(480, 350), StartPosition = FormStartPosition.CenterParent };
+        dialog.SuspendLayout();
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(12) };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -15,54 +16,59 @@ static class ShortcutEditor
         dialog.Controls.Add(layout);
         layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(650, 0),
             Text = "「キー登録」を押して実際のキーを入力、または文字で指定できます。空欄は無効。グローバルは修飾キーなしでも登録可能（通常入力を奪うので注意）。ランチャー内の基本操作は固定です。" }, 0, 0);
-        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
-        layout.Controls.Add(scroll, 0, 1);
-        var fields = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 4, Padding = new Padding(0, 4, 0, 4) };
-        fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
-        fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
-        fields.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        fields.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        scroll.Controls.Add(fields);
-        var inputs = new Dictionary<Id, TextBox>();
-        var labels = new Dictionary<Id, Label>();
-        int row = 0;
-        void Heading(string text)
+        // A single editor is shared by all rows, even for large tool catalogs.
+        var table = new DataGridView
         {
-            var label = NativeUi.Heading(text); fields.Controls.Add(label, 0, row++); fields.SetColumnSpan(label, 4);
-        }
-        foreach (var binding in ShortcutSettings.Bindings)
+            Dock = DockStyle.Fill, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+            AllowUserToResizeRows = false, RowHeadersVisible = false, MultiSelect = false,
+            EditMode = DataGridViewEditMode.EditOnEnter, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize
+        };
+        table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "対象", ReadOnly = true, FillWeight = 30 });
+        table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "操作", ReadOnly = true, FillWeight = 70 });
+        table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "ショートカットキー", FillWeight = 55 });
+        foreach (string caption in new[] { "キー登録", "解除" })
+            table.Columns.Add(new DataGridViewButtonColumn { Text = caption, UseColumnTextForButtonValue = true,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = TextRenderer.MeasureText(caption, table.Font).Width + 24 });
+        foreach (DataGridViewColumn column in table.Columns) column.SortMode = DataGridViewColumnSortMode.NotSortable;
+        table.RowTemplate.Height = table.Font.Height + 14;
+        layout.Controls.Add(table, 0, 1);
+        DataGridViewCell Add(string scope, ShortcutSettings.Binding binding, string text)
         {
-            if (binding.Id == Id.Launch) Heading("グローバル（常駐中）");
-            if (binding.Id == Id.PaletteLocal) Heading("ランチャー内");
-            var label = new Label { Text = binding.Label, AutoSize = true, Anchor = AnchorStyles.Left };
-            var input = new TextBox { Text = owner.Shortcuts.Text(binding.Id), Anchor = AnchorStyles.Left | AnchorStyles.Right };
-            labels.Add(binding.Id, label); inputs.Add(binding.Id, input);
-            fields.Controls.Add(label, 0, row); fields.Controls.Add(input, 1, row);
-            fields.Controls.Add(Launcher.Button("キー登録", () => Capture(owner, dialog, binding, input)), 2, row);
-            fields.Controls.Add(Launcher.Button("解除", () => input.Clear()), 3, row++);
+            var row = table.Rows[table.Rows.Add(scope, binding.Label, text)];
+            row.Tag = binding;
+            return row.Cells[2];
         }
-        Heading("ツール・ワークスペース（グローバル）");
-        var targetInputs = new Dictionary<string, TextBox>(StringComparer.OrdinalIgnoreCase);
-        var choices = Catalog.Read(null).Select(t => (Id: LaunchEntries.ToolId(t), Label: $"{t.Category} / {t.Name}"))
+        table.CellContentClick += (_, e) =>
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 3) return;
+            var row = table.Rows[e.RowIndex];
+            table.EndEdit();
+            if (e.ColumnIndex == 3) Capture(owner, dialog, (ShortcutSettings.Binding)row.Tag!, text => row.Cells[2].Value = text);
+            else row.Cells[2].Value = "";
+        };
+        var inputs = ShortcutSettings.Bindings.ToDictionary(b => b.Id,
+            b => Add(b.Global ? "グローバル" : "ランチャー内", b, owner.Shortcuts.Text(b.Id)));
+        var targetInputs = new Dictionary<string, DataGridViewCell>(StringComparer.OrdinalIgnoreCase);
+        var loading = Task.Run(() => Catalog.Read(null).Select(t => (Id: LaunchEntries.ToolId(t), Label: $"{t.Category} / {t.Name}"))
             .Concat(CommandRegistry.Gui.Where(g => g.Route is "refresh" or "custom-manage" or "workspace-manage")
                 .Select(g => (Id: "manage:" + g.Route, Label: "管理 / " + g.Name)))
-            .DistinctBy(t => t.Id, StringComparer.OrdinalIgnoreCase).OrderBy(t => t.Label).ToList();
-        foreach (var id in owner.Shortcuts.TargetKeys.Keys.Where(id => !choices.Any(t => t.Id.Equals(id, StringComparison.OrdinalIgnoreCase))))
-            choices.Add((id, "登録先なし / " + id));
-        foreach (var choice in choices)
+            .DistinctBy(t => t.Id, StringComparer.OrdinalIgnoreCase).OrderBy(t => t.Label).ToList());
+        void AddTargets(List<(string Id, string Label)> choices)
         {
-            var binding = new ShortcutSettings.Binding(Id.Launch, choice.Label, "", true);
-            var label = new Label { Text = choice.Label, AutoSize = true, MaximumSize = new Size(340, 0), Anchor = AnchorStyles.Left };
-            var input = new TextBox { Text = ShortcutSettings.Format(owner.Shortcuts.TargetKeys.GetValueOrDefault(choice.Id)), Anchor = AnchorStyles.Left | AnchorStyles.Right };
-            targetInputs.Add(choice.Id, input);
-            fields.Controls.Add(label, 0, row); fields.Controls.Add(input, 1, row);
-            fields.Controls.Add(Launcher.Button("キー登録", () => Capture(owner, dialog, binding, input)), 2, row);
-            fields.Controls.Add(Launcher.Button("解除", () => input.Clear()), 3, row++);
+            foreach (var id in owner.Shortcuts.TargetKeys.Keys.Where(id => !choices.Any(t => t.Id.Equals(id, StringComparison.OrdinalIgnoreCase))))
+                choices.Add((id, "登録先なし / " + id));
+            foreach (var choice in choices)
+            {
+                var binding = new ShortcutSettings.Binding(Id.Launch, choice.Label, "", true);
+                targetInputs.Add(choice.Id, Add("グローバル", binding,
+                    ShortcutSettings.Format(owner.Shortcuts.TargetKeys.GetValueOrDefault(choice.Id))));
+            }
         }
         void RegistrationStatus()
         {
             foreach (var binding in ShortcutSettings.Bindings.Where(b => b.Global))
-                labels[binding.Id].Text = binding.Label + (owner.Shortcuts[binding.Id] != Keys.None && owner.IsGlobalShortcutRegistered?.Invoke(binding.Id) == false ? "（未登録・競合）" : "");
+                inputs[binding.Id].OwningRow!.Cells[1].Value = binding.Label + (owner.Shortcuts[binding.Id] != Keys.None && owner.IsGlobalShortcutRegistered?.Invoke(binding.Id) == false ? "（未登録・競合）" : "");
         }
         RegistrationStatus();
         var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
@@ -71,8 +77,9 @@ static class ShortcutEditor
         {
             try
             {
-                var next = ShortcutSettings.Create(inputs.ToDictionary(x => x.Key, x => x.Value.Text),
-                    targetInputs.ToDictionary(x => x.Key, x => x.Value.Text, StringComparer.OrdinalIgnoreCase));
+                table.EndEdit();
+                var next = ShortcutSettings.Create(inputs.ToDictionary(x => x.Key, x => x.Value.Value?.ToString() ?? ""),
+                    targetInputs.ToDictionary(x => x.Key, x => x.Value.Value?.ToString() ?? "", StringComparer.OrdinalIgnoreCase));
                 if (owner.ChangeShortcuts is not { } change) throw new InvalidOperationException("常駐ランチャーから設定してください。");
                 if (ShortcutSettings.Bindings.Any(b => b.Global && next[b.Id] != Keys.None && next[b.Id] != owner.Shortcuts[b.Id] &&
                     (next[b.Id] & ~Keys.KeyCode) == Keys.None) ||
@@ -90,18 +97,35 @@ static class ShortcutEditor
         }));
         footer.Controls.Add(Launcher.Button("既定値に戻す", () =>
         {
+            table.EndEdit();
             var defaults = ShortcutSettings.Defaults();
-            foreach (var (id, input) in inputs) input.Text = defaults.Text(id);
-            foreach (var input in targetInputs.Values) input.Clear();
+            foreach (var (id, input) in inputs) input.Value = defaults.Text(id);
+            foreach (var input in targetInputs.Values) input.Value = "";
         }));
         footer.Controls.Add(Launcher.Button("キャンセル", dialog.Close));
+        footer.Controls[0].Enabled = footer.Controls[1].Enabled = false;
+        dialog.Shown += async (_, _) =>
+        {
+            try
+            {
+                var choices = await loading;
+                if (dialog.IsDisposed) return;
+                AddTargets(choices);
+                footer.Controls[0].Enabled = footer.Controls[1].Enabled = true;
+            }
+            catch (Exception e) { if (!dialog.IsDisposed) MessageBox.Show(dialog, e.Message, dialog.Text); }
+        };
         owner.Theme(dialog);
+        dialog.ResumeLayout(true);
         var hotkeys = owner.GlobalHotkeys;
         if (hotkeys != null) hotkeys.Paused = true;
         try { dialog.ShowDialog(owner); }
         finally { if (hotkeys != null) hotkeys.Paused = false; }
     }
-    internal static void Capture(Launcher owner, Form parent, ShortcutSettings.Binding binding, TextBox input)
+    internal static void Capture(Launcher owner, Form parent, ShortcutSettings.Binding binding, TextBox input) =>
+        Capture(owner, parent, binding, text => input.Text = text);
+
+    static void Capture(Launcher owner, Form parent, ShortcutSettings.Binding binding, Action<string> assign)
     {
         if (owner.GlobalHotkeys is not { } hotkeys)
         { MessageBox.Show(parent, "常駐ランチャーでキー登録を実行してください。"); return; }
@@ -128,7 +152,7 @@ static class ShortcutEditor
             {
                 string text = ShortcutSettings.Format(key);
                 ShortcutSettings.Parse(text, binding.Global, binding.Id);
-                input.Text = text;
+                assign(text);
                 prompt.DialogResult = DialogResult.OK;
             }
             catch (ArgumentException e)

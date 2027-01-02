@@ -1,8 +1,8 @@
 {
   "$schema": "https://github.com/glzr-io/zebar/raw/v3.3.1/resources/zpack-schema.json",
   "name": "wintools-powerarrow",
-  "version": "2.14.4",
-  "description": "Win Tools · Powerarrow Dark",
+  "version": "2.14.5",
+  "description": "Win Tools · GlazeWM-Helperバー",
   "tags": [
     "topbar"
   ],
@@ -18,7 +18,8 @@
       "includeFiles": [
         "index.html",
         "bar.js",
-        "bar.css"
+        "bar.css",
+        "tray.js"
       ],
       "caching": {
         "defaultDuration": 0,
@@ -45,6 +46,27 @@
           }
         }
       ]
+    },
+    {
+      "name": "tray",
+      "htmlPath": "./tray.html",
+      "zOrder": "top_most",
+      "shownInTaskbar": false,
+      "focused": true,
+      "resizable": false,
+      "transparent": false,
+      "includeFiles": [
+        "tray.html",
+        "tray.js"
+      ],
+      "caching": {
+        "defaultDuration": 0,
+        "rules": []
+      },
+      "privileges": {
+        "shellCommands": []
+      },
+      "presets": []
     }
   ]
 }

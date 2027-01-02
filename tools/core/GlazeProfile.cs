@@ -183,11 +183,16 @@ internal static class GlazeProfile
             if (matches.Children.Count == 0) Sequence(root, "window_rules")!.Children.Remove(rule);
         }
         public string Save() => Serialize(stream);
+        // Render a prepared profile once, without serializing and parsing the YAML again.
+        internal string RenderActive(Options options, IReadOnlyList<Workspace>? workspaces, int barInset) =>
+            Render(stream, options, workspaces, true, barInset);
     }
 
-    internal static string Render(string yaml, Options options, IReadOnlyList<Workspace>? workspaces, bool useHelper = true, int barInset = 0)
+    internal static string Render(string yaml, Options options, IReadOnlyList<Workspace>? workspaces, bool useHelper = true, int barInset = 0) =>
+        Render(Parse(yaml), options, workspaces, useHelper, barInset);
+
+    static string Render(YamlStream stream, Options options, IReadOnlyList<Workspace>? workspaces, bool useHelper, int barInset)
     {
-        var stream = Parse(yaml);
         var root = (YamlMappingNode)stream.Documents[0].RootNode;
         root.Children.Remove(new YamlScalarNode("win_tools"));
         var general = Mapping(root, "general");
@@ -224,7 +229,7 @@ internal static class GlazeProfile
             { "match", new YamlSequenceNode(new YamlMappingNode
                 {
                     { "window_process", new YamlMappingNode { { "equals", "WinTools.Launcher" } } },
-                    { "window_title", new YamlMappingNode { { "regex", @"^Win Tools(?: \| (?:アプリランチャー|コマンドパレット|GlazeWM.*))?$" } } }
+                    { "window_title", new YamlMappingNode { { "regex", @"^Win Tools(?: \| (?:アプリランチャー|コマンドパレット|カレンダー|GlazeWM.*))?$" } } }
                 }) }
         });
         if (useHelper && options.ZebarEnabled)

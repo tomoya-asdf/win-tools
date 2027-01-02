@@ -31,6 +31,11 @@ sealed class GlazeLayouts
     string Scope(GlazeWorkspace workspace, IReadOnlyDictionary<string, GlazeProfile.Workspace> mapping)
     {
         if (!mapping.TryGetValue(workspace.Name, out var mapped)) return "glaze:" + workspace.Name;
+        var registration = Registrations().GetValueOrDefault(mapped.Desktop);
+        return registration == Guid.Empty ? "desktop:" + mapped.Desktop.ToString("D") : "workspace:" + registration.ToString("D");
+    }
+    internal IReadOnlyDictionary<Guid, Guid> Registrations()
+    {
         // Layout, tray and bar labels look up the same registration many times
         // per snapshot. Only deserialize bindings after an atomic replacement.
         var stamp = WorkspaceStore.DesktopStamp;
@@ -40,8 +45,7 @@ sealed class GlazeLayouts
                 .ToDictionary(group => group.Key, group => group.First().Key);
             bindingsStamp = stamp;
         }
-        var registration = registrations.GetValueOrDefault(mapped.Desktop);
-        return registration == Guid.Empty ? "desktop:" + mapped.Desktop.ToString("D") : "workspace:" + registration.ToString("D");
+        return registrations;
     }
     static string Key(string scope, string monitor) => scope + "|" + monitor;
     internal string Key(GlazeWorkspace workspace, IReadOnlyDictionary<string, GlazeProfile.Workspace> mapping) =>
@@ -148,7 +152,7 @@ sealed class GlazeLayouts
             await client.Command("set-tiling-direction " + (layout.Direction == "vertical" ? "vertical" : "horizontal"), workspace.Container.Id);
         }
         foreach (var (previous, window) in pairs)
-            foreach (var command in RestoreCommands(layout, workspace.Monitor, previous, window, managed))
+            foreach (var command in RestoreCommands(layout, workspace.Monitor, previous, window, managed, automatic: newWindows != null))
             {
                 await client.Command(command, window.Id);
                 changes++;
@@ -159,7 +163,7 @@ sealed class GlazeLayouts
     }
 
     internal static IEnumerable<string> RestoreCommands(SavedLayout layout, GlazeContainer monitor,
-        SavedWindow previous, GlazeContainer window, bool managed)
+        SavedWindow previous, GlazeContainer window, bool managed, bool automatic = false)
     {
         int x = monitor.X + (int)Math.Round(previous.X * (double)monitor.Width / layout.Width);
         int y = monitor.Y + (int)Math.Round(previous.Y * (double)monitor.Height / layout.Height);
@@ -171,7 +175,9 @@ sealed class GlazeLayouts
         {
             case "tiling":
                 if (state?.Type != "tiling") yield return "set-tiling";
-                if (!managed && (state?.Type != "tiling" || window.Width != width || window.Height != height))
+                // A saved window may have occupied the whole monitor. Replaying its
+                // pixel width on launch would shrink every new sibling to the minimum.
+                if (!automatic && !managed && (state?.Type != "tiling" || window.Width != width || window.Height != height))
                     yield return "size " + size;
                 break;
             case "floating":

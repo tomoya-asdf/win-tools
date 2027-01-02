@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>通知領域</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#1a1a1a; color:#ddddff; font:13px "Yu Gothic UI",sans-serif; border:1px solid #47635e; height:100vh; overflow:auto; scrollbar-width:thin }
+#tray { display:grid; grid-template-columns:repeat(auto-fit,minmax(34px,1fr)); padding:9px 6px }
+button { height:36px; border:0; border-radius:5px; background:none; cursor:pointer }
+button:hover,button:focus-visible { background:#206b62 }
+img { width:22px; height:22px; vertical-align:middle }
+#status { position:absolute; top:15px; width:100%; text-align:center }
+</style>
+<script defer src="./tray.js"></script>
+</head>
+<body id="popup">
+<div id="status">通知領域を読み込み中…</div>
+<div id="tray"></div>
+</body>
+</html>

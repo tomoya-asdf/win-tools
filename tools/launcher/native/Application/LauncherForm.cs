@@ -250,6 +250,10 @@ sealed class Launcher : LauncherWindow
         // Keep WS_THICKFRAME for the native resize loop, but extend the themed
         // client surface through its otherwise pale non-client border.
         const int WM_NCCALCSIZE = 0x83, WM_NCHITTEST = 0x84;
+        const int WM_QUERYENDSESSION = 0x11, WM_ENDSESSION = 0x16, WM_POWERBROADCAST = 0x218;
+        if (m.Msg == WM_QUERYENDSESSION) Glaze?.EndSession();
+        if (m.Msg == WM_ENDSESSION && m.WParam == 0) Glaze?.ResumeSession();
+        if (m.Msg == WM_POWERBROADCAST && (int)m.WParam is 7 or 18) Glaze?.ResumeSession();
         if (m.Msg == WM_NCCALCSIZE) { m.Result = 0; return; }
         base.WndProc(ref m);
         if(m.Msg!=WM_NCHITTEST || m.Result!=(IntPtr)1 || expanded)return;

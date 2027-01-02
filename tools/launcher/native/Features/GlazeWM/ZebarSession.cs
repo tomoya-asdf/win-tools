@@ -13,7 +13,8 @@ sealed class ZebarSession(Action<string> receive, Action changed) : IDisposable
     internal const int Height = 24;
     internal static readonly string DirectoryPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".glzr", "zebar", Pack);
-    internal bool Active { get; private set; }
+    internal int ConnectedScreens { get; private set; }
+    internal bool Active => ConnectedScreens > 0;
     internal string Status { get; private set; } = "接続待ち";
     Process? bridge;
     string? last;
@@ -40,7 +41,7 @@ sealed class ZebarSession(Action<string> receive, Action changed) : IDisposable
         if (!File.Exists(marker) && Directory.EnumerateFileSystemEntries(directory).Any())
             throw new IOException($"{directory} は既に使用されています。別の名前に変更してください。");
         if (!File.Exists(marker)) AtomicFile.Write(marker, Pack);
-        foreach (var file in new[] { "bar.css", "bar.js", "index.html", "zpack.json" })
+        foreach (var file in new[] { "bar.css", "bar.js", "index.html", "tray.html", "tray.js", "zpack.json" })
         {
             using var stream = typeof(ZebarSession).Assembly.GetManifestResourceStream("Zebar." + file)
                 ?? throw new FileNotFoundException(file);
@@ -106,7 +107,7 @@ sealed class ZebarSession(Action<string> receive, Action changed) : IDisposable
                 if (disposed) return;
                 if (line.StartsWith("active ") && int.TryParse(line.AsSpan(7), out int count))
                 {
-                    Active = count > 0;
+                    ConnectedScreens = count;
                     Status = Active ? $"接続中（{count} 画面）" : "停止中。「適用・起動」で再表示できます。";
                     changed();
                 }
@@ -144,16 +145,20 @@ sealed class ZebarSession(Action<string> receive, Action changed) : IDisposable
     }
 
     internal bool Running => !disposed && bridge is { HasExited: false };
-    public void Dispose()
+    public void Dispose() => Close(false);
+    internal void Close(bool waitForRestore)
     {
         if (disposed) return;
         disposed = true;
-        Active = false;
+        ConnectedScreens = 0;
         updates.Writer.TryComplete();
         if (bridge == null) return;
         // Closing stdin releases the shell setting. Do not kill the guard.
         try { bridge.StandardInput.BaseStream.Close(); }
         catch (Exception e) { Trace.WriteLine(e.Message); }
+        if (waitForRestore)
+            try { bridge.WaitForExit(1000); }
+            catch (InvalidOperationException e) { Trace.WriteLine(e.Message); }
         bridge.Dispose();
     }
 }

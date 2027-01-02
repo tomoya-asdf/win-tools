@@ -2,8 +2,10 @@
 //! the taskbar override even if Win Tools is terminated unexpectedly.
 use super::Result;
 use std::{
+    fs,
     io::{self, Write},
     net::{TcpListener, TcpStream},
+    path::{Path, PathBuf},
     sync::{mpsc, Arc, Mutex},
     thread,
     time::Duration,
@@ -41,21 +43,72 @@ fn taskbar(change: Option<bool>) -> Option<bool> {
     }
 }
 
+// The shell can persist auto-hide before it terminates the guard at logoff.
+// Record the original bit before changing it, and only clear a confirmed restore.
+fn marker() -> Result<PathBuf> {
+    Ok(
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("no profile")?)
+            .join("WinTools")
+            .join("GlazeWM.taskbar"),
+    )
+}
+
+fn restore(path: &Path, mut set: impl FnMut(Option<bool>) -> Option<bool>) -> Result<()> {
+    let original = match fs::read(path) {
+        Ok(bytes) if bytes == b"1" => true,
+        Ok(bytes) if bytes == b"0" => false,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        _ => return Err("invalid taskbar recovery state".into()),
+    };
+    set(Some(original));
+    if set(None) != Some(original) {
+        return Err("taskbar unavailable".into());
+    }
+    fs::remove_file(path)?;
+    Ok(())
+}
+
+pub fn recover() -> Result<()> {
+    let path = marker()?;
+    // Explorer may still be starting when Win Tools runs at login.
+    for _ in 0..10 {
+        if taskbar(None).is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+    restore(&path, taskbar)
+}
+
 #[derive(Default)]
 struct Override {
-    original: Option<bool>,
     applied: Option<bool>,
 }
 
 impl Override {
-    fn update(&mut self, desired: Option<bool>, mut set: impl FnMut(Option<bool>) -> Option<bool>) {
+    fn update(
+        &mut self,
+        desired: Option<bool>,
+        path: &Path,
+        mut set: impl FnMut(Option<bool>) -> Option<bool>,
+    ) -> Result<()> {
         if self.applied == desired {
-            return;
+            return Ok(());
         }
-        if let Some(old) = set(desired.or(self.original)) {
-            self.original = desired.map(|_| self.original.unwrap_or(old));
-            self.applied = desired;
+        if let Some(value) = desired {
+            if self.applied.is_none() {
+                restore(path, &mut set)?;
+                let original = set(None).ok_or("taskbar unavailable")?;
+                let mut file = fs::File::create_new(path)?;
+                file.write_all(if original { b"1" } else { b"0" })?;
+                file.sync_all()?;
+            }
+            set(Some(value)).ok_or("taskbar unavailable")?;
+        } else {
+            restore(path, set)?;
         }
+        self.applied = desired;
+        Ok(())
     }
 }
 
@@ -174,6 +227,7 @@ pub fn run() -> Result<()> {
     out.flush()?;
     let mut peers = 0;
     let mut mode = None;
+    let path = marker()?;
     let mut guard = Override::default();
     for event in rx {
         let line = match event {
@@ -198,14 +252,16 @@ pub fn run() -> Result<()> {
             Event::Output(s) => Some(s),
             Event::Exit => break,
         };
-        guard.update(if peers > 0 { mode } else { None }, taskbar);
+        if let Err(e) = guard.update(if peers > 0 { mode } else { None }, &path, taskbar) {
+            eprintln!("{e}");
+        }
         if let Some(line) = line {
             if writeln!(out, "{line}").and_then(|_| out.flush()).is_err() {
                 break;
             }
         }
     }
-    guard.update(None, taskbar);
+    guard.update(None, &path, taskbar)?;
     Ok(())
 }
 
@@ -215,15 +271,31 @@ mod tests {
 
     #[test]
     fn preserves_original_across_mode_changes() {
+        let path = std::env::temp_dir().join(format!("wt-guard-{}", std::process::id()));
         for original in [true, false] {
             let mut guard = Override::default();
             let mut current = original;
             for desired in [Some(true), Some(true), Some(false), None] {
-                guard.update(desired, |next| {
-                    Some(std::mem::replace(&mut current, next.unwrap()))
-                });
+                guard
+                    .update(desired, &path, |next| {
+                        Some(next.map_or(current, |v| std::mem::replace(&mut current, v)))
+                    })
+                    .unwrap();
                 assert_eq!(current, desired.unwrap_or(original));
+                assert_eq!(path.exists(), desired.is_some());
             }
+            guard
+                .update(Some(!original), &path, |_| Some(original))
+                .unwrap();
+            assert!(restore(&path, |_| None).is_err());
+            assert!(path.exists());
+            let mut shell = !original;
+            restore(&path, |next| {
+                Some(next.map_or(shell, |v| std::mem::replace(&mut shell, v)))
+            })
+            .unwrap();
+            assert_eq!(shell, original);
+            assert!(!path.exists());
         }
     }
 
